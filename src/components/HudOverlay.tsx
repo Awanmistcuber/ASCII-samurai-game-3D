@@ -1,0 +1,425 @@
+import React from 'react';
+import { REALMS, SWORDS } from '../engine/realms';
+import { ElementType, HudSnapshot, STANCES } from '../engine/types';
+import { CompassBar } from './CompassBar';
+import { Minimap } from './Minimap';
+
+interface HudOverlayProps {
+  hud: HudSnapshot;
+  onSelectStance: (stance: ElementType) => void;
+  onToggleMute: () => void;
+  onToggleMap: () => void;
+  onToggleArmory: () => void;
+  onCycleWeather: () => void;
+  onCycleSword: () => void;
+  onToggleShield: () => void;
+  onTogglePause: () => void;
+}
+
+const STANCE_ORDER: ElementType[] = ['kaze', 'hi', 'rai'];
+
+export const HudOverlay: React.FC<HudOverlayProps> = ({
+  hud,
+  onSelectStance,
+  onToggleMute,
+  onToggleMap,
+  onToggleArmory,
+  onCycleWeather,
+  onCycleSword,
+  onToggleShield,
+  onTogglePause,
+}) => {
+  const activeSword = SWORDS[hud.equippedSword];
+  const activeRealm = REALMS[hud.realmId];
+  const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
+  const trailPct = Math.max(hpPct, Math.min(100, (hud.trailHp / Math.max(1, hud.maxHp)) * 100));
+  const stamPct = Math.max(0, Math.min(100, (hud.stamina / Math.max(1, hud.maxStamina)) * 100));
+  const energyPct = Math.max(0, Math.min(100, (hud.energy / Math.max(1, hud.maxEnergy)) * 100));
+  const activeCfg = STANCES[hud.stance];
+  const burstReady = hud.energy >= activeCfg.burstEnergyCost;
+  const lowHp = hpPct <= 30;
+
+  return (
+    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-4 md:p-5">
+      {/* Subtle critical low-HP peripheral vignette (no backdrop-filter) */}
+      {lowHp && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none"
+          style={{
+            boxShadow: 'inset 0 0 90px 18px rgba(190, 32, 42, 0.36)',
+          }}
+        />
+      )}
+
+      {/* First-person 3D Center Reticle */}
+      <div
+        aria-hidden="true"
+        className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none opacity-80"
+      >
+        <svg viewBox="0 0 24 24" className="w-5 h-5">
+          <line x1="12" y1="4" x2="12" y2="9" stroke={activeCfg.colorHex} strokeWidth="1.5" />
+          <line x1="12" y1="15" x2="12" y2="20" stroke={activeCfg.colorHex} strokeWidth="1.5" />
+          <line x1="4" y1="12" x2="9" y2="12" stroke={activeCfg.colorHex} strokeWidth="1.5" />
+          <line x1="15" y1="12" x2="20" y2="12" stroke={activeCfg.colorHex} strokeWidth="1.5" />
+          <circle cx="12" cy="12" r="1.2" fill="#f7efe0" />
+        </svg>
+      </div>
+
+      {/* Top Perimeter Clusters */}
+      <div className="flex items-start justify-between gap-4">
+        {/* Top-Left: Samurai Vitality, Stamina, Ki & Level */}
+        <div
+          className="px-3.5 py-2.5 border border-[#3d332d] min-w-[238px]"
+          style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
+        >
+          <div className="flex items-baseline justify-between mb-1.5">
+            <div className="flex items-center gap-2">
+              <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" fill="#1b1418" stroke="#c84b44" strokeWidth="2" />
+                <path d="M6 17 L17 6 L19 8 L8 19 Z" fill="#f3e6cf" />
+              </svg>
+              <span className="text-[11px] font-semibold tracking-wider text-[#b7a994]">
+                LV.{hud.level} SAMURAI
+              </span>
+            </div>
+            <span className="font-terminal text-sm font-bold tabular-nums text-[#f5ece0] hud-stroke">
+              {hud.hp}
+              <span className="text-xs font-normal text-[#9b8d79]">/{hud.maxHp}</span>
+            </span>
+          </div>
+
+          {/* HP Bar with delayed trailing ghost damage bar */}
+          <div className="relative h-2.5 w-full bg-[#241c1e] overflow-hidden mb-1.5 border border-[#3a2a2d]">
+            <div
+              className="absolute inset-y-0 left-0 bg-[#e6a45c] transition-transform duration-150 origin-left"
+              style={{ width: '100%', transform: `scaleX(${trailPct / 100})` }}
+            />
+            <div
+              className="absolute inset-y-0 left-0 transition-transform duration-100 origin-left"
+              style={{
+                width: '100%',
+                transform: `scaleX(${hpPct / 100})`,
+                backgroundColor: lowHp ? '#ef4444' : '#c84b44',
+              }}
+            />
+          </div>
+
+          {/* Stamina & Ki Energy compact dual gauges */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <div className="flex justify-between text-[10px] font-terminal text-[#9d9180] mb-0.5">
+                <span>STAM</span>
+                <span className="tabular-nums">{hud.stamina}</span>
+              </div>
+              <div className="h-1.5 bg-[#1e2321] overflow-hidden">
+                <div
+                  className="h-full bg-[#68c9a8] origin-left"
+                  style={{ width: '100%', transform: `scaleX(${stamPct / 100})` }}
+                />
+              </div>
+            </div>
+            <div>
+              <div className="flex justify-between text-[10px] font-terminal text-[#9d9180] mb-0.5">
+                <span>KI {burstReady ? 'READY' : ''}</span>
+                <span className="tabular-nums" style={{ color: burstReady ? activeCfg.colorHex : undefined }}>
+                  {hud.energy}
+                </span>
+              </div>
+              <div className="h-1.5 bg-[#221d2b] overflow-hidden">
+                <div
+                  className="h-full origin-left"
+                  style={{
+                    width: '100%',
+                    transform: `scaleX(${energyPct / 100})`,
+                    backgroundColor: activeCfg.colorHex,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Top-Center: Live Horizon Compass Bar & transient Elemental Reaction banner (true viewport center) */}
+        <div className="fixed top-4 md:top-5 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none">
+          <CompassBar
+            degrees={hud.compassDegrees}
+            cardinal={hud.compassCardinal}
+            shrineBearings={hud.shrineBearings}
+          />
+
+          {hud.reactionBanner && (
+            <div
+              className="px-4 py-1.5 border text-sm font-display font-bold tracking-widest hud-stroke"
+              style={{
+                backgroundColor: 'rgba(13, 11, 15, 0.88)',
+                borderColor: hud.reactionBanner.color,
+                color: hud.reactionBanner.color,
+              }}
+            >
+              {hud.reactionBanner.text}
+            </div>
+          )}
+        </div>
+
+        {/* Top-Right: Realm, Weather, Shrine Progress, Score & Utility Buttons */}
+        <div className="flex items-start gap-2.5">
+          <div
+            className="px-3.5 py-2 border border-[#3d332d] text-right pointer-events-auto"
+            style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
+          >
+            <div className="flex items-center justify-end gap-2 leading-tight">
+              <span
+                className="text-[11px] font-semibold tracking-wide"
+                style={{ color: activeRealm.accentHex }}
+              >
+                {hud.realmName}
+              </span>
+              <span className="text-[#4a3e36]">·</span>
+              <span className="text-xs font-semibold text-[#f3eadc]">
+                {hud.biomeName}
+              </span>
+            </div>
+            <div className="flex items-center justify-end gap-2 text-[11px] font-terminal text-[#a89a86] tabular-nums mt-0.5">
+              <span>{hud.timeOfDayLabel}</span>
+              <span>·</span>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onCycleWeather();
+                }}
+                title="Cycle Weather [V]"
+                className="text-[#c6dff2] hover:text-[#ffffff] underline decoration-dotted underline-offset-2 cursor-pointer"
+              >
+                {hud.weatherLabel} [V]
+              </button>
+            </div>
+            <div className="flex items-center justify-end gap-3 mt-1 text-[11px] font-terminal tabular-nums">
+              <span className="text-[#e8b878]">
+                Shrines {hud.shrinesAttuned}/{hud.totalShrines}
+                {hud.shrinesAttuned < hud.totalShrines
+                  ? ` (${hud.nearestShrineDir} ${hud.nearestShrineDist}m)`
+                  : ''}
+              </span>
+              <span className="text-[#d9cfc0]">Score {hud.score.toLocaleString()}</span>
+            </div>
+          </div>
+
+          {/* Compact square utility controls */}
+          <div className="flex flex-col gap-1.5 pointer-events-auto">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="Open Armory and Hidden Quests"
+                title="Armory & Quests [I]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleArmory();
+                }}
+                className="w-9 h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#f5d27a] text-[#f5d27a] cursor-pointer"
+                style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
+              >
+                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z" />
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={hud.muted ? 'Unmute Audio' : 'Mute Audio'}
+                title="Mute [M]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleMute();
+                }}
+                className="w-9 h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer"
+                style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
+              >
+                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M11 5L6 9H2v6h4l5 4V5z" />
+                  {hud.muted ? (
+                    <path d="M22 9l-6 6M16 9l6 6" stroke="#ef4444" />
+                  ) : (
+                    <path d="M15.5 8.5a5 5 0 010 7M19 5a9 9 0 010 14" />
+                  )}
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="Open World Map"
+                title="World Map [Tab]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleMap();
+                }}
+                className="w-9 h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer"
+                style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
+              >
+                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z" />
+                  <path d="M9 4v14M15 6v14" />
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label="Pause Game"
+                title="Pause [Esc]"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onTogglePause();
+                }}
+                className="w-9 h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer"
+                style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
+              >
+                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="currentColor">
+                  <rect x="6" y="5" width="4" height="14" />
+                  <rect x="14" y="5" width="4" height="14" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom-Left: Live Local Minimap */}
+      <div className="fixed bottom-4 left-4 md:bottom-5 md:left-5 pointer-events-auto">
+        <Minimap
+          minimap={hud.minimap}
+          playerX={hud.playerX}
+          playerY={hud.playerY}
+          onToggleMap={onToggleMap}
+        />
+      </div>
+
+      {/* Bottom Perimeter: Interact Prompt + Stance Selector & Live Ability Cooldowns */}
+      <div className="flex flex-col items-center gap-2 md:pl-[168px]">
+        {hud.interactPrompt && (
+          <div
+            className="px-4 py-1.5 border border-[#d6b26f] text-xs font-terminal font-semibold text-[#f9e9c4] hud-stroke"
+            style={{ backgroundColor: 'rgba(15, 13, 16, 0.90)' }}
+          >
+            {hud.interactPrompt}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-center gap-1.5 pointer-events-auto">
+          {STANCE_ORDER.map((id) => {
+            const cfg = STANCES[id];
+            const active = hud.stance === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onSelectStance(id);
+                }}
+                className="px-2.5 py-1.5 border text-left transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                style={{
+                  backgroundColor: active ? 'rgba(28, 24, 30, 0.94)' : 'rgba(13, 11, 15, 0.82)',
+                  borderColor: active ? cfg.colorHex : '#3a312c',
+                }}
+              >
+                <div className="flex items-center gap-1.5 text-xs font-terminal">
+                  <span className="text-[#9e907d]">[{cfg.key}]</span>
+                  <span
+                    className="font-semibold"
+                    style={{ color: active ? cfg.colorHex : '#dcd2c2' }}
+                  >
+                    {cfg.japaneseName}
+                  </span>
+                  <span className="text-[11px] text-[#9b8d7a]">· {cfg.name}</span>
+                </div>
+              </button>
+            );
+          })}
+
+          {/* Active Skill & Burst readouts */}
+          <div
+            className="px-3 py-1.5 border border-[#3a312c] flex items-center gap-3 text-xs font-terminal tabular-nums"
+            style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
+          >
+            <span>
+              <span className="text-[#9e907d]">[E]</span>{' '}
+              <span className={hud.skillCooldown > 0 ? 'text-[#8c7e6d]' : 'text-[#f2e8d6]'}>
+                {activeCfg.skillName}{' '}
+                {hud.skillCooldown > 0 ? `${hud.skillCooldown.toFixed(1)}s` : 'Ready'}
+              </span>
+            </span>
+            <span className="text-[#4d423b]" aria-hidden="true">
+              |
+            </span>
+            <span>
+              <span className="text-[#9e907d]">[Q]</span>{' '}
+              <span style={{ color: burstReady ? activeCfg.colorHex : '#8c7e6d' }}>
+                {activeCfg.burstName} {burstReady ? 'Ready' : `${hud.energy}/${activeCfg.burstEnergyCost}`}
+              </span>
+            </span>
+          </div>
+
+          {/* Active Blade Cycle [C] & Ward Shield Toggle [B] */}
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onCycleSword();
+            }}
+            title="Cycle Forged Swords [C] or Open Armory [I]"
+            className="px-3 py-1.5 border text-xs font-terminal cursor-pointer whitespace-nowrap shrink-0"
+            style={{
+              backgroundColor: 'rgba(15, 13, 18, 0.88)',
+              borderColor: activeSword.colorHex,
+            }}
+          >
+            <span className="text-[#9e907d]">[C]</span>{' '}
+            <span className="font-semibold" style={{ color: activeSword.colorHex }}>
+              {activeSword.name}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleShield();
+            }}
+            title="Toggle Samurai Ward Shield [B]"
+            className="px-3 py-1.5 border text-xs font-terminal cursor-pointer whitespace-nowrap shrink-0"
+            style={{
+              backgroundColor:
+                hud.shieldUnlocked && hud.shieldActive
+                  ? 'rgba(34, 28, 20, 0.92)'
+                  : 'rgba(13, 11, 15, 0.84)',
+              borderColor: hud.shieldUnlocked && hud.shieldActive ? '#e5c896' : '#3a312c',
+            }}
+          >
+            <span className="text-[#9e907d]">[B]</span>{' '}
+            <span
+              className="font-semibold"
+              style={{
+                color: !hud.shieldUnlocked
+                  ? '#8c7e6d'
+                  : hud.shieldActive
+                    ? '#f5d27a'
+                    : '#b5a795',
+              }}
+            >
+              {!hud.shieldUnlocked ? 'Shield Locked' : hud.shieldActive ? 'Shield ON' : 'Shield OFF'}
+            </span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,274 @@
+import {
+  BIOME_NAMES,
+  BiomeId,
+  DEFAULT_SETTINGS,
+  GameSettings,
+  SaveGameData,
+  SaveSlotSummary,
+} from './types';
+
+export const SAVE_VERSION = 1;
+const SETTINGS_KEY = 'kaze_no_ken_settings_v1';
+const BEST_SCORE_KEY = 'kaze_no_ken_best_score_v1';
+const SLOT_PREFIX = 'kaze_no_ken_save_slot_';
+
+export interface KeyValueStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+function getDefaultStore(): KeyValueStore | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    // Storage disabled
+  }
+  return null;
+}
+
+export function validateSaveData(raw: unknown): SaveGameData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.seed !== 'number' || !Number.isFinite(obj.seed)) return null;
+  const player = obj.player as Record<string, unknown> | undefined;
+  const world = obj.world as Record<string, unknown> | undefined;
+  const stats = obj.stats as Record<string, unknown> | undefined;
+  if (!player || !world || !stats) return null;
+  if (typeof player.x !== 'number' || typeof player.y !== 'number') return null;
+  if (typeof player.hp !== 'number' || typeof player.maxHp !== 'number') return null;
+  if (!['kaze', 'hi', 'rai'].includes(String(player.stance))) return null;
+
+  return {
+    version: SAVE_VERSION,
+    savedAt: typeof obj.savedAt === 'number' ? obj.savedAt : Date.now(),
+    seed: obj.seed >>> 0,
+    player: {
+      x: player.x,
+      y: player.y,
+      hp: Math.max(1, Number(player.hp)),
+      maxHp: Math.max(50, Number(player.maxHp)),
+      stamina: Math.max(0, Number(player.stamina ?? 100)),
+      maxStamina: Math.max(50, Number(player.maxStamina ?? 100)),
+      energy: Math.max(0, Number(player.energy ?? 0)),
+      level: Math.max(1, Number(player.level ?? 1)),
+      xp: Math.max(0, Number(player.xp ?? 0)),
+      xpToNext: Math.max(50, Number(player.xpToNext ?? 70)),
+      stance: player.stance as 'kaze' | 'hi' | 'rai',
+      attackPower: Math.max(10, Number(player.attackPower ?? 16)),
+    },
+    world: {
+      timeOfDay: Number(world.timeOfDay ?? 0.72),
+      attunedShrineIds: Array.isArray(world.attunedShrineIds)
+        ? world.attunedShrineIds.map(Number).filter(Number.isFinite)
+        : [],
+      openedChestIds: Array.isArray(world.openedChestIds)
+        ? world.openedChestIds.map(Number).filter(Number.isFinite)
+        : [],
+      exploredChunks: Array.isArray(world.exploredChunks)
+        ? world.exploredChunks.map(Number).filter(Number.isFinite)
+        : [],
+      realmId: ['sakura-edo', 'frost-peaks', 'shadow-citadel'].includes(String(world.realmId))
+        ? (world.realmId as 'sakura-edo' | 'frost-peaks' | 'shadow-citadel')
+        : 'sakura-edo',
+      weather: ['clear', 'rain', 'snow', 'fog'].includes(String(world.weather))
+        ? (world.weather as 'clear' | 'rain' | 'snow' | 'fog')
+        : 'clear',
+    },
+    armory: (() => {
+      const a = obj.armory as Record<string, unknown> | undefined;
+      if (!a || typeof a !== 'object') return undefined;
+      const validSwords = ['iron', 'flame', 'ice', 'mythic'];
+      const unlocked: Array<'iron' | 'flame' | 'ice' | 'mythic'> = Array.isArray(a.unlockedSwords)
+        ? a.unlockedSwords.filter((s): s is 'iron' | 'flame' | 'ice' | 'mythic' =>
+            validSwords.includes(String(s))
+          )
+        : ['iron'];
+      if (!unlocked.includes('iron')) unlocked.unshift('iron');
+      const eq = validSwords.includes(String(a.equippedSword))
+        ? (a.equippedSword as 'iron' | 'flame' | 'ice' | 'mythic')
+        : 'iron';
+      const validQuests = [
+        'quest-flame-sword',
+        'quest-ice-sword',
+        'quest-shogun-shield',
+        'quest-mythic-sword',
+      ];
+      const completed = Array.isArray(a.completedQuests)
+        ? a.completedQuests.filter(
+            (q): q is 'quest-flame-sword' | 'quest-ice-sword' | 'quest-shogun-shield' | 'quest-mythic-sword' =>
+              validQuests.includes(String(q))
+          )
+        : [];
+      return {
+        unlockedSwords: unlocked,
+        equippedSword: unlocked.includes(eq) ? eq : 'iron',
+        shieldUnlocked: Boolean(a.shieldUnlocked),
+        shieldActive: Boolean(a.shieldActive && a.shieldUnlocked),
+        completedQuests: completed,
+      };
+    })(),
+    stats: {
+      score: Math.max(0, Number(stats.score ?? 0)),
+      bestScore: Math.max(0, Number(stats.bestScore ?? 0)),
+      enemiesDefeated: Math.max(0, Number(stats.enemiesDefeated ?? 0)),
+      reactionsTriggered: Math.max(0, Number(stats.reactionsTriggered ?? 0)),
+      playTime: Math.max(0, Number(stats.playTime ?? 0)),
+    },
+  };
+}
+
+export function loadSettings(store: KeyValueStore | null = getDefaultStore()): GameSettings {
+  if (!store) return { ...DEFAULT_SETTINGS };
+  try {
+    const raw = store.getItem(SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<GameSettings>;
+    return {
+      theme: parsed.theme && ['edo-ink', 'midnight', 'amber-crt', 'jade-crt'].includes(parsed.theme)
+        ? parsed.theme
+        : DEFAULT_SETTINGS.theme,
+      lightingQuality: parsed.lightingQuality === 'fast' ? 'fast' : 'raycast',
+      scanlines: typeof parsed.scanlines === 'boolean' ? parsed.scanlines : DEFAULT_SETTINGS.scanlines,
+      weatherEffects:
+        typeof parsed.weatherEffects === 'boolean' ? parsed.weatherEffects : DEFAULT_SETTINGS.weatherEffects,
+      fontScale:
+        parsed.fontScale && ['compact', 'standard', 'large'].includes(parsed.fontScale)
+          ? parsed.fontScale
+          : DEFAULT_SETTINGS.fontScale,
+      muted: typeof parsed.muted === 'boolean' ? parsed.muted : DEFAULT_SETTINGS.muted,
+      volume:
+        typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
+          ? Math.max(0, Math.min(1, parsed.volume))
+          : DEFAULT_SETTINGS.volume,
+    };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+export function saveSettings(
+  settings: GameSettings,
+  store: KeyValueStore | null = getDefaultStore()
+): void {
+  if (!store) return;
+  try {
+    store.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function loadBestScore(store: KeyValueStore | null = getDefaultStore()): number {
+  if (!store) return 0;
+  try {
+    const raw = store.getItem(BEST_SCORE_KEY);
+    const val = raw ? Number(raw) : 0;
+    return Number.isFinite(val) && val > 0 ? Math.floor(val) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveBestScore(score: number, store: KeyValueStore | null = getDefaultStore()): void {
+  if (!store) return;
+  try {
+    const prev = loadBestScore(store);
+    if (score > prev) {
+      store.setItem(BEST_SCORE_KEY, String(Math.floor(score)));
+    }
+  } catch {
+    // Ignore
+  }
+}
+
+export function saveToSlot(
+  slot: number,
+  data: SaveGameData,
+  store: KeyValueStore | null = getDefaultStore()
+): boolean {
+  if (!store) return false;
+  try {
+    store.setItem(`${SLOT_PREFIX}${slot}`, JSON.stringify(data));
+    saveBestScore(Math.max(data.stats.score, data.stats.bestScore), store);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadFromSlot(
+  slot: number,
+  store: KeyValueStore | null = getDefaultStore()
+): SaveGameData | null {
+  if (!store) return null;
+  try {
+    const raw = store.getItem(`${SLOT_PREFIX}${slot}`);
+    if (!raw) return null;
+    return validateSaveData(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export function deleteSlot(slot: number, store: KeyValueStore | null = getDefaultStore()): void {
+  if (!store) return;
+  try {
+    store.removeItem(`${SLOT_PREFIX}${slot}`);
+  } catch {
+    // Ignore
+  }
+}
+
+export function listSaveSlots(
+  biomeResolver?: (seed: number, x: number, y: number) => BiomeId,
+  store: KeyValueStore | null = getDefaultStore()
+): SaveSlotSummary[] {
+  const slots = [0, 1, 2];
+  return slots.map((slot) => {
+    const data = loadFromSlot(slot, store);
+    if (!data) {
+      return {
+        slot,
+        exists: false,
+        savedAt: 0,
+        level: 1,
+        biomeName: 'Empty Slot',
+        shrinesAttuned: 0,
+        totalShrines: 5,
+        score: 0,
+        playTime: 0,
+        seed: 0,
+      };
+    }
+    const biomeId: BiomeId = biomeResolver
+      ? biomeResolver(data.seed, data.player.x, data.player.y)
+      : 0;
+    return {
+      slot,
+      exists: true,
+      savedAt: data.savedAt,
+      level: data.player.level,
+      biomeName: BIOME_NAMES[biomeId],
+      shrinesAttuned: data.world.attunedShrineIds.length,
+      totalShrines: 5,
+      score: data.stats.score,
+      playTime: data.stats.playTime,
+      seed: data.seed,
+    };
+  });
+}
+
+export function serializeSaveExport(data: SaveGameData): string {
+  return JSON.stringify(data);
+}
+
+export function parseSaveImport(jsonText: string): SaveGameData | null {
+  try {
+    return validateSaveData(JSON.parse(jsonText));
+  } catch {
+    return null;
+  }
+}

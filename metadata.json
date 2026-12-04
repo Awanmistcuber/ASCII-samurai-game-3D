@@ -1,0 +1,6 @@
+{
+  "name": "Kaze no Ken — ASCII Samurai Open World",
+  "description": "An open-world Japanese samurai action RPG rendered purely in dynamic-lit ASCII with elemental stances, procedural 65,536-tile regions, and terminal frame buffering.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

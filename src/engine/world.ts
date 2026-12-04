@@ -1,0 +1,956 @@
+import {
+  HIDDEN_QUESTS,
+  PortalPoint,
+  REALMS,
+  REALM_ORDER,
+  RealmId,
+  RelicAltarPoint,
+  SWORDS,
+} from './realms';
+import { fbm2D, hash2D } from './rng';
+import {
+  BiomeId,
+  ChestPoint,
+  LightSource,
+  ShrinePoint,
+  TileType,
+} from './types';
+
+export const WORLD_CHUNKS_X = 16;
+export const WORLD_CHUNKS_Y = 16;
+export const CHUNK_SIZE = 16;
+export const WORLD_WIDTH = WORLD_CHUNKS_X * CHUNK_SIZE; // 256
+export const WORLD_HEIGHT = WORLD_CHUNKS_Y * CHUNK_SIZE; // 256
+export const TOTAL_WORLD_TILES = WORLD_WIDTH * WORLD_HEIGHT; // 65,536 tiles
+export const MAX_CACHED_CHUNKS = 64; // LRU cap keeps memory compact (~48 KB active tile data)
+
+export interface WorldChunk {
+  cx: number;
+  cy: number;
+  key: number;
+  tiles: Uint8Array; // 256 bytes: TileType
+  biomes: Uint8Array; // 256 bytes: BiomeId (low 4 bits) | variant (high 4 bits)
+  lastAccessTick: number;
+  lights: LightSource[];
+}
+
+const SHRINE_TITLES: readonly string[] = [
+  'Torii of First Blossoms',
+  'Shrine of Whispering Bamboo',
+  'Sanctuary of the Kamo Bridge',
+  'Vermilion Terrace Altar',
+  'Caldera Seal of the Oni',
+];
+
+export function isTileWalkable(tile: TileType): boolean {
+  switch (tile) {
+    case TileType.Grass:
+    case TileType.StoneRoad:
+    case TileType.Bridge:
+    case TileType.TallGrass:
+    case TileType.AshGround:
+    case TileType.StoneFloor:
+    case TileType.Reed:
+    case TileType.ToriiCore:
+    case TileType.Chest:
+    case TileType.Portal:
+    case TileType.RelicAltar:
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Players can wade directly across rivers (at great peril from crocodiles)
+ * to reach bridgeless regions such as the south-east shore.
+ */
+export function isTilePlayerTraversable(tile: TileType): boolean {
+  return tile === TileType.Water || isTileWalkable(tile);
+}
+
+export function isTileOpaque(tile: TileType): boolean {
+  switch (tile) {
+    case TileType.RockWall:
+    case TileType.ShrineWall:
+    case TileType.SakuraTree:
+    case TileType.Bamboo:
+    case TileType.ToriiPillar:
+      return true;
+    default:
+      return false;
+  }
+}
+
+export function getChunkKey(cx: number, cy: number): number {
+  return cy * WORLD_CHUNKS_X + cx;
+}
+
+/**
+ * Memory-optimized 256x256 (65,536 tiles) procedural Japanese world.
+ * Uses lazy 16x16 typed-array chunks with an LRU eviction cache so only
+ * nearby chunks consume RAM during seamless exploration.
+ */
+export class ProceduralWorld {
+  public readonly seed: number;
+  public readonly baseSeed: number;
+  public readonly realmId: RealmId;
+  public readonly spawnX: number;
+  public readonly spawnY: number;
+  public readonly shrines: ShrinePoint[];
+  public readonly chests: ChestPoint[];
+  public readonly portals: PortalPoint[];
+  public readonly relicAltars: RelicAltarPoint[];
+  public readonly exploredChunks: Set<number> = new Set();
+
+  private readonly chunkCache: Map<number, WorldChunk> = new Map();
+  private accessTick = 0;
+  private readonly roadSegments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+  private readonly shrineLookup: Map<number, ShrinePoint> = new Map();
+  private readonly chestLookup: Map<number, ChestPoint> = new Map();
+  private readonly portalLookup: Map<number, PortalPoint> = new Map();
+  private readonly relicLookup: Map<number, RelicAltarPoint> = new Map();
+
+  constructor(seed: number, realmId: RealmId = 'sakura-edo') {
+    this.baseSeed = seed >>> 0;
+    this.realmId = realmId;
+    this.seed = ((seed >>> 0) + REALMS[realmId].seedOffset) >>> 0;
+    this.spawnX = Math.floor(WORLD_WIDTH * 0.5);
+    this.spawnY = Math.floor(WORLD_HEIGHT * 0.5);
+
+    this.shrines = this.generateShrineLocations();
+    this.chests = this.generateChestLocations();
+    this.portals = this.generatePortalLocations();
+    this.relicAltars = this.generateRelicAltars();
+
+    for (const shrine of this.shrines) {
+      this.shrineLookup.set(shrine.y * WORLD_WIDTH + shrine.x, shrine);
+      this.roadSegments.push({
+        x1: this.spawnX,
+        y1: this.spawnY,
+        x2: shrine.x,
+        y2: shrine.y,
+      });
+    }
+    for (const chest of this.chests) {
+      this.chestLookup.set(chest.y * WORLD_WIDTH + chest.x, chest);
+    }
+    for (const portal of this.portals) {
+      this.portalLookup.set(portal.y * WORLD_WIDTH + portal.x, portal);
+    }
+    for (const relic of this.relicAltars) {
+      this.relicLookup.set(relic.y * WORLD_WIDTH + relic.x, relic);
+    }
+
+    // Pre-warm center chunks around spawn
+    this.ensureChunksAround(this.spawnX, this.spawnY, 2);
+  }
+
+  private generatePortalLocations(): PortalPoint[] {
+    const otherRealms = REALM_ORDER.filter((id) => id !== this.realmId);
+    const offsets: Array<[number, number]> = [
+      [5, -3], // Right beside the northern courtyard flank (immediately visible!)
+      [5, 3], // Right beside the southern courtyard flank (immediately visible!)
+    ];
+    return otherRealms.map((targetId, idx) => {
+      const [ox, oy] = offsets[idx] ?? [5, -3];
+      const def = REALMS[targetId];
+      return {
+        id: `portal-${this.realmId}-to-${targetId}`,
+        name: `Portal to ${def.name}`,
+        x: this.spawnX + ox,
+        y: this.spawnY + oy,
+        targetRealm: targetId,
+        colorRgb: def.portalColorRgb,
+      };
+    });
+  }
+
+  private generateRelicAltars(): RelicAltarPoint[] {
+    const realmQuests = HIDDEN_QUESTS.filter((q) => q.realm === this.realmId);
+    const coordsByQuest: Record<string, [number, number]> = {
+      'quest-flame-sword': [this.spawnX + 14, this.spawnY - 12],
+      'quest-shogun-shield': [this.spawnX + 46, this.spawnY + 34],
+      'quest-ice-sword': [this.spawnX + 17, this.spawnY - 13],
+      'quest-mythic-sword': [this.spawnX + 19, this.spawnY + 12],
+    };
+    return realmQuests.map((q) => {
+      const [rx, ry] = coordsByQuest[q.id] ?? [this.spawnX + 16, this.spawnY - 12];
+      const rgb: [number, number, number] =
+        q.rewardSwordId ? SWORDS[q.rewardSwordId].coreRgb : [245, 206, 116];
+      return {
+        id: q.id,
+        title: q.title,
+        x: Math.max(10, Math.min(WORLD_WIDTH - 11, rx)),
+        y: Math.max(10, Math.min(WORLD_HEIGHT - 11, ry)),
+        claimed: false,
+        rewardKind: q.rewardKind,
+        rewardSwordId: q.rewardSwordId,
+        colorRgb: rgb,
+      };
+    });
+  }
+
+  private generateShrineLocations(): ShrinePoint[] {
+    // Place 5 shrines in balanced cardinal/biome quadrants around the 256x256 world:
+    // 1st shrine is close enough (~22 tiles east-northeast) for early discovery,
+    // remaining 4 span the vast outer biomes.
+    const placements: Array<{ angle: number; dist: number; biome: BiomeId }> = [
+      { angle: -0.25, dist: 24, biome: 0 }, // Sakura Vale (early accessible)
+      { angle: -2.25, dist: 64, biome: 1 }, // Bamboo Highlands (NW)
+      { angle: 2.35, dist: 66, biome: 2 }, // Kamo Riverlands (SW)
+      { angle: 0.72, dist: 72, biome: 3 }, // Crimson Shrine Terraces (SE)
+      { angle: -1.15, dist: 92, biome: 4 }, // Ash Oni Caldera (far N/NE)
+    ];
+
+    return placements.map((p, idx) => {
+      const jitterA = (hash2D(idx, 11, this.seed) - 0.5) * 0.22;
+      const jitterD = (hash2D(idx, 23, this.seed) - 0.5) * 8;
+      const a = p.angle + jitterA;
+      const d = p.dist + jitterD;
+      const x = Math.max(18, Math.min(WORLD_WIDTH - 19, Math.round(this.spawnX + Math.cos(a) * d)));
+      const y = Math.max(18, Math.min(WORLD_HEIGHT - 19, Math.round(this.spawnY + Math.sin(a) * d)));
+      return {
+        id: idx,
+        name: SHRINE_TITLES[idx],
+        biome: p.biome,
+        x,
+        y,
+        attuned: false,
+      };
+    });
+  }
+
+  private generateChestLocations(): ChestPoint[] {
+    const chests: ChestPoint[] = [];
+    for (let i = 0; i < 24; i++) {
+      const angle = (i / 24) * Math.PI * 2 + hash2D(i, 71, this.seed) * 0.25;
+      const dist = 16 + hash2D(i, 89, this.seed) * 92;
+      const x = Math.max(12, Math.min(WORLD_WIDTH - 13, Math.round(this.spawnX + Math.cos(angle) * dist)));
+      const y = Math.max(12, Math.min(WORLD_HEIGHT - 13, Math.round(this.spawnY + Math.sin(angle) * dist)));
+      // Keep away from immediate spawn tile
+      if (Math.hypot(x - this.spawnX, y - this.spawnY) < 10) continue;
+      chests.push({
+        id: i,
+        x,
+        y,
+        opened: false,
+        biome: this.computeBiomeAt(x, y),
+      });
+    }
+    return chests;
+  }
+
+  public computeBiomeAt(wx: number, wy: number): BiomeId {
+    const dx = wx - this.spawnX;
+    const dy = wy - this.spawnY;
+    const dist = Math.hypot(dx, dy);
+
+    // Safe central Sakura Vale
+    if (dist < 34) return 0;
+
+    // Far North-East Ash Oni Caldera
+    const calderaDx = wx - (this.spawnX + 42);
+    const calderaDy = wy - (this.spawnY - 76);
+    if (Math.hypot(calderaDx, calderaDy) < 42) return 4;
+
+    const elev = fbm2D(wx * 0.018, wy * 0.018, this.seed + 101, 3);
+    const moist = fbm2D(wx * 0.021, wy * 0.021, this.seed + 307, 3);
+
+    if (dist > 96 && elev > 0.56) return 4; // Ash Caldera outer ridges
+    if (moist > 0.62) return 2; // Riverlands
+    if (dx < -14 && dy < 16) return 1; // Bamboo Highlands
+    if (dx > 12 && dy > 8) return 3; // Crimson Shrine Terraces
+    if (elev > 0.58) return 1;
+    if (moist < 0.38) return 3;
+    return 0;
+  }
+
+  private distanceToRoad(wx: number, wy: number): number {
+    let minD = 999;
+    // Gently meandering offset so roads look organic rather than ruler-straight
+    const wobbleX = (fbm2D(wx * 0.05, wy * 0.05, this.seed + 909, 2) - 0.5) * 4.5;
+    const wobbleY = (fbm2D(wx * 0.05 + 17, wy * 0.05 - 9, this.seed + 919, 2) - 0.5) * 4.5;
+    const px = wx + wobbleX;
+    const py = wy + wobbleY;
+
+    for (let i = 0; i < this.roadSegments.length; i++) {
+      const seg = this.roadSegments[i];
+      const vx = seg.x2 - seg.x1;
+      const vy = seg.y2 - seg.y1;
+      const lenSq = vx * vx + vy * vy;
+      let t = ((px - seg.x1) * vx + (py - seg.y1) * vy) / lenSq;
+      if (t < 0) t = 0;
+      else if (t > 1) t = 1;
+      const projX = seg.x1 + t * vx;
+      const projY = seg.y1 + t * vy;
+      const d = Math.hypot(px - projX, py - projY);
+      if (d < minD) minD = d;
+    }
+    return minD;
+  }
+
+  private isRiverAt(wx: number, wy: number): boolean {
+    const dx = wx - this.spawnX;
+    const dy = wy - this.spawnY;
+    if (Math.hypot(dx, dy) < 12) return false;
+    // Two winding river bands via ridge noise
+    const n1 = fbm2D(wx * 0.016, wy * 0.016, this.seed + 557, 3);
+    const riverBand = Math.abs(n1 - 0.5);
+    return riverBand < 0.022;
+  }
+
+  private generateChunk(cx: number, cy: number): WorldChunk {
+    const tiles = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
+    const biomes = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
+    const lights: LightSource[] = [];
+
+    const baseX = cx * CHUNK_SIZE;
+    const baseY = cy * CHUNK_SIZE;
+
+    for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+      const wy = baseY + ly;
+      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        const wx = baseX + lx;
+        const idx = ly * CHUNK_SIZE + lx;
+        const biome = this.computeBiomeAt(wx, wy);
+        const variant = Math.floor(hash2D(wx, wy, this.seed + 77) * 16) & 0x0f;
+        biomes[idx] = (variant << 4) | (biome & 0x0f);
+
+        // World boundary mountain rim
+        if (wx <= 2 || wy <= 2 || wx >= WORLD_WIDTH - 3 || wy >= WORLD_HEIGHT - 3) {
+          tiles[idx] = TileType.RockWall;
+          continue;
+        }
+
+        // Dimensional Portal tile (swirling realm gateway right beside spawn courtyard)
+        const portal = this.portalLookup.get(wy * WORLD_WIDTH + wx);
+        if (portal) {
+          tiles[idx] = TileType.Portal;
+          lights.push({
+            x: wx + 0.5,
+            y: wy + 0.5,
+            radius: 11.5,
+            r: portal.colorRgb[0],
+            g: portal.colorRgb[1],
+            b: portal.colorRgb[2],
+            intensity: 1.35,
+            flicker: 0.16,
+          });
+          continue;
+        }
+
+        // Hidden Quest Ancient Relic Altar (with small open clearing around it)
+        const relic = this.relicLookup.get(wy * WORLD_WIDTH + wx);
+        if (relic) {
+          tiles[idx] = relic.claimed ? TileType.StoneFloor : TileType.RelicAltar;
+          if (!relic.claimed) {
+            lights.push({
+              x: wx + 0.5,
+              y: wy + 0.5,
+              radius: 10.5,
+              r: relic.colorRgb[0],
+              g: relic.colorRgb[1],
+              b: relic.colorRgb[2],
+              intensity: 1.3,
+              flicker: 0.18,
+            });
+          }
+          continue;
+        }
+
+        // Guaranteed open Edo Courtyard Plaza at spawn framed by authentic 3D castle walls,
+        // wide eastern gateway, stone lanterns, flanking bamboo clusters, and sakura trees
+        const sdxSpawn = wx - this.spawnX;
+        const sdySpawn = wy - this.spawnY;
+        const spawnDist = Math.hypot(sdxSpawn, sdySpawn);
+        if (Math.abs(sdxSpawn) <= 8 && Math.abs(sdySpawn) <= 8) {
+          // Outer Edo Shikkui castle wall enclosure with wide 5-tile open gates on East, North, South, West
+          if (
+            (Math.abs(sdxSpawn) === 8 || Math.abs(sdySpawn) === 8) &&
+            Math.abs(sdxSpawn) > 2 &&
+            Math.abs(sdySpawn) > 2
+          ) {
+            tiles[idx] = TileType.ShrineWall;
+          } else if (
+            (Math.abs(sdxSpawn) === 5 && Math.abs(sdySpawn) === 4) ||
+            (sdxSpawn === 7 && Math.abs(sdySpawn) === 3)
+          ) {
+            tiles[idx] = TileType.Lantern;
+            lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 10, r: 255, g: 196, b: 118, intensity: 1.15, flicker: 0.14 });
+          } else if (
+            (sdxSpawn === 4 && sdySpawn === -5) ||
+            (sdxSpawn === 6 && sdySpawn === -5) ||
+            (sdxSpawn === 5 && sdySpawn === 6) ||
+            (sdxSpawn === -4 && sdySpawn === -5)
+          ) {
+            tiles[idx] = TileType.Bamboo;
+          } else if (
+            (sdxSpawn === 4 && sdySpawn === 5) ||
+            (sdxSpawn === -5 && sdySpawn === 5) ||
+            (sdxSpawn === 6 && sdySpawn === 6)
+          ) {
+            tiles[idx] = TileType.SakuraTree;
+          } else if (spawnDist <= 4.5) {
+            tiles[idx] = TileType.StoneFloor;
+          } else {
+            tiles[idx] = TileType.StoneRoad;
+          }
+          continue;
+        }
+
+        // Keep 3x3 stone clearing around each hidden Relic Altar so it's never buried in a tree/wall
+        let nearRelic = false;
+        for (let r = 0; r < this.relicAltars.length; r++) {
+          const al = this.relicAltars[r];
+          if (Math.abs(wx - al.x) <= 2 && Math.abs(wy - al.y) <= 2) {
+            tiles[idx] = TileType.StoneFloor;
+            nearRelic = true;
+            break;
+          }
+        }
+        if (nearRelic) continue;
+
+        // Shrine courtyard layout
+        let nearShrine = false;
+        for (let s = 0; s < this.shrines.length; s++) {
+          const sh = this.shrines[s];
+          const sdx = wx - sh.x;
+          const sdy = wy - sh.y;
+          if (Math.abs(sdx) <= 5 && Math.abs(sdy) <= 5) {
+            nearShrine = true;
+            if (sdx === 0 && sdy === 0) {
+              tiles[idx] = TileType.ToriiCore;
+              lights.push({
+                x: wx + 0.5,
+                y: wy + 0.5,
+                radius: 13,
+                r: sh.attuned ? 110 : 255,
+                g: sh.attuned ? 240 : 120,
+                b: sh.attuned ? 220 : 95,
+                intensity: 1.25,
+                flicker: 0.12,
+              });
+            } else if ((sdx === -2 || sdx === 2) && sdy === -1) {
+              tiles[idx] = TileType.ToriiPillar;
+            } else if ((sdx === -3 || sdx === 3) && sdy === 2) {
+              tiles[idx] = TileType.Brazier;
+              lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 9.5, r: 255, g: 158, b: 78, intensity: 1.05, flicker: 0.22 });
+            } else if (
+              (Math.abs(sdx) === 5 || Math.abs(sdy) === 5) &&
+              Math.abs(sdx) > 1 &&
+              Math.abs(sdy) > 1
+            ) {
+              tiles[idx] = TileType.ShrineWall;
+            } else {
+              tiles[idx] = TileType.StoneFloor;
+            }
+            break;
+          }
+        }
+        if (nearShrine) continue;
+
+        // Spirit Chest clearing
+        const chest = this.chestLookup.get(wy * WORLD_WIDTH + wx);
+        if (chest) {
+          tiles[idx] = chest.opened ? TileType.StoneFloor : TileType.Chest;
+          if (!chest.opened) {
+            lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 6.5, r: 250, g: 215, b: 110, intensity: 0.85, flicker: 0.1 });
+          }
+          continue;
+        }
+
+        const roadDist = this.distanceToRoad(wx, wy);
+        const river = this.isRiverAt(wx, wy);
+
+        if (river) {
+          if (roadDist < 2.2) {
+            tiles[idx] = TileType.Bridge;
+          } else {
+            tiles[idx] = TileType.Water;
+          }
+          continue;
+        }
+
+        if (roadDist < 1.85) {
+          tiles[idx] = TileType.StoneRoad;
+          continue;
+        }
+
+        // Occasional roadside stone lanterns for atmospheric pools of light
+        if (roadDist >= 2.2 && roadDist < 3.1 && hash2D(wx, wy, this.seed + 404) > 0.968) {
+          tiles[idx] = TileType.Lantern;
+          lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 8.5, r: 255, g: 194, b: 112, intensity: 0.95, flicker: 0.16 });
+          continue;
+        }
+
+        // Biome-specific procedural terrain & flora
+        const density = fbm2D(wx * 0.085, wy * 0.085, this.seed + 211, 2);
+        const roll = hash2D(wx, wy, this.seed + 613);
+
+        if (biome === 0) {
+          // Sakura Vale: cherry blossoms, scenic bamboo pockets, and weathered Edo garden walls
+          if (density > 0.72 && roll > 0.62) tiles[idx] = TileType.ShrineWall;
+          else if (density > 0.66 && roll > 0.40) tiles[idx] = TileType.SakuraTree;
+          else if (density > 0.54 && density <= 0.63 && roll > 0.64) tiles[idx] = TileType.Bamboo;
+          else if (density > 0.52 && roll > 0.72) tiles[idx] = TileType.TallGrass;
+          else tiles[idx] = TileType.Grass;
+        } else if (biome === 1) {
+          // Bamboo Highlands
+          if (density > 0.62 && roll > 0.35) tiles[idx] = TileType.Bamboo;
+          else if (density > 0.74 && roll > 0.25) tiles[idx] = TileType.RockWall;
+          else if (roll > 0.72) tiles[idx] = TileType.TallGrass;
+          else tiles[idx] = TileType.Grass;
+        } else if (biome === 2) {
+          // Kamo Riverlands
+          if (density > 0.72 && roll > 0.5) tiles[idx] = TileType.SakuraTree;
+          else if (density < 0.36 && roll > 0.45) tiles[idx] = TileType.Reed;
+          else if (roll > 0.8) tiles[idx] = TileType.TallGrass;
+          else tiles[idx] = TileType.Grass;
+        } else if (biome === 3) {
+          // Crimson Shrine Terraces
+          if (density > 0.73 && roll > 0.48) tiles[idx] = TileType.ShrineWall;
+          else if (density > 0.65 && roll > 0.75) tiles[idx] = TileType.SakuraTree;
+          else if (roll > 0.985) {
+            tiles[idx] = TileType.Brazier;
+            lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 9.0, r: 255, g: 142, b: 74, intensity: 1.0, flicker: 0.2 });
+          } else if (density < 0.38) tiles[idx] = TileType.StoneFloor;
+          else tiles[idx] = TileType.Grass;
+        } else {
+          // Ash Oni Caldera
+          if (density > 0.74 && roll > 0.36) tiles[idx] = TileType.RockWall;
+          else if (density < 0.26 && roll > 0.55) {
+            tiles[idx] = TileType.LavaRift;
+            if (roll > 0.82) {
+              lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 7.5, r: 255, g: 92, b: 48, intensity: 0.9, flicker: 0.25 });
+            }
+          } else tiles[idx] = TileType.AshGround;
+        }
+      }
+    }
+
+    return {
+      cx,
+      cy,
+      key: getChunkKey(cx, cy),
+      tiles,
+      biomes,
+      lastAccessTick: ++this.accessTick,
+      lights,
+    };
+  }
+
+  public getChunk(cx: number, cy: number): WorldChunk | null {
+    if (cx < 0 || cy < 0 || cx >= WORLD_CHUNKS_X || cy >= WORLD_CHUNKS_Y) return null;
+    const key = getChunkKey(cx, cy);
+    const cached = this.chunkCache.get(key);
+    if (cached) {
+      cached.lastAccessTick = ++this.accessTick;
+      return cached;
+    }
+
+    const chunk = this.generateChunk(cx, cy);
+    this.chunkCache.set(key, chunk);
+    this.evictIfNeeded();
+    return chunk;
+  }
+
+  private evictIfNeeded(): void {
+    if (this.chunkCache.size <= MAX_CACHED_CHUNKS) return;
+    let oldestKey = -1;
+    let oldestTick = Infinity;
+    for (const [k, c] of this.chunkCache) {
+      if (c.lastAccessTick < oldestTick) {
+        oldestTick = c.lastAccessTick;
+        oldestKey = k;
+      }
+    }
+    if (oldestKey !== -1) {
+      this.chunkCache.delete(oldestKey);
+    }
+  }
+
+  public ensureChunksAround(wx: number, wy: number, radiusChunks = 2): void {
+    const centerCx = Math.floor(wx / CHUNK_SIZE);
+    const centerCy = Math.floor(wy / CHUNK_SIZE);
+    for (let dy = -radiusChunks; dy <= radiusChunks; dy++) {
+      for (let dx = -radiusChunks; dx <= radiusChunks; dx++) {
+        const cx = centerCx + dx;
+        const cy = centerCy + dy;
+        const chunk = this.getChunk(cx, cy);
+        if (chunk && Math.abs(dx) <= 1 && Math.abs(dy) <= 1) {
+          this.exploredChunks.add(chunk.key);
+        }
+      }
+    }
+  }
+
+  public getTile(wx: number, wy: number): TileType {
+    const ix = Math.floor(wx);
+    const iy = Math.floor(wy);
+    if (ix < 0 || iy < 0 || ix >= WORLD_WIDTH || iy >= WORLD_HEIGHT) {
+      return TileType.RockWall;
+    }
+    const cx = ix >> 4;
+    const cy = iy >> 4;
+    const chunk = this.getChunk(cx, cy);
+    if (!chunk) return TileType.RockWall;
+    return chunk.tiles[((iy & 15) << 4) | (ix & 15)] as TileType;
+  }
+
+  public getBiomeAndVariant(wx: number, wy: number): { biome: BiomeId; variant: number } {
+    const ix = Math.floor(wx);
+    const iy = Math.floor(wy);
+    if (ix < 0 || iy < 0 || ix >= WORLD_WIDTH || iy >= WORLD_HEIGHT) {
+      return { biome: 4, variant: 0 };
+    }
+    const chunk = this.getChunk(ix >> 4, iy >> 4);
+    if (!chunk) return { biome: 0, variant: 0 };
+    const packed = chunk.biomes[((iy & 15) << 4) | (ix & 15)];
+    return {
+      biome: (packed & 0x0f) as BiomeId,
+      variant: (packed >> 4) & 0x0f,
+    };
+  }
+
+  public setTileIfLoaded(wx: number, wy: number, tile: TileType): void {
+    const ix = Math.floor(wx);
+    const iy = Math.floor(wy);
+    if (ix < 0 || iy < 0 || ix >= WORLD_WIDTH || iy >= WORLD_HEIGHT) return;
+    const chunk = this.chunkCache.get(getChunkKey(ix >> 4, iy >> 4));
+    if (!chunk) return;
+    chunk.tiles[((iy & 15) << 4) | (ix & 15)] = tile;
+  }
+
+  public markShrineAttuned(shrineId: number): ShrinePoint | null {
+    const shrine = this.shrines.find((s) => s.id === shrineId);
+    if (!shrine) return null;
+    shrine.attuned = true;
+    // Update light color if chunk is loaded
+    const chunk = this.chunkCache.get(getChunkKey(shrine.x >> 4, shrine.y >> 4));
+    if (chunk) {
+      for (const l of chunk.lights) {
+        if (Math.floor(l.x) === shrine.x && Math.floor(l.y) === shrine.y) {
+          l.r = 110;
+          l.g = 240;
+          l.b = 220;
+        }
+      }
+    }
+    return shrine;
+  }
+
+  public markChestOpened(chestId: number): ChestPoint | null {
+    const chest = this.chests.find((c) => c.id === chestId);
+    if (!chest) return null;
+    chest.opened = true;
+    this.setTileIfLoaded(chest.x, chest.y, TileType.StoneFloor);
+    const chunk = this.chunkCache.get(getChunkKey(chest.x >> 4, chest.y >> 4));
+    if (chunk) {
+      chunk.lights = chunk.lights.filter(
+        (l) => !(Math.floor(l.x) === chest.x && Math.floor(l.y) === chest.y)
+      );
+    }
+    return chest;
+  }
+
+  public isWalkable(wx: number, wy: number): boolean {
+    return isTileWalkable(this.getTile(wx, wy));
+  }
+
+  public isPlayerTraversable(wx: number, wy: number): boolean {
+    return isTilePlayerTraversable(this.getTile(wx, wy));
+  }
+
+  public isWaterAt(wx: number, wy: number): boolean {
+    return this.getTile(wx, wy) === TileType.Water;
+  }
+
+  public isOpaque(wx: number, wy: number): boolean {
+    return isTileOpaque(this.getTile(wx, wy));
+  }
+
+  public getLoadedChunkCount(): number {
+    return this.chunkCache.size;
+  }
+
+  public collectVisibleLights(
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+    out: LightSource[]
+  ): void {
+    const startCx = Math.max(0, Math.floor((minX - 12) / CHUNK_SIZE));
+    const endCx = Math.min(WORLD_CHUNKS_X - 1, Math.floor((maxX + 12) / CHUNK_SIZE));
+    const startCy = Math.max(0, Math.floor((minY - 12) / CHUNK_SIZE));
+    const endCy = Math.min(WORLD_CHUNKS_Y - 1, Math.floor((maxY + 12) / CHUNK_SIZE));
+
+    for (let cy = startCy; cy <= endCy; cy++) {
+      for (let cx = startCx; cx <= endCx; cx++) {
+        const chunk = this.getChunk(cx, cy);
+        if (!chunk) continue;
+        for (let i = 0; i < chunk.lights.length; i++) {
+          const l = chunk.lights[i];
+          if (l.x + l.radius >= minX && l.x - l.radius <= maxX && l.y + l.radius >= minY && l.y - l.radius <= maxY) {
+            out.push(l);
+          }
+        }
+      }
+    }
+  }
+
+  public getNearestUnattunedShrine(px: number, py: number): {
+    shrine: ShrinePoint | null;
+    dist: number;
+    dir: string;
+  } {
+    let best: ShrinePoint | null = null;
+    let bestDist = Infinity;
+    for (const s of this.shrines) {
+      if (s.attuned) continue;
+      const d = Math.hypot(s.x - px, s.y - py);
+      if (d < bestDist) {
+        bestDist = d;
+        best = s;
+      }
+    }
+    if (!best) return { shrine: null, dist: 0, dir: 'ALL PURIFIED' };
+    const angle = Math.atan2(best.y - py, best.x - px);
+    const dirs = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
+    const idx = Math.round(((angle + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 4)) % 8;
+    return { shrine: best, dist: Math.round(bestDist), dir: dirs[idx] };
+  }
+
+  public getBiomeNameAt(wx: number, wy: number): string {
+    const { biome } = this.getBiomeAndVariant(wx, wy);
+    return REALMS[this.realmId].biomeNames[biome];
+  }
+
+  public markRelicClaimed(questId: string): RelicAltarPoint | null {
+    const altar = this.relicAltars.find((r) => r.id === questId);
+    if (!altar) return null;
+    altar.claimed = true;
+    this.setTileIfLoaded(altar.x, altar.y, TileType.StoneFloor);
+    return altar;
+  }
+
+  /**
+   * Produces a compact ASCII overview grid (64x32) of the 256x256 world
+   * for the regional World Map modal.
+   */
+  public renderAsciiWorldMap(playerX: number, playerY: number): string[] {
+    const mapW = 64;
+    const mapH = 32;
+    const stepX = WORLD_WIDTH / mapW; // 4
+    const stepY = WORLD_HEIGHT / mapH; // 8
+
+    const lines: string[] = [];
+    const pCol = Math.floor(playerX / stepX);
+    const pRow = Math.floor(playerY / stepY);
+
+    for (let row = 0; row < mapH; row++) {
+      let line = '';
+      for (let col = 0; col < mapW; col++) {
+        if (col === pCol && row === pRow) {
+          line += '@';
+          continue;
+        }
+
+        // Check if any shrine falls in this cell
+        let shrineChar = '';
+        for (const s of this.shrines) {
+          if (Math.floor(s.x / stepX) === col && Math.floor(s.y / stepY) === row) {
+            shrineChar = s.attuned ? 'T' : '!';
+            break;
+          }
+        }
+        if (shrineChar) {
+          line += shrineChar;
+          continue;
+        }
+
+        const wx = Math.floor((col + 0.5) * stepX);
+        const wy = Math.floor((row + 0.5) * stepY);
+        const cx = wx >> 4;
+        const cy = wy >> 4;
+        const explored = this.exploredChunks.has(getChunkKey(cx, cy));
+
+        if (!explored) {
+          line += '.';
+          continue;
+        }
+
+        if (this.isRiverAt(wx, wy)) {
+          line += '~';
+        } else {
+          const b = this.computeBiomeAt(wx, wy);
+          if (b === 0) line += '*'; // Sakura
+          else if (b === 1) line += '|'; // Bamboo
+          else if (b === 2) line += ','; // Riverlands
+          else if (b === 3) line += '+'; // Crimson Shrine
+          else line += '^'; // Ash Caldera
+        }
+      }
+      lines.push(line);
+    }
+    return lines;
+  }
+
+  private cachedAtlasTerrain: Uint8Array | null = null;
+
+  /**
+   * Builds a 128x128 (2x2 tiles/cell) cartographic overview of the 256x256 world
+   * with roads, rivers, bridges, castle walls, groves, and explored chunk mask
+   * for the readable Realm Atlas modal.
+   */
+  public buildWorldAtlasData(): WorldAtlasData {
+    const size = ATLAS_SIZE;
+    if (!this.cachedAtlasTerrain) {
+      const terrain = new Uint8Array(size * size);
+      const step = WORLD_WIDTH / size; // 2 tiles per cell
+
+      for (let row = 0; row < size; row++) {
+        const wy = row * step + 1;
+        const rowOff = row * size;
+        for (let col = 0; col < size; col++) {
+          const wx = col * step + 1;
+
+          // World mountain rim
+          if (wx <= 3 || wy <= 3 || wx >= WORLD_WIDTH - 4 || wy >= WORLD_HEIGHT - 4) {
+            terrain[rowOff + col] = AtlasTerrain.MountainRim;
+            continue;
+          }
+
+          // Spawn Edo Courtyard walls & stone plaza
+          const sdxSpawn = wx - this.spawnX;
+          const sdySpawn = wy - this.spawnY;
+          if (Math.abs(sdxSpawn) <= 8 && Math.abs(sdySpawn) <= 8) {
+            if (
+              (Math.abs(sdxSpawn) >= 7 || Math.abs(sdySpawn) >= 7) &&
+              Math.abs(sdxSpawn) > 2 &&
+              Math.abs(sdySpawn) > 2
+            ) {
+              terrain[rowOff + col] = AtlasTerrain.CastleWall;
+            } else {
+              terrain[rowOff + col] = AtlasTerrain.StoneRoad;
+            }
+            continue;
+          }
+
+          // Shrine sanctuaries
+          let shrineCell: AtlasTerrain | null = null;
+          for (let s = 0; s < this.shrines.length; s++) {
+            const sh = this.shrines[s];
+            const sdx = wx - sh.x;
+            const sdy = wy - sh.y;
+            if (Math.abs(sdx) <= 5 && Math.abs(sdy) <= 5) {
+              if (
+                (Math.abs(sdx) >= 4 || Math.abs(sdy) >= 4) &&
+                Math.abs(sdx) > 1 &&
+                Math.abs(sdy) > 1
+              ) {
+                shrineCell = AtlasTerrain.CastleWall;
+              } else {
+                shrineCell = AtlasTerrain.StoneRoad;
+              }
+              break;
+            }
+          }
+          if (shrineCell !== null) {
+            terrain[rowOff + col] = shrineCell;
+            continue;
+          }
+
+          const roadDist = this.distanceToRoad(wx, wy);
+          const river =
+            this.isRiverAt(wx, wy) ||
+            this.isRiverAt(wx - 1, wy) ||
+            this.isRiverAt(wx, wy - 1);
+
+          if (river) {
+            terrain[rowOff + col] =
+              roadDist < 2.8 ? AtlasTerrain.Bridge : AtlasTerrain.Water;
+            continue;
+          }
+
+          if (roadDist < 2.2) {
+            terrain[rowOff + col] = AtlasTerrain.StoneRoad;
+            continue;
+          }
+
+          const biome = this.computeBiomeAt(wx, wy);
+          const detail = hash2D(col, row, this.seed + 511);
+
+          if (biome === 0) {
+            terrain[rowOff + col] =
+              detail > 0.84 ? AtlasTerrain.SakuraGrove : AtlasTerrain.SakuraGrass;
+          } else if (biome === 1) {
+            terrain[rowOff + col] =
+              detail > 0.72 ? AtlasTerrain.BambooGrove : AtlasTerrain.BambooGrass;
+          } else if (biome === 2) {
+            terrain[rowOff + col] = AtlasTerrain.RiverGrass;
+          } else if (biome === 3) {
+            terrain[rowOff + col] = AtlasTerrain.CrimsonGround;
+          } else {
+            const lavaNoise = fbm2D(wx * 0.08, wy * 0.08, this.seed + 881, 2);
+            terrain[rowOff + col] =
+              lavaNoise > 0.67 ? AtlasTerrain.LavaRift : AtlasTerrain.AshGround;
+          }
+        }
+      }
+      this.cachedAtlasTerrain = terrain;
+    }
+
+    const exploredMask = new Uint8Array(WORLD_CHUNKS_X * WORLD_CHUNKS_Y);
+    for (const key of this.exploredChunks) {
+      if (key >= 0 && key < exploredMask.length) {
+        exploredMask[key] = 1;
+      }
+    }
+
+    return {
+      size,
+      chunksX: WORLD_CHUNKS_X,
+      chunksY: WORLD_CHUNKS_Y,
+      terrain: this.cachedAtlasTerrain,
+      exploredMask,
+      spawnX: this.spawnX,
+      spawnY: this.spawnY,
+      realmId: this.realmId,
+      portals: this.portals,
+      relicAltars: this.relicAltars,
+    };
+  }
+}
+
+export const ATLAS_SIZE = 128;
+
+export enum AtlasTerrain {
+  SakuraGrass = 0,
+  BambooGrass = 1,
+  RiverGrass = 2,
+  CrimsonGround = 3,
+  AshGround = 4,
+  StoneRoad = 5,
+  Water = 6,
+  Bridge = 7,
+  CastleWall = 8,
+  MountainRim = 9,
+  SakuraGrove = 10,
+  BambooGrove = 11,
+  LavaRift = 12,
+}
+
+export interface WorldAtlasData {
+  size: number;
+  chunksX: number;
+  chunksY: number;
+  terrain: Uint8Array;
+  exploredMask: Uint8Array;
+  spawnX: number;
+  spawnY: number;
+  realmId: RealmId;
+  portals: PortalPoint[];
+  relicAltars: RelicAltarPoint[];
+}

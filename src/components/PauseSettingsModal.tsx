@@ -1,0 +1,406 @@
+import React, { useState } from 'react';
+import {
+  FontScale,
+  GameSettings,
+  LightingQuality,
+  SaveSlotSummary,
+  TERMINAL_THEMES,
+  TerminalThemeId,
+} from '../engine/types';
+
+interface PauseSettingsModalProps {
+  isFromTitle: boolean;
+  settings: GameSettings;
+  saveSlots: SaveSlotSummary[];
+  currentSeed: number;
+  loadedChunks: number;
+  totalTiles: number;
+  onClose: () => void;
+  onRestartWithSeed: (seed?: number) => void;
+  onReturnToTitle: () => void;
+  onSaveSlot: (slot: number) => void;
+  onLoadSlot: (slot: number) => void;
+  onDeleteSlot: (slot: number) => void;
+  onExportSave: () => string;
+  onImportSave: (json: string) => boolean;
+  onUpdateSettings: (partial: Partial<GameSettings>) => void;
+}
+
+const THEME_IDS: TerminalThemeId[] = ['edo-ink', 'midnight', 'amber-crt', 'jade-crt'];
+
+export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
+  isFromTitle,
+  settings,
+  saveSlots,
+  currentSeed,
+  loadedChunks,
+  totalTiles,
+  onClose,
+  onRestartWithSeed,
+  onReturnToTitle,
+  onSaveSlot,
+  onLoadSlot,
+  onDeleteSlot,
+  onExportSave,
+  onImportSave,
+  onUpdateSettings,
+}) => {
+  const [tab, setTab] = useState<'saves' | 'settings'>(isFromTitle ? 'settings' : 'saves');
+  const [seedInput, setSeedInput] = useState(String(currentSeed));
+  const [importText, setImportText] = useState('');
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  const handleExport = () => {
+    const json = onExportSave();
+    setImportText(json);
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(json).catch(() => {});
+    }
+    setFeedback('Save JSON exported into the box below.');
+  };
+
+  const handleImport = () => {
+    if (!importText.trim()) {
+      setFeedback('Paste a valid save JSON string first.');
+      return;
+    }
+    const ok = onImportSave(importText);
+    if (ok) {
+      setFeedback('Save imported and loaded.');
+    } else {
+      setFeedback('Invalid save data format.');
+    }
+  };
+
+  const handleStartSeed = () => {
+    const parsed = Number(seedInput.trim());
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setFeedback('Enter a positive numeric seed.');
+      return;
+    }
+    onRestartWithSeed(Math.floor(parsed));
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-30 flex items-center justify-center p-4"
+      style={{ backgroundColor: 'rgba(8, 7, 10, 0.80)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label={isFromTitle ? 'Settings and Saves' : 'Game Paused'}
+    >
+      <div className="w-full max-w-2xl border border-[#4a3e36] bg-[#131116] text-[#ece4d6] p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-[#2e2724] pb-4 mb-5">
+          <div>
+            <h2 className="font-display text-2xl font-bold tracking-wide text-[#f6eee0]">
+              {isFromTitle ? 'Configuration & Saves' : 'Paused'}
+            </h2>
+            <p className="text-xs font-terminal text-[#9c8e7b] mt-1 tabular-nums">
+              World Seed {currentSeed} · {totalTiles.toLocaleString()} Tiles · {loadedChunks} Active Chunks
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 bg-[#c84b44] hover:bg-[#dc5850] text-[#fff8ef] text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {isFromTitle ? 'Back to Title' : 'Resume'}
+          </button>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="flex items-center gap-2 mb-5">
+          <button
+            type="button"
+            onClick={() => setTab('saves')}
+            className={`px-4 py-2 text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0 border ${
+              tab === 'saves'
+                ? 'bg-[#251f23] border-[#c84b44] text-[#f8f0e3]'
+                : 'bg-[#17141a] border-[#312a27] text-[#a99c8a] hover:text-[#ece4d6]'
+            }`}
+          >
+            Save & Load Progress
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('settings')}
+            className={`px-4 py-2 text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0 border ${
+              tab === 'settings'
+                ? 'bg-[#251f23] border-[#c84b44] text-[#f8f0e3]'
+                : 'bg-[#17141a] border-[#312a27] text-[#a99c8a] hover:text-[#ece4d6]'
+            }`}
+          >
+            Terminal & Lighting Settings
+          </button>
+        </div>
+
+        {feedback && (
+          <div className="mb-4 px-3 py-2 bg-[#1e1a1c] border border-[#6e5a44] text-xs font-terminal text-[#f1d9a8]">
+            {feedback}
+          </div>
+        )}
+
+        {tab === 'saves' ? (
+          <div className="space-y-4">
+            <div className="space-y-2.5">
+              {saveSlots.map((slot) => (
+                <div
+                  key={slot.slot}
+                  className="flex flex-wrap items-center justify-between gap-3 p-3.5 bg-[#19161c] border border-[#312a27]"
+                >
+                  <div>
+                    <div className="text-sm font-semibold text-[#f3eadc]">
+                      Slot {slot.slot + 1} {slot.slot === 0 ? '(Auto-Save)' : ''}
+                    </div>
+                    {slot.exists ? (
+                      <div className="text-xs font-terminal text-[#a89a86] tabular-nums mt-0.5">
+                        Lv.{slot.level} · {slot.biomeName} · Shrines {slot.shrinesAttuned}/
+                        {slot.totalShrines} · Score {slot.score.toLocaleString()}
+                      </div>
+                    ) : (
+                      <div className="text-xs font-terminal text-[#7a6f62] mt-0.5">Empty Slot</div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {!isFromTitle && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSaveSlot(slot.slot);
+                          setFeedback(`Saved progress to Slot ${slot.slot + 1}.`);
+                        }}
+                        className="px-3 py-1.5 bg-[#2a2428] hover:bg-[#3a3136] border border-[#56483e] text-xs font-medium text-[#f2e8d6] cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Save
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!slot.exists}
+                      onClick={() => onLoadSlot(slot.slot)}
+                      className="px-3 py-1.5 bg-[#1e2926] hover:bg-[#273934] disabled:opacity-40 disabled:cursor-not-allowed border border-[#3d5c53] text-xs font-medium text-[#c2f2e4] cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      Load
+                    </button>
+                    {slot.exists && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeleteSlot(slot.slot);
+                          setFeedback(`Cleared Slot ${slot.slot + 1}.`);
+                        }}
+                        className="px-2.5 py-1.5 bg-[#26191a] hover:bg-[#3a2224] border border-[#593033] text-xs text-[#f0a8a8] cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* JSON Save Export / Import */}
+            <div className="pt-3 border-t border-[#2d2623]">
+              <div className="flex items-center justify-between mb-2">
+                <label htmlFor="save-json-field" className="text-xs font-semibold text-[#cfc2ae]">
+                  Backup Save JSON
+                </label>
+                <div className="flex gap-2">
+                  {!isFromTitle && (
+                    <button
+                      type="button"
+                      onClick={handleExport}
+                      className="px-3 py-1 bg-[#221d23] hover:bg-[#2f2830] border border-[#453a34] text-xs text-[#e8dcc8] cursor-pointer"
+                    >
+                      Export Current
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleImport}
+                    className="px-3 py-1 bg-[#221d23] hover:bg-[#2f2830] border border-[#453a34] text-xs text-[#e8dcc8] cursor-pointer"
+                  >
+                    Import & Play
+                  </button>
+                </div>
+              </div>
+              <textarea
+                id="save-json-field"
+                value={importText}
+                onChange={(e) => setImportText(e.target.value)}
+                rows={2}
+                placeholder="Paste exported save JSON here to restore across devices..."
+                className="w-full p-2.5 bg-[#0e0c10] border border-[#352d29] font-terminal text-xs text-[#d6cab7] focus:outline-none focus:border-[#c84b44]"
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {/* Terminal Palette */}
+            <div>
+              <span className="block text-xs font-semibold text-[#cfc2ae] mb-2">
+                Terminal Color Palette
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {THEME_IDS.map((tid) => {
+                  const t = TERMINAL_THEMES[tid];
+                  const active = settings.theme === tid;
+                  return (
+                    <button
+                      key={tid}
+                      type="button"
+                      onClick={() => onUpdateSettings({ theme: tid })}
+                      className={`px-3 py-2 text-xs font-medium border text-left cursor-pointer ${
+                        active
+                          ? 'bg-[#261f23] border-[#c84b44] text-[#fff6ea]'
+                          : 'bg-[#18151b] border-[#312a27] text-[#b4a796] hover:text-[#ece4d6]'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Lighting & Font Scale */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <span className="block text-xs font-semibold text-[#cfc2ae] mb-2">
+                  Dynamic Lighting Engine
+                </span>
+                <div className="flex gap-2">
+                  {(['raycast', 'fast'] as LightingQuality[]).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => onUpdateSettings({ lightingQuality: mode })}
+                      className={`flex-1 px-3 py-2 text-xs font-medium border cursor-pointer ${
+                        settings.lightingQuality === mode
+                          ? 'bg-[#261f23] border-[#c84b44] text-[#fff6ea]'
+                          : 'bg-[#18151b] border-[#312a27] text-[#b4a796]'
+                      }`}
+                    >
+                      {mode === 'raycast' ? 'Full Raycast Shadows' : 'Fast Radial'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-xs font-semibold text-[#cfc2ae] mb-2">
+                  ASCII Cell Size
+                </span>
+                <div className="flex gap-2">
+                  {(['compact', 'standard', 'large'] as FontScale[]).map((sc) => (
+                    <button
+                      key={sc}
+                      type="button"
+                      onClick={() => onUpdateSettings({ fontScale: sc })}
+                      className={`flex-1 px-2.5 py-2 text-xs font-medium border capitalize cursor-pointer ${
+                        settings.fontScale === sc
+                          ? 'bg-[#261f23] border-[#c84b44] text-[#fff6ea]'
+                          : 'bg-[#18151b] border-[#312a27] text-[#b4a796]'
+                      }`}
+                    >
+                      {sc}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Toggles & Audio Volume */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ scanlines: !settings.scanlines })}
+                className="px-3 py-2.5 bg-[#18151b] border border-[#312a27] flex items-center justify-between text-xs cursor-pointer"
+              >
+                <span>CRT Scanlines</span>
+                <span className="font-terminal text-[#e5c896]">
+                  {settings.scanlines ? 'ON' : 'OFF'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ weatherEffects: !settings.weatherEffects })}
+                className="px-3 py-2.5 bg-[#18151b] border border-[#312a27] flex items-center justify-between text-xs cursor-pointer"
+              >
+                <span>Ambient Petals</span>
+                <span className="font-terminal text-[#e5c896]">
+                  {settings.weatherEffects ? 'ON' : 'OFF'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ muted: !settings.muted })}
+                className="px-3 py-2.5 bg-[#18151b] border border-[#312a27] flex items-center justify-between text-xs cursor-pointer"
+              >
+                <span>Sound Audio</span>
+                <span className="font-terminal text-[#e5c896]">
+                  {settings.muted ? 'MUTED' : `${Math.round(settings.volume * 100)}%`}
+                </span>
+              </button>
+            </div>
+
+            {/* Procedural World Seed Generator */}
+            <div className="pt-3 border-t border-[#2d2623]">
+              <label htmlFor="world-seed-input" className="block text-xs font-semibold text-[#cfc2ae] mb-2">
+                Generate New Procedural Realm Seed
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="world-seed-input"
+                  type="text"
+                  value={seedInput}
+                  onChange={(e) => setSeedInput(e.target.value)}
+                  className="flex-1 px-3 py-2 bg-[#0e0c10] border border-[#352d29] font-terminal text-xs text-[#ece4d6] focus:outline-none focus:border-[#c84b44]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setSeedInput(String(Math.floor(100000 + Math.random() * 8999999)))}
+                  className="px-3 py-2 bg-[#221d23] hover:bg-[#2f2830] border border-[#453a34] text-xs text-[#e8dcc8] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Randomize
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStartSeed}
+                  className="px-4 py-2 bg-[#c84b44] hover:bg-[#dc5850] text-xs font-semibold text-[#fff8ef] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Launch Realm
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Footer actions */}
+        {!isFromTitle && (
+          <div className="flex items-center justify-between border-t border-[#2e2724] pt-4 mt-6">
+            <button
+              type="button"
+              onClick={onReturnToTitle}
+              className="px-4 py-2 bg-[#1a161c] hover:bg-[#262029] border border-[#3b322e] text-xs text-[#cbbda8] cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Title Screen
+            </button>
+            <button
+              type="button"
+              onClick={() => onRestartWithSeed()}
+              className="px-4 py-2 bg-[#261c1d] hover:bg-[#382627] border border-[#61393b] text-xs text-[#f2b8b5] cursor-pointer whitespace-nowrap shrink-0"
+            >
+              New Procedural World
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

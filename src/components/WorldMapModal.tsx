@@ -1,0 +1,505 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { REALMS } from '../engine/realms';
+import { ShrinePoint } from '../engine/types';
+import {
+  AtlasTerrain,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+  WorldAtlasData,
+} from '../engine/world';
+
+interface WorldMapModalProps {
+  atlasData: WorldAtlasData;
+  shrines: ShrinePoint[];
+  playerX: number;
+  playerY: number;
+  playerAngle: number;
+  biomeName: string;
+  exploredCount: number;
+  onClose: () => void;
+}
+
+const CANVAS_PX = 512; // 128 atlas cells * 4px per cell
+const FOV_HALF_RAD = 0.56;
+
+function getAtlasTerrainColor(code: AtlasTerrain): string {
+  switch (code) {
+    case AtlasTerrain.SakuraGrass:
+      return '#233b28';
+    case AtlasTerrain.BambooGrass:
+      return '#1d442b';
+    case AtlasTerrain.RiverGrass:
+      return '#264938';
+    case AtlasTerrain.CrimsonGround:
+      return '#462b2c';
+    case AtlasTerrain.AshGround:
+      return '#332c33';
+    case AtlasTerrain.StoneRoad:
+      return '#837567';
+    case AtlasTerrain.Water:
+      return '#24609c';
+    case AtlasTerrain.Bridge:
+      return '#c48b51';
+    case AtlasTerrain.CastleWall:
+      return '#dfd0bc';
+    case AtlasTerrain.MountainRim:
+      return '#4c4855';
+    case AtlasTerrain.SakuraGrove:
+      return '#df86ae';
+    case AtlasTerrain.BambooGrove:
+      return '#3cb368';
+    case AtlasTerrain.LavaRift:
+      return '#e0532c';
+    default:
+      return '#233b28';
+  }
+}
+
+export const WorldMapModal: React.FC<WorldMapModalProps> = ({
+  atlasData,
+  shrines,
+  playerX,
+  playerY,
+  playerAngle,
+  biomeName,
+  exploredCount,
+  onClose,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [hoveredShrineId, setHoveredShrineId] = useState<number | null>(null);
+  const exploredPct = Math.round((exploredCount / 256) * 100);
+
+  // Pick highlighted shrine: hovered shrine, or nearest unattuned shrine
+  let targetShrine: ShrinePoint | null = null;
+  if (hoveredShrineId !== null) {
+    targetShrine = shrines.find((s) => s.id === hoveredShrineId) ?? null;
+  } else {
+    let bestDist = Infinity;
+    for (const s of shrines) {
+      if (s.attuned) continue;
+      const d = Math.hypot(s.x - playerX, s.y - playerY);
+      if (d < bestDist) {
+        bestDist = d;
+        targetShrine = s;
+      }
+    }
+  }
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const { size, chunksX, chunksY, terrain, exploredMask, spawnX, spawnY } = atlasData;
+    const cellPx = CANVAS_PX / size; // 4px
+
+    // 1. Base terrain raster matching the corner minimap's visual language
+    ctx.fillStyle = '#100f14';
+    ctx.fillRect(0, 0, CANVAS_PX, CANVAS_PX);
+
+    for (let row = 0; row < size; row++) {
+      const py = row * cellPx;
+      const rowOff = row * size;
+      for (let col = 0; col < size; col++) {
+        const code = terrain[rowOff + col] as AtlasTerrain;
+        const px = col * cellPx;
+        ctx.fillStyle = getAtlasTerrainColor(code);
+        ctx.fillRect(px, py, cellPx, cellPx);
+
+        // Vermilion roof accent on Edo castle walls so sanctuaries stand out crisply
+        if (code === AtlasTerrain.CastleWall) {
+          ctx.fillStyle = '#b43f37';
+          ctx.fillRect(px, py, cellPx, 1.5);
+        }
+      }
+    }
+
+    // 2. Cartographic fog-of-war veil over uncharted 16x16 chunks
+    // Keeps roads, rivers, and biomes softly readable while explored regions pop vibrantly
+    const chunkPx = CANVAS_PX / chunksX; // 32px
+    ctx.fillStyle = 'rgba(10, 9, 14, 0.50)';
+    for (let cy = 0; cy < chunksY; cy++) {
+      for (let cx = 0; cx < chunksX; cx++) {
+        if (!exploredMask[cy * chunksX + cx]) {
+          ctx.fillRect(cx * chunkPx, cy * chunkPx, chunkPx, chunkPx);
+        }
+      }
+    }
+
+    // Subtle illuminated border around explored frontier chunks
+    ctx.strokeStyle = 'rgba(235, 206, 152, 0.24)';
+    ctx.lineWidth = 1;
+    for (let cy = 0; cy < chunksY; cy++) {
+      for (let cx = 0; cx < chunksX; cx++) {
+        if (!exploredMask[cy * chunksX + cx]) continue;
+        const x0 = cx * chunkPx;
+        const y0 = cy * chunkPx;
+        if (cy === 0 || !exploredMask[(cy - 1) * chunksX + cx]) {
+          ctx.beginPath();
+          ctx.moveTo(x0, y0 + 0.5);
+          ctx.lineTo(x0 + chunkPx, y0 + 0.5);
+          ctx.stroke();
+        }
+        if (cy === chunksY - 1 || !exploredMask[(cy + 1) * chunksX + cx]) {
+          ctx.beginPath();
+          ctx.moveTo(x0, y0 + chunkPx - 0.5);
+          ctx.lineTo(x0 + chunkPx, y0 + chunkPx - 0.5);
+          ctx.stroke();
+        }
+        if (cx === 0 || !exploredMask[cy * chunksX + (cx - 1)]) {
+          ctx.beginPath();
+          ctx.moveTo(x0 + 0.5, y0);
+          ctx.lineTo(x0 + 0.5, y0 + chunkPx);
+          ctx.stroke();
+        }
+        if (cx === chunksX - 1 || !exploredMask[cy * chunksX + (cx + 1)]) {
+          ctx.beginPath();
+          ctx.moveTo(x0 + chunkPx - 0.5, y0);
+          ctx.lineTo(x0 + chunkPx - 0.5, y0 + chunkPx);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // 3. Subtle 64-tile sector grid lines
+    ctx.strokeStyle = 'rgba(245, 236, 224, 0.08)';
+    ctx.lineWidth = 1;
+    for (let g = 1; g <= 3; g++) {
+      const pos = (CANVAS_PX / 4) * g + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(pos, 0);
+      ctx.lineTo(pos, CANVAS_PX);
+      ctx.moveTo(0, pos);
+      ctx.lineTo(CANVAS_PX, pos);
+      ctx.stroke();
+    }
+
+    const toCanvasX = (wx: number) => (wx / WORLD_WIDTH) * CANVAS_PX;
+    const toCanvasY = (wy: number) => (wy / WORLD_HEIGHT) * CANVAS_PX;
+
+    // 4. Spawn Courtyard marker
+    const sx = toCanvasX(spawnX);
+    const sy = toCanvasY(spawnY);
+    ctx.strokeStyle = 'rgba(229, 200, 150, 0.55)';
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(sx - 6, sy - 6, 12, 12);
+
+    // 5. Dashed golden bearing line from Samurai to active/hovered Torii Shrine
+    const px = toCanvasX(playerX);
+    const py = toCanvasY(playerY);
+    if (targetShrine) {
+      const tx = toCanvasX(targetShrine.x + 0.5);
+      const ty = toCanvasY(targetShrine.y + 0.5);
+      ctx.save();
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = targetShrine.attuned
+        ? 'rgba(94, 234, 212, 0.55)'
+        : 'rgba(253, 230, 138, 0.65)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 6. Live 64-degree Player FOV sight cone (matching Minimap)
+    const coneRadius = 46;
+    const coneGrad = ctx.createRadialGradient(px, py, 2, px, py, coneRadius);
+    coneGrad.addColorStop(0, 'rgba(235, 206, 152, 0.42)');
+    coneGrad.addColorStop(1, 'rgba(235, 206, 152, 0.02)');
+    ctx.fillStyle = coneGrad;
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.arc(px, py, coneRadius, playerAngle - FOV_HALF_RAD, playerAngle + FOV_HALF_RAD);
+    ctx.closePath();
+    ctx.fill();
+
+    // 7. All 5 Sacred Torii Shrines with glowing diamonds & numbered badges
+    shrines.forEach((s, idx) => {
+      const mx = toCanvasX(s.x + 0.5);
+      const my = toCanvasY(s.y + 0.5);
+      const isHighlighted = targetShrine?.id === s.id;
+
+      // Soft targeting halo for nearest / hovered shrine
+      if (isHighlighted) {
+        ctx.strokeStyle = s.attuned ? 'rgba(94, 234, 212, 0.85)' : 'rgba(253, 230, 138, 0.90)';
+        ctx.lineWidth = 1.75;
+        ctx.beginPath();
+        ctx.arc(mx, my, 12.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Outer dark halo for crisp contrast
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = '#0d0b0f';
+      ctx.fillRect(-7.5, -7.5, 15, 15);
+      ctx.fillStyle = s.attuned ? '#5eead4' : '#f43f5e';
+      ctx.strokeStyle = s.attuned ? '#0d2e2a' : '#fde68a';
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(-5.5, -5.5, 11, 11);
+      ctx.strokeRect(-5.5, -5.5, 11, 11);
+      ctx.restore();
+
+      // Number badge next to shrine diamond
+      const numLabel = String(idx + 1);
+      const labelX = mx > CANVAS_PX - 30 ? mx - 16 : mx + 10;
+      const labelY = my < 22 ? my + 14 : my - 10;
+      ctx.fillStyle = 'rgba(13, 11, 15, 0.90)';
+      ctx.fillRect(labelX - 2, labelY - 9, 13, 13);
+      ctx.strokeStyle = s.attuned ? '#5eead4' : '#c84b44';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(labelX - 2, labelY - 9, 13, 13);
+      ctx.font = 'bold 10px "JetBrains Mono", monospace';
+      ctx.fillStyle = s.attuned ? '#5eead4' : '#fde68a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(numLabel, labelX + 4.5, labelY - 2);
+    });
+
+    // 7.5 Realm Portals (swirling violet/cyan vortex rings) & Unclaimed Hidden Relic Altars
+    for (const portal of atlasData.portals) {
+      const mx = toCanvasX(portal.x + 0.5);
+      const my = toCanvasY(portal.y + 0.5);
+      ctx.fillStyle = '#0d0b0f';
+      ctx.beginPath();
+      ctx.arc(mx, my, 8.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgb(${portal.colorRgb[0]}, ${portal.colorRgb[1]}, ${portal.colorRgb[2]})`;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(mx, my, 6.0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    for (const relic of atlasData.relicAltars) {
+      if (relic.claimed) continue;
+      const mx = toCanvasX(relic.x + 0.5);
+      const my = toCanvasY(relic.y + 0.5);
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = '#0d0b0f';
+      ctx.fillRect(-6.5, -6.5, 13, 13);
+      ctx.fillStyle = '#facc15';
+      ctx.strokeStyle = '#fffbeb';
+      ctx.lineWidth = 1.4;
+      ctx.fillRect(-4.5, -4.5, 9, 9);
+      ctx.strokeRect(-4.5, -4.5, 9, 9);
+      ctx.restore();
+    }
+
+    // 8. Samurai directional arrowhead at player position (matching Minimap)
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(playerAngle);
+    ctx.beginPath();
+    ctx.moveTo(9, 0);
+    ctx.lineTo(-6.2, -5.8);
+    ctx.lineTo(-3.0, 0);
+    ctx.lineTo(-6.2, 5.8);
+    ctx.closePath();
+    ctx.fillStyle = '#f7efe0';
+    ctx.strokeStyle = '#0d0b0f';
+    ctx.lineWidth = 2;
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }, [atlasData, shrines, playerX, playerY, playerAngle, targetShrine]);
+
+  return (
+    <div
+      className="fixed inset-0 z-30 flex items-center justify-center p-4"
+      style={{ backgroundColor: 'rgba(8, 7, 10, 0.84)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Realm Atlas Map"
+    >
+      <div className="w-full max-w-[780px] border border-[#4a3e36] bg-[#110f14] text-[#ece4d6] p-5 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[#2e2724] pb-3 mb-4">
+          <div>
+            <h2 className="font-display text-xl font-bold tracking-wide text-[#f6eee0]">
+              {REALMS[atlasData.realmId].name} — Atlas
+            </h2>
+            <p className="text-xs font-terminal text-[#a89a86] tabular-nums mt-0.5">
+              {biomeName} · Position ({playerX}, {playerY}) · {exploredPct}% Charted
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 bg-[#c84b44] hover:bg-[#dc5850] text-xs font-semibold text-[#fff8ef] cursor-pointer whitespace-nowrap shrink-0"
+          >
+            Close [Tab]
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-[minmax(0,460px)_1fr] gap-5 items-start">
+          {/* Crisp Visual Cartographic Canvas (Matching Minimap Style) */}
+          <div className="relative bg-[#09080b] border border-[#3a312b] p-2">
+            <div className="relative border border-[#2b2420] overflow-hidden leading-none">
+              <canvas
+                ref={canvasRef}
+                width={CANVAS_PX}
+                height={CANVAS_PX}
+                className="block w-full aspect-square"
+                aria-label="Interactive Realm Atlas terrain map"
+              />
+
+              {/* Crisp Cardinal Rim Labels */}
+              <span
+                aria-hidden="true"
+                className="absolute top-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 font-terminal text-[10px] font-bold leading-none text-[#f0645a] border border-[#3d332d]"
+                style={{ backgroundColor: 'rgba(13, 11, 15, 0.90)' }}
+              >
+                N
+              </span>
+              <span
+                aria-hidden="true"
+                className="absolute bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 font-terminal text-[10px] font-semibold leading-none text-[#c8bba7] border border-[#2f2824]"
+                style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
+              >
+                S
+              </span>
+              <span
+                aria-hidden="true"
+                className="absolute left-1.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 font-terminal text-[10px] font-semibold leading-none text-[#c8bba7] border border-[#2f2824]"
+                style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
+              >
+                W
+              </span>
+              <span
+                aria-hidden="true"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 font-terminal text-[10px] font-semibold leading-none text-[#c8bba7] border border-[#2f2824]"
+                style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
+              >
+                E
+              </span>
+            </div>
+
+            <div className="mt-1.5 flex items-center justify-between text-[10px] font-terminal text-[#9c8e7b] px-0.5">
+              <span>Bright = Charted · Dim = Unexplored</span>
+              <span className="tabular-nums">Hover shrine to highlight route</span>
+            </div>
+          </div>
+
+          {/* Visual Legend & Interactive Shrine Checklist */}
+          <div className="space-y-4 text-xs">
+            <div>
+              <h3 className="font-semibold text-[#e5d8c5] mb-2">Map Legend</h3>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 font-terminal text-[11px] text-[#c2b5a2]">
+                <div className="flex items-center gap-2">
+                  <svg viewBox="0 0 12 12" className="w-3 h-3 shrink-0" aria-hidden="true">
+                    <polygon points="11,6 2,2 4.5,6 2,10" fill="#f7efe0" stroke="#0d0b0f" strokeWidth="1" />
+                  </svg>
+                  <span>Samurai</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-block w-2.5 h-2.5 rotate-45 bg-[#f43f5e] border border-[#fde68a] shrink-0" />
+                  <span>Unattuned</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-block w-2.5 h-2.5 rotate-45 bg-[#5eead4] border border-[#0d2e2a] shrink-0" />
+                  <span>Purified</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-block w-2.5 h-2.5 bg-[#dfd0bc] border-t-2 border-[#b43f37] shrink-0" />
+                  <span>Castle Wall</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-block w-2.5 h-2.5 bg-[#837567] shrink-0" />
+                  <span>Stone Road</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-block w-2.5 h-2.5 bg-[#24609c] shrink-0" />
+                  <span>Kamo River</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-block w-2.5 h-2.5 bg-[#df86ae] shrink-0" />
+                  <span>Sakura Vale</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-block w-2.5 h-2.5 bg-[#3cb368] shrink-0" />
+                  <span>Bamboo</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-block w-2.5 h-2.5 bg-[#462b2c] border border-[#6e4648] shrink-0" />
+                  <span>Terraces</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-block w-2.5 h-2.5 bg-[#e0532c] shrink-0" />
+                  <span>Ash Caldera</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#7dd3fc] border border-[#ffffff] shrink-0" />
+                  <span>Realm Portal</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-block w-2.5 h-2.5 rotate-45 bg-[#facc15] border border-[#fffbeb] shrink-0" />
+                  <span>Hidden Relic</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="border-t border-[#2d2623] pt-3">
+              <h3 className="font-semibold text-[#e5d8c5] mb-2">Sacred Torii Shrines</h3>
+              <ul className="space-y-1.5 text-[11px]">
+                {shrines.map((s, idx) => {
+                  const dist = Math.round(Math.hypot(s.x - playerX, s.y - playerY));
+                  const isTarget = targetShrine?.id === s.id;
+                  return (
+                    <li
+                      key={s.id}
+                      onMouseEnter={() => setHoveredShrineId(s.id)}
+                      onMouseLeave={() => setHoveredShrineId(null)}
+                      className="flex items-center justify-between gap-2 px-2 py-1.5 border transition-colors cursor-default"
+                      style={{
+                        backgroundColor: isTarget
+                          ? 'rgba(34, 28, 36, 0.95)'
+                          : 'rgba(18, 15, 22, 0.7)',
+                        borderColor: isTarget
+                          ? s.attuned
+                            ? '#5eead4'
+                            : '#d8b46c'
+                          : '#2a2320',
+                      }}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-4 h-4 flex items-center justify-center font-terminal text-[10px] font-bold shrink-0 border"
+                          style={{
+                            borderColor: s.attuned ? '#5eead4' : '#c84b44',
+                            color: s.attuned ? '#5eead4' : '#fde68a',
+                            backgroundColor: '#0e0c11',
+                          }}
+                        >
+                          {idx + 1}
+                        </span>
+                        <span
+                          className={`truncate ${
+                            s.attuned ? 'text-[#5eead4]' : 'text-[#efe5d5]'
+                          }`}
+                        >
+                          {s.name}
+                        </span>
+                      </div>
+                      <span className="font-terminal tabular-nums text-[10px] text-[#a39482] shrink-0">
+                        {s.attuned ? 'PURE' : `${dist}m`}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

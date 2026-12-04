@@ -1,0 +1,2381 @@
+import { SamuraiAudioSynth } from './audio';
+import {
+  computeAttackDamage,
+  createEnemy,
+  resolveElementalReaction,
+  stepEnemyBehavior,
+  xpRequiredForLevel,
+} from './combat';
+import {
+  CrocodileEntity,
+  MAX_ACTIVE_CROCODILES,
+  collectRiverSpawnCandidates,
+  createCrocodile,
+  stepCrocodileBehavior,
+} from './crocodiles';
+import {
+  angleToCompassDegrees,
+  compassDegreesToCardinal,
+  computeShrineBearings,
+  sampleMinimapSnapshot,
+} from './navigation';
+import { WolfensteinAsciiRenderer } from './raycaster3d';
+import {
+  ArmoryState,
+  HiddenQuestId,
+  REALMS,
+  RealmId,
+  SWORDS,
+  SwordId,
+  applyShieldMitigation,
+  createInitialArmory,
+  cycleEquippedSword,
+  unlockQuestReward,
+} from './realms';
+import { hash2D } from './rng';
+import {
+  WeatherState,
+  WeatherType,
+  createWeatherState,
+  cycleNextWeather,
+  getWeatherModifiers,
+  stepWeatherState,
+} from './weather';
+import {
+  SAVE_VERSION,
+  loadBestScore,
+  loadFromSlot,
+  loadSettings,
+  saveBestScore,
+  saveSettings,
+  saveToSlot,
+} from './storage';
+import { AsciiTerminalBuffer } from './terminalBuffer';
+import {
+  BIOME_NAMES,
+  BiomeId,
+  ElementType,
+  EnemyArchetype,
+  EnemyEntity,
+  GamePhase,
+  GameSettings,
+  HudSnapshot,
+  LightSource,
+  Projectile,
+  RunOutcomeSnapshot,
+  STANCES,
+  SaveGameData,
+  TileType,
+} from './types';
+import {
+  ProceduralWorld,
+  TOTAL_WORLD_TILES,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+} from './world';
+
+const MAX_PARTICLES = 384;
+const MAX_PROJECTILES = 36;
+const MAX_ACTIVE_ENEMIES = 28;
+const MAX_ATTACK_TOKENS = 3;
+
+export class SamuraiGameEngine {
+  private hostEl: HTMLElement | null = null;
+  private canvas: HTMLCanvasElement | null = null;
+  private ctx: CanvasRenderingContext2D | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+
+  private readonly terminal = new AsciiTerminalBuffer();
+  private readonly raycaster = new WolfensteinAsciiRenderer();
+  private readonly audio = new SamuraiAudioSynth();
+
+  public world: ProceduralWorld;
+  public settings: GameSettings;
+
+  private phase: GamePhase = 'title';
+  private worldMapOpen = false;
+  private armoryOpen = false;
+  private outcome: RunOutcomeSnapshot | null = null;
+
+  // Dynamic Weather, Multi-Realm Portals & Samurai Armory / Hidden Quests
+  private weatherState: WeatherState = createWeatherState('clear');
+  private armory: ArmoryState = createInitialArmory();
+  private shieldBlockFlash = 0;
+  private portalWarpFlash = 0;
+  private hitSparkTimer = 0;
+
+  private rafId: number | null = null;
+  private lastTimestamp = 0;
+  private simAccumulator = 0;
+  private elapsedSec = 0;
+  private playTime = 0;
+  private fpsSmoothed = 60;
+  private hudEmitTimer = 0;
+
+  // Hitstop & camera trauma
+  private hitstopTimer = 0;
+  private cameraTrauma = 0;
+  private defeatDelayTimer = 0;
+  private pendingDefeat = false;
+
+  // First-person 3D samurai camera & player state
+  private playerX = 128.5;
+  private playerY = 128.5;
+  private playerAngle = -0.22; // Facing ENE through Edo courtyard gate toward Torii Shrine & Mt. Fuji
+  private playerHp = 120;
+  private playerMaxHp = 120;
+  private playerTrailHp = 120;
+  private playerStamina = 100;
+  private playerMaxStamina = 100;
+  private playerEnergy = 40;
+  private readonly playerMaxEnergy = 100;
+  private playerLevel = 1;
+  private playerXp = 0;
+  private playerXpToNext = xpRequiredForLevel(1);
+  private playerAttackPower = 18;
+  private stance: ElementType = 'kaze';
+
+  private walkDistance = 0;
+  private footstepAccum = 0;
+  private playerHitFlash = 0;
+  private invulnTimer = 0;
+
+  // First-person combat & katana animation state
+  private dashTimer = 0;
+  private dashDirX = 1;
+  private dashDirY = 0;
+  private dashCooldown = 0;
+  private attackCooldown = 0;
+  private comboStep = 0;
+  private comboResetTimer = 0;
+  private slashAnimAge = 0;
+  private slashAnimDuration = 0.22;
+  private skillCooldown = 0;
+  private skillMaxCooldown = STANCES.kaze.skillCooldown;
+  private skillFlash = 0;
+  private burstFlash = 0;
+
+  // Input buffering & mouse look
+  private readonly heldKeys = new Set<string>();
+  private readonly justPressedKeys = new Set<string>();
+  private attackBufferTimer = 0;
+  private dashBufferTimer = 0;
+  private skillBufferTimer = 0;
+  private isDraggingLook = false;
+  private lastPointerX = 0;
+  private pointerDownMoved = false;
+
+  // Title camera tour state
+  private titleCamX = 127.0;
+  private titleCamY = 128.5;
+  private titleCamAngle = -0.18;
+
+  // World progression & stats
+  private timeOfDay = 0.72; // Golden-crimson Edo sunset twilight
+  private score = 0;
+  private bestScore = 0;
+  private enemiesDefeated = 0;
+  private reactionsTriggered = 0;
+  private nextEnemyId = 1;
+  private enemySpawnTimer = 1.2;
+  private reactionBanner: { text: string; color: string; timer: number } | null = null;
+  private interactPrompt: string | null = null;
+
+  // Entities & zero-GC SoA particle ring buffer
+  private enemies: EnemyEntity[] = [];
+  private crocodiles: CrocodileEntity[] = [];
+  private nextCrocId = 1;
+  private crocSpawnTimer = 0.4;
+  private crocLeapOverlayTimer = 0;
+  private readonly crocLeapOverlayDuration = 0.72;
+  private wasPlayerInWater = false;
+  private readonly projectiles: Projectile[] = [];
+
+  private readonly pActive = new Uint8Array(MAX_PARTICLES);
+  private readonly pX = new Float32Array(MAX_PARTICLES);
+  private readonly pY = new Float32Array(MAX_PARTICLES);
+  private readonly pVx = new Float32Array(MAX_PARTICLES);
+  private readonly pVy = new Float32Array(MAX_PARTICLES);
+  private readonly pAge = new Float32Array(MAX_PARTICLES);
+  private readonly pLife = new Float32Array(MAX_PARTICLES);
+  private readonly pChar = new Uint8Array(MAX_PARTICLES);
+  private readonly pR = new Uint8Array(MAX_PARTICLES);
+  private readonly pG = new Uint8Array(MAX_PARTICLES);
+  private readonly pB = new Uint8Array(MAX_PARTICLES);
+  private particleCursor = 0;
+
+  // Pre-allocated scratch buffers
+  private dirtyScratch = new Uint32Array(272 * 128);
+  private readonly visibleLightsScratch: LightSource[] = [];
+  private ambientPetalTimer = 0;
+  private canvasW = 1280;
+  private canvasH = 720;
+
+  private readonly onHudUpdate: (snapshot: HudSnapshot) => void;
+
+  private readonly boundKeyDown: (e: KeyboardEvent) => void;
+  private readonly boundKeyUp: (e: KeyboardEvent) => void;
+  private readonly boundBlur: () => void;
+  private readonly boundVisibility: () => void;
+  private readonly boundMouseMove: (e: MouseEvent) => void;
+  private readonly boundMouseUp: () => void;
+
+  constructor(onHudUpdate: (snapshot: HudSnapshot) => void) {
+    this.onHudUpdate = onHudUpdate;
+    this.settings = loadSettings();
+    this.bestScore = loadBestScore();
+    this.audio.configure(this.settings.muted, this.settings.volume);
+
+    const initialSeed = 20260417;
+    this.world = new ProceduralWorld(initialSeed);
+    this.playerX = this.world.spawnX + 0.5;
+    this.playerY = this.world.spawnY + 0.5;
+
+    for (let i = 0; i < MAX_PROJECTILES; i++) {
+      this.projectiles.push({
+        active: false,
+        fromPlayer: false,
+        x: 0,
+        y: 0,
+        vx: 0,
+        vy: 0,
+        life: 0,
+        maxLife: 1,
+        damage: 10,
+        element: null,
+        charCode: 42,
+        r: 255,
+        g: 255,
+        b: 255,
+      });
+    }
+
+    this.boundKeyDown = this.handleKeyDown.bind(this);
+    this.boundKeyUp = this.handleKeyUp.bind(this);
+    this.boundBlur = this.clearAllInputs.bind(this);
+    this.boundVisibility = () => {
+      if (document.hidden) this.clearAllInputs();
+    };
+    this.boundMouseMove = this.handleMouseMove.bind(this);
+    this.boundMouseUp = () => {
+      this.isDraggingLook = false;
+    };
+  }
+
+  public mount(hostEl: HTMLElement): void {
+    this.hostEl = hostEl;
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('data-testid', 'ascii-terminal-canvas');
+    canvas.className = 'block w-full h-full outline-none';
+    canvas.tabIndex = 0;
+    hostEl.innerHTML = '';
+    hostEl.appendChild(canvas);
+
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d', { alpha: false });
+    this.terminal.setConfig(this.settings.theme, this.settings.scanlines);
+
+    this.handleResize();
+
+    this.resizeObserver = new ResizeObserver(() => {
+      this.handleResize();
+    });
+    this.resizeObserver.observe(hostEl);
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen) return;
+      if (e.button === 0) {
+        this.isDraggingLook = true;
+        this.lastPointerX = e.clientX;
+        this.pointerDownMoved = false;
+        this.attackBufferTimer = 0.14;
+      } else if (e.button === 2) {
+        this.isDraggingLook = true;
+        this.lastPointerX = e.clientX;
+      }
+    });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    window.addEventListener('keydown', this.boundKeyDown);
+    window.addEventListener('keyup', this.boundKeyUp);
+    window.addEventListener('blur', this.boundBlur);
+    window.addEventListener('mousemove', this.boundMouseMove);
+    window.addEventListener('mouseup', this.boundMouseUp);
+    document.addEventListener('visibilitychange', this.boundVisibility);
+
+    const params = new URLSearchParams(window.location.search);
+    const riverParam = params.get('river');
+    const realmParam = params.get('realm') as RealmId | null;
+    const weatherParam = params.get('weather') as WeatherType | null;
+    const showcaseParam = params.get('showcase');
+    const swordParam = params.get('sword') as SwordId | null;
+
+    const initialRealm: RealmId =
+      realmParam && REALMS[realmParam] ? realmParam : 'sakura-edo';
+
+    if (riverParam === '1' || riverParam === 'leap') {
+      this.startNewGame(this.world.baseSeed, initialRealm);
+      this.positionPlayerAtSouthEastRiver(riverParam === 'leap');
+    } else if (params.get('autostart') === '1' || showcaseParam === '1') {
+      this.startNewGame(this.world.baseSeed, initialRealm);
+    } else {
+      this.setPhase('title');
+      this.seedTitleAmbientPetals();
+    }
+
+    if (
+      weatherParam &&
+      (weatherParam === 'clear' ||
+        weatherParam === 'rain' ||
+        weatherParam === 'snow' ||
+        weatherParam === 'fog')
+    ) {
+      this.weatherState = createWeatherState(weatherParam);
+      this.weatherState.intensity = weatherParam === 'clear' ? 0 : 1.0;
+    }
+
+    if (showcaseParam === '1') {
+      this.armory = {
+        unlockedSwords: ['iron', 'flame', 'ice', 'mythic'],
+        equippedSword:
+          swordParam && SWORDS[swordParam] ? swordParam : 'flame',
+        shieldUnlocked: true,
+        shieldActive: true,
+        completedQuests: [
+          'quest-flame-sword',
+          'quest-shogun-shield',
+          'quest-ice-sword',
+        ],
+      };
+      this.world.relicAltars.forEach((r) => {
+        if (this.armory.completedQuests.includes(r.id)) {
+          this.world.markRelicClaimed(r.id);
+        }
+      });
+      if (params.get('slash') === '1') {
+        this.comboStep = 3;
+        this.slashAnimDuration = 0.55;
+        this.slashAnimAge = 0.30;
+        this.hitSparkTimer = 0.14;
+      }
+      this.emitHud();
+    }
+
+    this.lastTimestamp = performance.now();
+    this.loop(this.lastTimestamp);
+  }
+
+  public unmount(): void {
+    if (this.rafId !== null) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = null;
+    }
+    if (this.resizeObserver) {
+      this.resizeObserver.disconnect();
+      this.resizeObserver = null;
+    }
+    window.removeEventListener('keydown', this.boundKeyDown);
+    window.removeEventListener('keyup', this.boundKeyUp);
+    window.removeEventListener('blur', this.boundBlur);
+    window.removeEventListener('mousemove', this.boundMouseMove);
+    window.removeEventListener('mouseup', this.boundMouseUp);
+    document.removeEventListener('visibilitychange', this.boundVisibility);
+    if (document.pointerLockElement === this.canvas) {
+      document.exitPointerLock?.();
+    }
+    if (this.hostEl) {
+      this.hostEl.innerHTML = '';
+    }
+    this.canvas = null;
+    this.ctx = null;
+  }
+
+  private handleMouseMove(e: MouseEvent): void {
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen) return;
+    if (document.pointerLockElement === this.canvas) {
+      this.playerAngle += e.movementX * 0.0032;
+    } else if (this.isDraggingLook) {
+      const dx = e.clientX - this.lastPointerX;
+      this.lastPointerX = e.clientX;
+      if (Math.abs(dx) > 1) this.pointerDownMoved = true;
+      this.playerAngle += dx * 0.0055;
+    }
+  }
+
+  private handleResize(): void {
+    if (!this.hostEl || !this.canvas || !this.ctx) return;
+    const rect = this.hostEl.getBoundingClientRect();
+    const w = Math.max(320, Math.floor(rect.width));
+    const h = Math.max(240, Math.floor(rect.height));
+    this.canvasW = w;
+    this.canvasH = h;
+    // Match native canvas backing size to CSS pixels for crisp 1:1 micro-ASCII scaling
+    this.canvas.width = w;
+    this.canvas.height = h;
+
+    const { cols, rows } = this.terminal.resizeForViewport(w, h, this.settings.fontScale);
+    const cellCount = cols * rows;
+    if (this.dirtyScratch.length < cellCount) {
+      this.dirtyScratch = new Uint32Array(cellCount);
+    }
+    this.terminal.invalidateAll();
+  }
+
+  private clearAllInputs(): void {
+    this.heldKeys.clear();
+    this.justPressedKeys.clear();
+    this.isDraggingLook = false;
+  }
+
+  private setPhase(next: GamePhase): void {
+    this.phase = next;
+    document.body.dataset.state = next;
+    if (next === 'playing') {
+      this.clearAllInputs();
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      this.canvas?.focus();
+    } else {
+      this.worldMapOpen = false;
+      this.armoryOpen = false;
+      this.clearAllInputs();
+      if (document.pointerLockElement) {
+        document.exitPointerLock?.();
+      }
+    }
+    this.emitHud();
+  }
+
+  public startNewGame(seed?: number, realmId: RealmId = 'sakura-edo'): void {
+    const chosenSeed =
+      seed !== undefined ? seed >>> 0 : ((Date.now() ^ (Math.random() * 0xffffffff)) >>> 0);
+    this.world = new ProceduralWorld(chosenSeed, realmId);
+    this.weatherState = createWeatherState(REALMS[realmId].defaultWeather);
+    this.armory = createInitialArmory();
+    this.armoryOpen = false;
+    this.shieldBlockFlash = 0;
+    this.portalWarpFlash = 0;
+    this.hitSparkTimer = 0;
+
+    this.playerX = this.world.spawnX - 2.0;
+    this.playerY = this.world.spawnY + 0.5;
+    // Face directly east-northeast through the courtyard archway toward portals, bamboo, sakura, and Torii Shrine
+    const firstShrine = this.world.shrines[0];
+    this.playerAngle = firstShrine
+      ? Math.atan2(firstShrine.y - this.playerY, firstShrine.x - this.playerX)
+      : -0.18;
+
+    this.playerMaxHp = 120;
+    this.playerHp = 120;
+    this.playerTrailHp = 120;
+    this.playerMaxStamina = 100;
+    this.playerStamina = 100;
+    this.playerEnergy = 45;
+    this.playerLevel = 1;
+    this.playerXp = 0;
+    this.playerXpToNext = xpRequiredForLevel(1);
+    this.playerAttackPower = 18;
+    this.stance = 'kaze';
+    this.skillCooldown = 0;
+    this.skillMaxCooldown = STANCES.kaze.skillCooldown;
+    this.comboStep = 0;
+    this.comboResetTimer = 0;
+    this.slashAnimAge = 0;
+    this.skillFlash = 0;
+    this.burstFlash = 0;
+    this.dashTimer = 0;
+    this.dashCooldown = 0;
+    this.invulnTimer = 0.8;
+    this.playerHitFlash = 0;
+    this.hitstopTimer = 0;
+    this.cameraTrauma = 0;
+    this.pendingDefeat = false;
+    this.defeatDelayTimer = 0;
+    this.outcome = null;
+
+    this.timeOfDay = realmId === 'frost-peaks' ? 0.48 : realmId === 'shadow-citadel' ? 0.86 : 0.72;
+    this.score = 0;
+    this.enemiesDefeated = 0;
+    this.reactionsTriggered = 0;
+    this.playTime = 0;
+    this.reactionBanner = null;
+    this.interactPrompt = null;
+
+    this.clearPools();
+    this.enemies = [];
+    this.crocodiles = [];
+    this.crocSpawnTimer = 0.2;
+    this.crocLeapOverlayTimer = 0;
+    this.wasPlayerInWater = false;
+    this.spawnInitialEncounters();
+    this.seedTitleAmbientPetals();
+    this.terminal.invalidateAll();
+    this.setPhase('playing');
+  }
+
+  public loadGameData(data: SaveGameData): void {
+    const realmId: RealmId =
+      data.world.realmId && REALMS[data.world.realmId] ? data.world.realmId : 'sakura-edo';
+    this.world = new ProceduralWorld(data.seed, realmId);
+    for (const id of data.world.attunedShrineIds) {
+      this.world.markShrineAttuned(id);
+    }
+    for (const id of data.world.openedChestIds) {
+      this.world.markChestOpened(id);
+    }
+    for (const ck of data.world.exploredChunks) {
+      this.world.exploredChunks.add(ck);
+    }
+
+    this.weatherState = createWeatherState(
+      data.world.weather ?? REALMS[realmId].defaultWeather
+    );
+    this.armory = data.armory
+      ? {
+          unlockedSwords: [...data.armory.unlockedSwords],
+          equippedSword: data.armory.equippedSword,
+          shieldUnlocked: data.armory.shieldUnlocked,
+          shieldActive: data.armory.shieldActive,
+          completedQuests: [...data.armory.completedQuests],
+        }
+      : createInitialArmory();
+    for (const qid of this.armory.completedQuests) {
+      this.world.markRelicClaimed(qid);
+    }
+    this.armoryOpen = false;
+    this.shieldBlockFlash = 0;
+    this.portalWarpFlash = 0;
+    this.hitSparkTimer = 0;
+
+    this.playerX = Math.max(4, Math.min(WORLD_WIDTH - 5, data.player.x));
+    this.playerY = Math.max(4, Math.min(WORLD_HEIGHT - 5, data.player.y));
+    if (!this.world.isPlayerTraversable(this.playerX, this.playerY)) {
+      this.playerX = this.world.spawnX - 2.0;
+      this.playerY = this.world.spawnY + 0.5;
+    }
+    this.playerAngle = -0.18;
+    this.crocodiles = [];
+    this.crocLeapOverlayTimer = 0;
+    this.wasPlayerInWater = this.world.isWaterAt(this.playerX, this.playerY);
+    this.world.ensureChunksAround(this.playerX, this.playerY, 2);
+
+    this.playerHp = Math.min(data.player.maxHp, Math.max(10, data.player.hp));
+    this.playerMaxHp = data.player.maxHp;
+    this.playerTrailHp = this.playerHp;
+    this.playerStamina = data.player.stamina;
+    this.playerMaxStamina = data.player.maxStamina;
+    this.playerEnergy = data.player.energy;
+    this.playerLevel = data.player.level;
+    this.playerXp = data.player.xp;
+    this.playerXpToNext = data.player.xpToNext;
+    this.playerAttackPower = data.player.attackPower;
+    this.stance = data.player.stance;
+    this.skillCooldown = 0;
+    this.skillMaxCooldown = STANCES[this.stance].skillCooldown;
+
+    this.timeOfDay = data.world.timeOfDay;
+    this.score = data.stats.score;
+    this.bestScore = Math.max(this.bestScore, data.stats.bestScore);
+    this.enemiesDefeated = data.stats.enemiesDefeated;
+    this.reactionsTriggered = data.stats.reactionsTriggered;
+    this.playTime = data.stats.playTime;
+
+    this.pendingDefeat = false;
+    this.outcome = null;
+    this.clearPools();
+    this.enemies = [];
+    this.spawnInitialEncounters();
+    this.terminal.invalidateAll();
+    this.setPhase('playing');
+  }
+
+  public exportSaveData(): SaveGameData {
+    return {
+      version: SAVE_VERSION,
+      savedAt: Date.now(),
+      seed: this.world.baseSeed,
+      player: {
+        x: this.playerX,
+        y: this.playerY,
+        hp: Math.round(this.playerHp),
+        maxHp: this.playerMaxHp,
+        stamina: Math.round(this.playerStamina),
+        maxStamina: this.playerMaxStamina,
+        energy: Math.round(this.playerEnergy),
+        level: this.playerLevel,
+        xp: this.playerXp,
+        xpToNext: this.playerXpToNext,
+        stance: this.stance,
+        attackPower: this.playerAttackPower,
+      },
+      world: {
+        realmId: this.world.realmId,
+        weather: this.weatherState.current,
+        timeOfDay: this.timeOfDay,
+        attunedShrineIds: this.world.shrines.filter((s) => s.attuned).map((s) => s.id),
+        openedChestIds: this.world.chests.filter((c) => c.opened).map((c) => c.id),
+        exploredChunks: Array.from(this.world.exploredChunks),
+      },
+      armory: {
+        unlockedSwords: [...this.armory.unlockedSwords],
+        equippedSword: this.armory.equippedSword,
+        shieldUnlocked: this.armory.shieldUnlocked,
+        shieldActive: this.armory.shieldActive,
+        completedQuests: [...this.armory.completedQuests],
+      },
+      stats: {
+        score: this.score,
+        bestScore: Math.max(this.bestScore, this.score),
+        enemiesDefeated: this.enemiesDefeated,
+        reactionsTriggered: this.reactionsTriggered,
+        playTime: Math.round(this.playTime),
+      },
+    };
+  }
+
+  public saveGameToSlot(slot: number): boolean {
+    return saveToSlot(slot, this.exportSaveData());
+  }
+
+  public loadGameFromSlot(slot: number): boolean {
+    const data = loadFromSlot(slot);
+    if (!data) return false;
+    this.loadGameData(data);
+    return true;
+  }
+
+  public updateSettings(partial: Partial<GameSettings>): void {
+    const fontChanged = partial.fontScale && partial.fontScale !== this.settings.fontScale;
+    this.settings = { ...this.settings, ...partial };
+    saveSettings(this.settings);
+    this.audio.configure(this.settings.muted, this.settings.volume);
+    this.terminal.setConfig(this.settings.theme, this.settings.scanlines);
+    if (fontChanged) {
+      this.handleResize();
+    } else {
+      this.terminal.invalidateAll();
+    }
+    this.emitHud();
+  }
+
+  public toggleMute(): void {
+    this.updateSettings({ muted: !this.settings.muted });
+  }
+
+  public togglePause(): void {
+    if (this.phase === 'playing') {
+      this.setPhase('paused');
+    } else if (this.phase === 'paused') {
+      this.setPhase('playing');
+    }
+  }
+
+  public toggleWorldMap(): void {
+    if (this.phase !== 'playing') return;
+    this.armoryOpen = false;
+    this.worldMapOpen = !this.worldMapOpen;
+    this.clearAllInputs();
+    if (this.worldMapOpen && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    this.emitHud();
+  }
+
+  public toggleArmory(): void {
+    if (this.phase !== 'playing') return;
+    this.worldMapOpen = false;
+    this.armoryOpen = !this.armoryOpen;
+    this.clearAllInputs();
+    if (this.armoryOpen && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    this.emitHud();
+  }
+
+  public cycleWeather(): void {
+    const next = cycleNextWeather(this.weatherState.current);
+    this.weatherState.current = next;
+    this.weatherState.intensity = next === 'clear' ? 0 : 0.95;
+    this.weatherState.timer = 45;
+    const wm = getWeatherModifiers(next, 1);
+    this.reactionBanner = {
+      text: `WEATHER: ${wm.label.toUpperCase()}`,
+      color: next === 'snow' ? '#bae6fd' : next === 'rain' ? '#60a5fa' : next === 'fog' ? '#cbd5e1' : '#f5d27a',
+      timer: 1.5,
+    };
+    this.emitHud();
+  }
+
+  public selectSword(swordId: SwordId): void {
+    if (!this.armory.unlockedSwords.includes(swordId)) return;
+    this.armory.equippedSword = swordId;
+    const sw = SWORDS[swordId];
+    this.audio.playSlash(2, this.stance);
+    this.reactionBanner = {
+      text: `EQUIPPED ${sw.name.toUpperCase()}`,
+      color: sw.colorHex,
+      timer: 1.5,
+    };
+    this.emitHud();
+  }
+
+  public cycleSword(): void {
+    if (this.armory.unlockedSwords.length <= 1) {
+      this.reactionBanner = {
+        text: 'FIND HIDDEN QUESTS TO UNLOCK BLADES [I]',
+        color: '#e5c896',
+        timer: 1.6,
+      };
+      this.emitHud();
+      return;
+    }
+    const next = cycleEquippedSword(this.armory);
+    this.selectSword(next);
+  }
+
+  public toggleShield(): void {
+    if (!this.armory.shieldUnlocked) {
+      this.reactionBanner = {
+        text: 'WARD SHIELD LOCKED — SEEK HIDDEN QUEST [I]',
+        color: '#e5c896',
+        timer: 1.6,
+      };
+      this.emitHud();
+      return;
+    }
+    this.armory.shieldActive = !this.armory.shieldActive;
+    this.shieldBlockFlash = this.armory.shieldActive ? 0.32 : 0;
+    this.audio.playShieldBlock();
+    this.reactionBanner = {
+      text: this.armory.shieldActive ? 'WARD SHIELD RAISED (-45% DMG)' : 'WARD SHIELD STOWED',
+      color: '#e5c896',
+      timer: 1.4,
+    };
+    this.emitHud();
+  }
+
+  public warpToRealm(targetRealm: RealmId): void {
+    if (targetRealm === this.world.realmId) return;
+    this.armoryOpen = false;
+    this.worldMapOpen = false;
+    this.world = new ProceduralWorld(this.world.baseSeed, targetRealm);
+    for (const qid of this.armory.completedQuests) {
+      this.world.markRelicClaimed(qid);
+    }
+    this.weatherState = createWeatherState(REALMS[targetRealm].defaultWeather);
+    this.timeOfDay =
+      targetRealm === 'frost-peaks' ? 0.48 : targetRealm === 'shadow-citadel' ? 0.86 : 0.72;
+    this.playerX = this.world.spawnX - 2.0;
+    this.playerY = this.world.spawnY + 0.5;
+    const firstShrine = this.world.shrines[0];
+    this.playerAngle = firstShrine
+      ? Math.atan2(firstShrine.y - this.playerY, firstShrine.x - this.playerX)
+      : -0.18;
+    this.portalWarpFlash = 1.0;
+    this.invulnTimer = Math.max(this.invulnTimer, 1.0);
+    this.enemies = [];
+    this.crocodiles = [];
+    this.crocLeapOverlayTimer = 0;
+    this.wasPlayerInWater = false;
+    this.clearPools();
+    this.spawnInitialEncounters();
+    this.audio.playPortalWarp();
+    this.reactionBanner = {
+      text: `ENTERED ${REALMS[targetRealm].name.toUpperCase()}`,
+      color: REALMS[targetRealm].accentHex,
+      timer: 2.2,
+    };
+    this.terminal.invalidateAll();
+    this.emitHud();
+  }
+
+  private claimHiddenQuest(questId: HiddenQuestId): void {
+    const res = unlockQuestReward(this.armory, questId);
+    this.world.markRelicClaimed(questId);
+    if (!res.newlyCompleted) return;
+    this.score += 650;
+    this.grantXp(95);
+    this.audio.playQuestUnlock();
+    this.reactionBanner = {
+      text: `HIDDEN RELIC UNLOCKED: ${res.rewardLabel.toUpperCase()}`,
+      color: res.colorHex,
+      timer: 2.5,
+    };
+    this.saveGameToSlot(0);
+    this.emitHud();
+  }
+
+  public returnToTitle(): void {
+    this.setPhase('title');
+    this.seedTitleAmbientPetals();
+  }
+
+  public switchStance(next: ElementType): void {
+    if (this.stance === next) return;
+    this.stance = next;
+    this.skillMaxCooldown = STANCES[next].skillCooldown;
+    this.skillFlash = 0.55;
+    this.audio.playSlash(1, next);
+    this.emitHud();
+  }
+
+  public getWorldMapLines(): string[] {
+    return this.world.renderAsciiWorldMap(this.playerX, this.playerY);
+  }
+
+  public getWorldAtlasData() {
+    return this.world.buildWorldAtlasData();
+  }
+
+  private clearPools(): void {
+    this.pActive.fill(0);
+    for (const p of this.projectiles) p.active = false;
+  }
+
+  private seedTitleAmbientPetals(): void {
+    for (let i = 0; i < 48; i++) {
+      this.spawnParticle(
+        this.world.spawnX + (Math.random() - 0.3) * 26,
+        this.world.spawnY + (Math.random() - 0.5) * 20,
+        -0.6 - Math.random() * 0.8,
+        0.3 + Math.random() * 0.5,
+        3.5 + Math.random() * 3.5,
+        Math.random() > 0.5 ? 44 : 42,
+        248,
+        166,
+        198
+      );
+    }
+  }
+
+  private spawnInitialEncounters(): void {
+    // Place enemies outside the walled courtyard (>12 tiles away) so player is safe on frame 1
+    // yet sees a guarding Ronin & Ashigaru down the lantern-lit road ahead!
+    const initialSpawns: Array<{ dx: number; dy: number; type: EnemyArchetype }> = [
+      { dx: 14.5, dy: -1.5, type: 'ashigaru' },
+      { dx: 17.5, dy: 1.5, type: 'ronin' },
+      { dx: 21.5, dy: -4.5, type: 'onmyoji' },
+      { dx: -15.5, dy: -3.5, type: 'ashigaru' },
+      { dx: -18.5, dy: 4.5, type: 'onmyoji' },
+      { dx: 5.5, dy: 15.5, type: 'ronin' },
+      { dx: -6.5, dy: 16.5, type: 'ashigaru' },
+    ];
+
+    for (const sp of initialSpawns) {
+      const ex = this.world.spawnX + sp.dx;
+      const ey = this.world.spawnY + sp.dy;
+      if (this.world.isWalkable(ex, ey)) {
+        this.enemies.push(createEnemy(this.nextEnemyId++, sp.type, ex, ey, 1));
+      }
+    }
+  }
+
+  private handleKeyDown(e: KeyboardEvent): void {
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      e.target instanceof HTMLSelectElement
+    ) {
+      return;
+    }
+
+    const code = e.code;
+
+    if (this.phase === 'title') {
+      if (code === 'Enter' || code === 'Space') {
+        e.preventDefault();
+        this.startNewGame(this.world.seed);
+      }
+      return;
+    }
+
+    if (this.phase === 'gameover') {
+      if (code === 'Enter' || code === 'Space') {
+        e.preventDefault();
+        this.startNewGame();
+      }
+      return;
+    }
+
+    if (code === 'Escape' || code === 'KeyP') {
+      e.preventDefault();
+      if (this.armoryOpen) {
+        this.armoryOpen = false;
+        this.emitHud();
+      } else if (this.worldMapOpen) {
+        this.worldMapOpen = false;
+        this.emitHud();
+      } else {
+        this.togglePause();
+      }
+      return;
+    }
+
+    if (code === 'KeyM') {
+      e.preventDefault();
+      this.toggleMute();
+      return;
+    }
+
+    if (this.phase !== 'playing') return;
+
+    if (code === 'Tab') {
+      e.preventDefault();
+      this.toggleWorldMap();
+      return;
+    }
+
+    if (code === 'KeyI') {
+      e.preventDefault();
+      this.toggleArmory();
+      return;
+    }
+
+    if (this.worldMapOpen || this.armoryOpen) return;
+
+    if (code === 'KeyV') {
+      e.preventDefault();
+      this.cycleWeather();
+      return;
+    }
+    if (code === 'KeyC' || code === 'Digit4') {
+      e.preventDefault();
+      this.cycleSword();
+      return;
+    }
+    if (code === 'KeyB') {
+      e.preventDefault();
+      this.toggleShield();
+      return;
+    }
+
+    if (
+      code === 'ArrowUp' ||
+      code === 'ArrowDown' ||
+      code === 'ArrowLeft' ||
+      code === 'ArrowRight' ||
+      code === 'Space'
+    ) {
+      e.preventDefault();
+    }
+
+    if (!this.heldKeys.has(code)) {
+      this.justPressedKeys.add(code);
+    }
+    this.heldKeys.add(code);
+  }
+
+  private handleKeyUp(e: KeyboardEvent): void {
+    this.heldKeys.delete(e.code);
+  }
+
+  private loop = (timestamp: number): void => {
+    const rawDt = (timestamp - this.lastTimestamp) / 1000;
+    this.lastTimestamp = timestamp;
+    const dt = Math.min(Math.max(rawDt, 0.0001), 0.05);
+
+    if (rawDt > 0.0001) {
+      const instantFps = 1 / Math.max(0.004, rawDt);
+      this.fpsSmoothed = this.fpsSmoothed * 0.9 + instantFps * 0.1;
+    }
+
+    this.elapsedSec += dt;
+
+    if (this.phase === 'title') {
+      this.updateTitleBackdrop(dt);
+    } else if (this.phase === 'playing' && !this.worldMapOpen && !this.armoryOpen) {
+      const FIXED_STEP = 1 / 60;
+      this.simAccumulator = Math.min(this.simAccumulator + dt, 0.1);
+      while (this.simAccumulator >= FIXED_STEP) {
+        this.stepGame(FIXED_STEP);
+        this.simAccumulator -= FIXED_STEP;
+      }
+      this.justPressedKeys.clear();
+    }
+
+    this.renderFrame();
+
+    this.hudEmitTimer += dt;
+    if (this.hudEmitTimer >= 0.08) {
+      this.hudEmitTimer = 0;
+      this.emitHud();
+    }
+
+    this.rafId = requestAnimationFrame(this.loop);
+  };
+
+  private updateTitleBackdrop(dt: number): void {
+    // Live 3D First-Person atmospheric camera pan standing inside the Edo courtyard
+    // looking through the eastern archway at the 3D walls, bamboo, sakura, lanterns, Torii shrine, and Mt. Fuji!
+    this.titleCamX = this.world.spawnX - 2.2 + Math.sin(this.elapsedSec * 0.22) * 1.1;
+    this.titleCamY = this.world.spawnY + 0.5 + Math.cos(this.elapsedSec * 0.18) * 0.9;
+    this.titleCamAngle = -0.18 + Math.sin(this.elapsedSec * 0.16) * 0.28;
+    this.world.ensureChunksAround(this.titleCamX, this.titleCamY, 2);
+
+    this.timeOfDay = 0.72 + Math.sin(this.elapsedSec * 0.06) * 0.03;
+    this.updateParticles(dt);
+    this.spawnAmbientWeather(dt, 0, this.titleCamX, this.titleCamY);
+  }
+
+  private stepGame(dt: number): void {
+    if (this.cameraTrauma > 0) {
+      this.cameraTrauma = Math.max(0, this.cameraTrauma - dt * 2.4);
+    }
+    if (this.playerHitFlash > 0) {
+      this.playerHitFlash = Math.max(0, this.playerHitFlash - dt);
+    }
+    if (this.skillFlash > 0) {
+      this.skillFlash = Math.max(0, this.skillFlash - dt * 2.6);
+    }
+    if (this.burstFlash > 0) {
+      this.burstFlash = Math.max(0, this.burstFlash - dt * 1.9);
+    }
+    if (this.slashAnimAge > 0) {
+      this.slashAnimAge = Math.max(0, this.slashAnimAge - dt);
+    }
+    if (this.shieldBlockFlash > 0) {
+      this.shieldBlockFlash = Math.max(0, this.shieldBlockFlash - dt * 2.4);
+    }
+    if (this.portalWarpFlash > 0) {
+      this.portalWarpFlash = Math.max(0, this.portalWarpFlash - dt * 1.9);
+    }
+    if (this.hitSparkTimer > 0) {
+      this.hitSparkTimer = Math.max(0, this.hitSparkTimer - dt);
+    }
+    if (this.reactionBanner) {
+      this.reactionBanner.timer -= dt;
+      if (this.reactionBanner.timer <= 0) this.reactionBanner = null;
+    }
+
+    if (this.playerTrailHp > this.playerHp) {
+      this.playerTrailHp = Math.max(this.playerHp, this.playerTrailHp - dt * 42);
+    } else {
+      this.playerTrailHp = this.playerHp;
+    }
+
+    this.updateParticles(dt);
+
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+      return;
+    }
+
+    if (this.pendingDefeat) {
+      this.defeatDelayTimer -= dt;
+      if (this.defeatDelayTimer <= 0) {
+        this.pendingDefeat = false;
+        this.finalizeOutcome(false);
+      }
+      return;
+    }
+
+    this.playTime += dt;
+    this.timeOfDay = (this.timeOfDay + dt / 240) % 1;
+    stepWeatherState(this.weatherState, dt, REALMS[this.world.realmId].weatherPool);
+
+    if (this.crocLeapOverlayTimer > 0) {
+      this.crocLeapOverlayTimer = Math.max(0, this.crocLeapOverlayTimer - dt);
+    }
+
+    this.processPlayerInput(dt);
+    this.updateProjectiles(dt);
+    this.updateEnemies(dt);
+    this.updateCrocodiles(dt);
+    this.updateDynamicSpawning(dt);
+    this.checkInteractables();
+
+    this.world.ensureChunksAround(this.playerX, this.playerY, 2);
+
+    const { biome } = this.world.getBiomeAndVariant(this.playerX, this.playerY);
+    this.spawnAmbientWeather(dt, biome, this.playerX, this.playerY);
+  }
+
+  private processPlayerInput(dt: number): void {
+    // Stance hotkeys (1, 2, 3)
+    if (this.justPressedKeys.has('Digit1')) this.switchStance('kaze');
+    if (this.justPressedKeys.has('Digit2')) this.switchStance('hi');
+    if (this.justPressedKeys.has('Digit3')) this.switchStance('rai');
+
+    // Buffer one-shot actions
+    if (this.justPressedKeys.has('KeyJ') || this.justPressedKeys.has('KeyZ')) {
+      this.attackBufferTimer = 0.13;
+    }
+    if (
+      this.justPressedKeys.has('Space') ||
+      this.justPressedKeys.has('ShiftLeft') ||
+      this.justPressedKeys.has('ShiftRight')
+    ) {
+      this.dashBufferTimer = 0.12;
+    }
+    if (this.justPressedKeys.has('KeyE') || this.justPressedKeys.has('KeyK')) {
+      this.skillBufferTimer = 0.13;
+    }
+    if (this.justPressedKeys.has('KeyQ') || this.justPressedKeys.has('KeyL')) {
+      this.tryElementalBurst();
+    }
+    if (this.justPressedKeys.has('KeyF')) {
+      this.tryInteract();
+    }
+
+    if (this.attackBufferTimer > 0) this.attackBufferTimer -= dt;
+    if (this.dashBufferTimer > 0) this.dashBufferTimer -= dt;
+    if (this.skillBufferTimer > 0) this.skillBufferTimer -= dt;
+
+    if (this.attackCooldown > 0) this.attackCooldown -= dt;
+    if (this.dashCooldown > 0) this.dashCooldown -= dt;
+    if (this.skillCooldown > 0) this.skillCooldown = Math.max(0, this.skillCooldown - dt);
+    if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    if (this.comboResetTimer > 0) {
+      this.comboResetTimer -= dt;
+      if (this.comboResetTimer <= 0) this.comboStep = 0;
+    }
+
+    // First-person Wolfenstein 3D Yaw Rotation (ArrowLeft / ArrowRight)
+    const turnSpeed = 2.45;
+    if (this.heldKeys.has('ArrowLeft')) this.playerAngle -= turnSpeed * dt;
+    if (this.heldKeys.has('ArrowRight')) this.playerAngle += turnSpeed * dt;
+
+    const fwdX = Math.cos(this.playerAngle);
+    const fwdY = Math.sin(this.playerAngle);
+    const rightX = -fwdY;
+    const rightY = fwdX;
+
+    // First-person movement (W/S or Up/Down forward-back, A/D strafe left-right)
+    let moveFwd = 0;
+    let moveStrafe = 0;
+    if (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp')) moveFwd += 1;
+    if (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown')) moveFwd -= 1;
+    if (this.heldKeys.has('KeyD')) moveStrafe += 1;
+    if (this.heldKeys.has('KeyA')) moveStrafe -= 1;
+
+    let ix = fwdX * moveFwd + rightX * moveStrafe;
+    let iy = fwdY * moveFwd + rightY * moveStrafe;
+    const iLen = Math.hypot(ix, iy);
+    if (iLen > 0.001) {
+      ix /= iLen;
+      iy /= iLen;
+    }
+
+    // Dash burst along movement direction (or straight ahead)
+    if (this.dashBufferTimer > 0 && this.dashCooldown <= 0 && this.playerStamina >= 24) {
+      this.dashBufferTimer = 0;
+      this.playerStamina -= 24;
+      this.dashTimer = 0.16;
+      this.dashCooldown = 0.48;
+      this.invulnTimer = Math.max(this.invulnTimer, 0.25);
+      this.dashDirX = iLen > 0.001 ? ix : fwdX;
+      this.dashDirY = iLen > 0.001 ? iy : fwdY;
+      this.audio.playDash();
+    }
+
+    if (this.skillBufferTimer > 0 && this.skillCooldown <= 0) {
+      this.skillBufferTimer = 0;
+      this.executeElementalSkill();
+    } else if (this.attackBufferTimer > 0 && this.attackCooldown <= 0) {
+      this.attackBufferTimer = 0;
+      this.executeKatanaSlash();
+    }
+
+    const inWater = this.world.isWaterAt(this.playerX, this.playerY);
+    if (inWater && !this.wasPlayerInWater) {
+      this.audio.playWaterSplash(true);
+      this.spawnWaterSplash(this.playerX, this.playerY, 10);
+      this.reactionBanner = {
+        text: 'CROCODILE WATERS — DODGE!',
+        color: '#facc15',
+        timer: 1.9,
+      };
+    }
+    this.wasPlayerInWater = inWater;
+
+    const stanceCfg = STANCES[this.stance];
+    if (this.dashTimer > 0) {
+      this.dashTimer -= dt;
+      const dashSpeed = inWater ? 15.2 : 19.5;
+      this.movePlayerWithCollision(this.dashDirX * dashSpeed * dt, this.dashDirY * dashSpeed * dt);
+      if (inWater) {
+        this.spawnWaterSplash(this.playerX, this.playerY, 2);
+      }
+    } else {
+      this.playerStamina = Math.min(this.playerMaxStamina, this.playerStamina + dt * 26);
+      if (iLen > 0.001) {
+        // Wading through waist-deep river current slows walking, forcing smart dodges around crocs
+        const waterDrag = inWater ? 0.56 : 1.0;
+        const moveSpeed = 6.8 * stanceCfg.speedBonus * waterDrag;
+        const moved = this.movePlayerWithCollision(ix * moveSpeed * dt, iy * moveSpeed * dt);
+        this.walkDistance += moved;
+        this.footstepAccum += moved;
+        if (this.footstepAccum >= (inWater ? 1.35 : 2.0)) {
+          this.footstepAccum = 0;
+          if (inWater) {
+            this.audio.playWaterSplash(false);
+            this.spawnWaterSplash(this.playerX, this.playerY, 4);
+          } else {
+            this.audio.playFootstep();
+          }
+        }
+      }
+    }
+
+    if (this.world.getTile(this.playerX, this.playerY) === TileType.LavaRift && this.invulnTimer <= 0) {
+      this.damagePlayer(10, 0, 0);
+    }
+  }
+
+  private movePlayerWithCollision(dx: number, dy: number): number {
+    const startX = this.playerX;
+    const startY = this.playerY;
+    const radius = 0.30;
+
+    const nx = this.playerX + dx;
+    if (
+      this.world.isPlayerTraversable(nx - radius, this.playerY - radius) &&
+      this.world.isPlayerTraversable(nx + radius, this.playerY - radius) &&
+      this.world.isPlayerTraversable(nx - radius, this.playerY + radius) &&
+      this.world.isPlayerTraversable(nx + radius, this.playerY + radius)
+    ) {
+      this.playerX = nx;
+    }
+
+    const ny = this.playerY + dy;
+    if (
+      this.world.isPlayerTraversable(this.playerX - radius, ny - radius) &&
+      this.world.isPlayerTraversable(this.playerX + radius, ny - radius) &&
+      this.world.isPlayerTraversable(this.playerX - radius, ny + radius) &&
+      this.world.isPlayerTraversable(this.playerX + radius, ny + radius)
+    ) {
+      this.playerY = ny;
+    }
+
+    return Math.hypot(this.playerX - startX, this.playerY - startY);
+  }
+
+  private executeKatanaSlash(): void {
+    const sword = SWORDS[this.armory.equippedSword];
+    this.comboStep = (this.comboStep % 3) + 1;
+    this.comboResetTimer = 1.15;
+    this.attackCooldown = this.comboStep === 3 ? 0.30 : 0.21;
+    this.slashAnimDuration = this.comboStep === 3 ? 0.36 : 0.26;
+    this.slashAnimAge = this.slashAnimDuration;
+
+    this.audio.playSlash(this.comboStep, this.stance);
+    this.movePlayerWithCollision(Math.cos(this.playerAngle) * 0.38, Math.sin(this.playerAngle) * 0.38);
+
+    const reach = (this.comboStep === 3 ? 4.5 : 3.7) + sword.reachBonus;
+    const halfCone = this.comboStep === 3 ? 1.12 : 0.90;
+    const baseDamage = computeAttackDamage(this.stance, this.playerAttackPower, this.comboStep, false, false);
+    const damage = Math.round(baseDamage * sword.damageMult);
+    const applyElem: ElementType | null =
+      sword.id === 'flame'
+        ? 'hi'
+        : sword.id === 'mythic'
+          ? this.stance
+          : this.comboStep === 3
+            ? this.stance
+            : null;
+    this.hitEnemiesInArc(
+      this.playerX,
+      this.playerY,
+      this.playerAngle,
+      reach,
+      halfCone,
+      damage,
+      applyElem,
+      this.comboStep === 3 || sword.id === 'mythic'
+    );
+  }
+
+  private executeElementalSkill(): void {
+    const cfg = STANCES[this.stance];
+    this.skillCooldown = cfg.skillCooldown;
+    this.skillMaxCooldown = cfg.skillCooldown;
+    this.attackCooldown = 0.24;
+    this.skillFlash = 1.0;
+    this.slashAnimDuration = 0.24;
+    this.slashAnimAge = 0.24;
+
+    const damage = computeAttackDamage(this.stance, this.playerAttackPower, 3, true, false);
+    this.audio.playSkill(this.stance);
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.35);
+
+    const fwdX = Math.cos(this.playerAngle);
+    const fwdY = Math.sin(this.playerAngle);
+
+    if (this.stance === 'kaze') {
+      // Gale Cleave: 360 wind vortex pulling and slashing nearby foes
+      this.hitEnemiesInRadius(this.playerX, this.playerY, 6.2, damage, 'kaze', true, -5.0);
+    } else if (this.stance === 'hi') {
+      // Crimson Arc: flaming cone + 3 forward fireballs in 3D space
+      this.hitEnemiesInArc(this.playerX, this.playerY, this.playerAngle, 5.5, 1.1, damage, 'hi', true);
+      for (let i = -1; i <= 1; i++) {
+        const a = this.playerAngle + i * 0.22;
+        this.spawnProjectile(
+          true,
+          this.playerX + Math.cos(a) * 0.6,
+          this.playerY + Math.sin(a) * 0.6,
+          Math.cos(a) * 14,
+          Math.sin(a) * 14,
+          0.95,
+          Math.round(damage * 0.72),
+          'hi',
+          42,
+          255,
+          132,
+          68
+        );
+      }
+    } else {
+      // Rai Bolt Step: rapid lightning blink forward + AoE shock
+      for (let step = 0; step < 5; step++) {
+        this.movePlayerWithCollision(fwdX * 0.85, fwdY * 0.85);
+      }
+      this.hitEnemiesInRadius(this.playerX, this.playerY, 5.2, damage, 'rai', true, 4.5);
+    }
+
+    this.emitHud();
+  }
+
+  private tryElementalBurst(): void {
+    const cfg = STANCES[this.stance];
+    if (this.playerEnergy < cfg.burstEnergyCost) return;
+
+    this.playerEnergy = Math.max(0, this.playerEnergy - cfg.burstEnergyCost);
+    this.invulnTimer = Math.max(this.invulnTimer, 0.7);
+    this.hitstopTimer = 0.055;
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.68);
+    this.burstFlash = 1.0;
+    this.audio.playBurst(this.stance);
+
+    const damage = computeAttackDamage(this.stance, this.playerAttackPower, 3, false, true);
+    this.hitEnemiesInRadius(this.playerX, this.playerY, 9.0, damage, this.stance, true, 8.5);
+    this.reactionBanner = { text: cfg.burstName.toUpperCase(), color: cfg.colorHex, timer: 1.4 };
+
+    for (let i = 0; i < 28; i++) {
+      const a = (i / 28) * Math.PI * 2;
+      const spd = 5 + Math.random() * 7;
+      this.spawnParticle(
+        this.playerX + Math.cos(a) * 1.4,
+        this.playerY + Math.sin(a) * 1.4,
+        Math.cos(a) * spd,
+        Math.sin(a) * spd,
+        0.55 + Math.random() * 0.25,
+        i % 2 === 0 ? 42 : 43,
+        cfg.rgb[0],
+        cfg.rgb[1],
+        cfg.rgb[2]
+      );
+    }
+
+    this.emitHud();
+  }
+
+  private hitEnemiesInArc(
+    cx: number,
+    cy: number,
+    facingAngle: number,
+    radius: number,
+    halfSpan: number,
+    damage: number,
+    element: ElementType | null,
+    heavy: boolean
+  ): void {
+    for (let i = 0; i < this.enemies.length; i++) {
+      const enemy = this.enemies[i];
+      if (enemy.state === 'dying') continue;
+      const dx = enemy.x - cx;
+      const dy = enemy.y - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > radius) continue;
+
+      const angleToEnemy = Math.atan2(dy, dx);
+      let diff = angleToEnemy - facingAngle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      if (Math.abs(diff) <= halfSpan || dist < 1.35) {
+        this.applyDamageToEnemy(enemy, damage, element, dx / (dist || 1), dy / (dist || 1), heavy ? 8.0 : 4.0, heavy);
+      }
+    }
+
+    // Katana slashes can also fend off or slay lunging river crocodiles
+    for (let i = this.crocodiles.length - 1; i >= 0; i--) {
+      const croc = this.crocodiles[i];
+      const dx = croc.x - cx;
+      const dy = croc.y - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > radius + 0.6) continue;
+      const angleToCroc = Math.atan2(dy, dx);
+      let diff = angleToCroc - facingAngle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      if (Math.abs(diff) <= halfSpan + 0.15 || dist < 1.6) {
+        this.damageCrocodile(i, damage, dx / (dist || 1), dy / (dist || 1), heavy);
+      }
+    }
+  }
+
+  private hitEnemiesInRadius(
+    cx: number,
+    cy: number,
+    radius: number,
+    damage: number,
+    element: ElementType | null,
+    heavy: boolean,
+    knockback: number
+  ): void {
+    for (let i = 0; i < this.enemies.length; i++) {
+      const enemy = this.enemies[i];
+      if (enemy.state === 'dying') continue;
+      const dx = enemy.x - cx;
+      const dy = enemy.y - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > radius) continue;
+      this.applyDamageToEnemy(enemy, damage, element, dx / (dist || 1), dy / (dist || 1), knockback, heavy);
+    }
+
+    for (let i = this.crocodiles.length - 1; i >= 0; i--) {
+      const croc = this.crocodiles[i];
+      const dx = croc.x - cx;
+      const dy = croc.y - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > radius + 0.5) continue;
+      this.damageCrocodile(i, damage, dx / (dist || 1), dy / (dist || 1), heavy);
+    }
+  }
+
+  private damageCrocodile(
+    index: number,
+    damage: number,
+    dirX: number,
+    dirY: number,
+    heavy: boolean
+  ): void {
+    const croc = this.crocodiles[index];
+    if (!croc) return;
+    croc.hp -= damage;
+    croc.hitFlash = 0.14;
+    this.audio.playHit(heavy);
+    this.spawnWaterSplash(croc.x, croc.y, 6);
+    if (this.world.isWaterAt(croc.x + dirX * 0.9, croc.y + dirY * 0.9)) {
+      croc.x += dirX * 0.9;
+      croc.y += dirY * 0.9;
+    }
+    if (croc.hp <= 0) {
+      this.crocodiles.splice(index, 1);
+      this.enemiesDefeated++;
+      this.score += 160;
+      this.grantXp(28);
+      this.playerEnergy = Math.min(this.playerMaxEnergy, this.playerEnergy + 14);
+    } else if (croc.state === 'submerge_telegraph') {
+      // Interrupting a coiling croc delays its leap slightly
+      croc.state = 'recover';
+      croc.stateTimer = 0.5;
+      croc.cooldown = 0.9;
+    }
+  }
+
+  private applyDamageToEnemy(
+    enemy: EnemyEntity,
+    damage: number,
+    element: ElementType | null,
+    dirX: number,
+    dirY: number,
+    knockback: number,
+    heavy: boolean
+  ): void {
+    if (enemy.state === 'dying') return;
+
+    let totalDamage = damage;
+    let triggeredReaction = false;
+
+    if (element) {
+      const reaction = resolveElementalReaction(enemy.appliedElement, element, this.playerAttackPower);
+      if (reaction) {
+        triggeredReaction = true;
+        this.reactionsTriggered++;
+        totalDamage += reaction.bonusDamage;
+        enemy.appliedElement = null;
+        enemy.elementTimer = 0;
+        enemy.state = 'stagger';
+        enemy.stateTimer = reaction.staggerDuration;
+        enemy.hasAttackToken = false;
+
+        this.reactionBanner = { text: reaction.name, color: reaction.colorHex, timer: 1.5 };
+        this.audio.playReaction();
+        this.score += 75;
+
+        for (const other of this.enemies) {
+          if (other.id === enemy.id || other.state === 'dying') continue;
+          if (Math.hypot(other.x - enemy.x, other.y - enemy.y) <= reaction.aoeRadius) {
+            other.hp -= Math.round(reaction.bonusDamage * 0.65);
+            other.hitFlash = 0.12;
+            if (other.hp <= 0) this.beginEnemyKO(other);
+          }
+        }
+      } else {
+        enemy.appliedElement = element;
+        enemy.elementTimer = 6.0;
+      }
+    }
+
+    enemy.hp -= totalDamage;
+    enemy.hitFlash = 0.11;
+    this.hitSparkTimer = 0.18;
+    enemy.vx = dirX * knockback;
+    enemy.vy = dirY * knockback;
+    const isIceBlade = this.armory.equippedSword === 'ice';
+    if ((heavy || isIceBlade) && enemy.state !== 'stagger') {
+      enemy.state = 'stagger';
+      enemy.stateTimer = isIceBlade ? 0.62 : 0.24;
+      enemy.hasAttackToken = false;
+    }
+
+    this.playerEnergy = Math.min(
+      this.playerMaxEnergy,
+      this.playerEnergy + (heavy ? 12 : 7) + (this.armory.equippedSword === 'mythic' ? 6 : 0)
+    );
+    this.audio.playHit(heavy || triggeredReaction);
+
+    if (heavy || triggeredReaction) {
+      this.hitstopTimer = Math.max(this.hitstopTimer, triggeredReaction ? 0.05 : 0.032);
+      this.cameraTrauma = Math.min(1, this.cameraTrauma + (triggeredReaction ? 0.42 : 0.22));
+    }
+
+    const cfg = element ? STANCES[element] : null;
+    const sparkCount = heavy || triggeredReaction ? 14 : 7;
+    for (let i = 0; i < sparkCount; i++) {
+      const a = Math.atan2(dirY, dirX) + (Math.random() - 0.5) * 1.5;
+      const spd = 2.8 + Math.random() * 5.2;
+      this.spawnParticle(
+        enemy.x,
+        enemy.y,
+        Math.cos(a) * spd,
+        Math.sin(a) * spd,
+        0.28 + Math.random() * 0.22,
+        i % 2 === 0 ? 42 : 43,
+        cfg ? cfg.rgb[0] : 255,
+        cfg ? cfg.rgb[1] : 230,
+        cfg ? cfg.rgb[2] : 155
+      );
+    }
+
+    if (enemy.hp <= 0) {
+      this.beginEnemyKO(enemy);
+    }
+  }
+
+  private beginEnemyKO(enemy: EnemyEntity): void {
+    if (enemy.state === 'dying') return;
+    enemy.state = 'dying';
+    enemy.koTimer = 0.42;
+    enemy.hasAttackToken = false;
+    this.enemiesDefeated++;
+    this.score += enemy.scoreValue;
+    if (this.score > this.bestScore) {
+      this.bestScore = this.score;
+      saveBestScore(this.bestScore);
+    }
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.042);
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.30);
+    this.grantXp(enemy.xpValue);
+
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const spd = 2.2 + Math.random() * 4.5;
+      this.spawnParticle(
+        enemy.x,
+        enemy.y,
+        Math.cos(a) * spd,
+        Math.sin(a) * spd,
+        0.4 + Math.random() * 0.25,
+        i % 2 === 0 ? 120 : 42,
+        245,
+        138,
+        122
+      );
+    }
+  }
+
+  private grantXp(amount: number): void {
+    this.playerXp += amount;
+    while (this.playerXp >= this.playerXpToNext) {
+      this.playerXp -= this.playerXpToNext;
+      this.playerLevel++;
+      this.playerXpToNext = xpRequiredForLevel(this.playerLevel);
+      this.playerMaxHp += 18;
+      this.playerHp = this.playerMaxHp;
+      this.playerTrailHp = this.playerMaxHp;
+      this.playerAttackPower += 4;
+      this.audio.playShrineChime();
+      this.reactionBanner = { text: `LEVEL ${this.playerLevel} REACHED`, color: '#f5d27a', timer: 1.6 };
+    }
+  }
+
+  private damagePlayer(amount: number, knockX: number, knockY: number): void {
+    if (this.invulnTimer > 0 || this.pendingDefeat) return;
+    const { finalDamage, blocked } = applyShieldMitigation(amount, this.armory);
+    this.playerHp = Math.max(0, this.playerHp - finalDamage);
+    this.invulnTimer = 0.58;
+    this.playerHitFlash = blocked ? 0.08 : 0.18;
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + (blocked ? 0.26 : 0.52));
+    this.hitstopTimer = 0.036;
+    if (blocked) {
+      this.shieldBlockFlash = 0.38;
+      this.audio.playShieldBlock();
+      this.reactionBanner = {
+        text: `WARD SHIELD BLOCKED (-45%)`,
+        color: '#f5d27a',
+        timer: 1.15,
+      };
+    } else {
+      this.audio.playPlayerHurt();
+    }
+    this.movePlayerWithCollision(knockX * (blocked ? 0.45 : 0.9), knockY * (blocked ? 0.45 : 0.9));
+
+    if (this.playerHp <= 0) {
+      this.pendingDefeat = true;
+      this.defeatDelayTimer = 0.55;
+      this.audio.playDefeatSting();
+    }
+    this.emitHud();
+  }
+
+  private updateEnemies(dt: number): void {
+    let activeTokens = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      if (this.enemies[i].hasAttackToken) activeTokens++;
+    }
+
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const enemy = this.enemies[i];
+      if (Math.hypot(enemy.x - this.playerX, enemy.y - this.playerY) > 46) {
+        this.enemies.splice(i, 1);
+        continue;
+      }
+
+      const wasToken = enemy.hasAttackToken;
+      const ev = stepEnemyBehavior(
+        enemy,
+        this.playerX,
+        this.playerY,
+        dt,
+        activeTokens,
+        MAX_ATTACK_TOKENS,
+        (wx, wy) => this.world.isWalkable(wx, wy)
+      );
+      if (!wasToken && enemy.hasAttackToken) activeTokens++;
+      if (wasToken && !enemy.hasAttackToken) activeTokens = Math.max(0, activeTokens - 1);
+
+      if (ev.windupStarted) {
+        this.audio.playTelegraph();
+      }
+      if (ev.slamAoeRadius > 0) {
+        this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.35);
+      }
+      if (ev.meleeHitDamage > 0) {
+        const dx = this.playerX - enemy.x;
+        const dy = this.playerY - enemy.y;
+        const d = Math.hypot(dx, dy) || 1;
+        this.damagePlayer(ev.meleeHitDamage, dx / d, dy / d);
+      }
+      if (ev.fireProjectile) {
+        const dx = this.playerX - enemy.x;
+        const dy = this.playerY - enemy.y;
+        const d = Math.hypot(dx, dy) || 1;
+        this.spawnProjectile(
+          false,
+          enemy.x,
+          enemy.y,
+          (dx / d) * 8.8,
+          (dy / d) * 8.8,
+          2.4,
+          enemy.attackDamage,
+          null,
+          111,
+          216,
+          116,
+          255
+        );
+      }
+
+      if (enemy.state === 'dying' && enemy.koTimer <= 0) {
+        this.enemies.splice(i, 1);
+      }
+    }
+  }
+
+  private spawnWaterSplash(x: number, y: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 1.4 + Math.random() * 2.8;
+      this.spawnParticle(
+        x + (Math.random() - 0.5) * 0.6,
+        y + (Math.random() - 0.5) * 0.6,
+        Math.cos(a) * spd,
+        Math.sin(a) * spd,
+        0.35 + Math.random() * 0.35,
+        Math.random() > 0.45 ? 42 : 126, // '*' '~'
+        214,
+        244,
+        255
+      );
+    }
+  }
+
+  private updateCrocodiles(dt: number): void {
+    const playerInWater = this.world.isWaterAt(this.playerX, this.playerY);
+    const isWaterFn = (wx: number, wy: number) => this.world.isWaterAt(wx, wy);
+
+    // 1. Keep nearby river stretches densely teeming with swimming crocodiles!
+    this.crocSpawnTimer -= dt;
+    if (this.crocSpawnTimer <= 0 && this.crocodiles.length < MAX_ACTIVE_CROCODILES) {
+      this.crocSpawnTimer = playerInWater ? 0.35 : 0.75;
+      const candidates = collectRiverSpawnCandidates(
+        this.playerX,
+        this.playerY,
+        3.5,
+        23,
+        (wx, wy) => this.world.getTile(wx, wy),
+        this.crocodiles,
+        2.3
+      );
+      const toSpawn = Math.min(4, MAX_ACTIVE_CROCODILES - this.crocodiles.length, candidates.length);
+      for (let s = 0; s < toSpawn; s++) {
+        const pickIdx = Math.floor(Math.random() * candidates.length);
+        const pt = candidates.splice(pickIdx, 1)[0];
+        if (!pt) break;
+        const heading = Math.atan2(this.playerY - pt.y, this.playerX - pt.x) + (Math.random() - 0.5) * 1.4;
+        this.crocodiles.push(createCrocodile(this.nextCrocId++, pt.x, pt.y, heading));
+      }
+    }
+
+    // 2. Step each crocodile and handle ferocious open-mouth leaps
+    for (let i = this.crocodiles.length - 1; i >= 0; i--) {
+      const croc = this.crocodiles[i];
+      if (Math.hypot(croc.x - this.playerX, croc.y - this.playerY) > 36) {
+        this.crocodiles.splice(i, 1);
+        continue;
+      }
+
+      const ev = stepCrocodileBehavior(
+        croc,
+        this.playerX,
+        this.playerY,
+        playerInWater,
+        this.invulnTimer > 0,
+        dt,
+        isWaterFn
+      );
+
+      if (ev.splashAt) {
+        this.spawnWaterSplash(ev.splashAt.x, ev.splashAt.y, ev.leapLaunched ? 12 : 6);
+      }
+      if (ev.telegraphStarted) {
+        this.audio.playTelegraph();
+      }
+      if (ev.leapLaunched) {
+        this.audio.playCrocLeapRoar();
+      }
+      if (ev.biteDamage > 0) {
+        // Trigger the dramatic full-screen open-jaw crocodile vaulting over the user!
+        this.crocLeapOverlayTimer = this.crocLeapOverlayDuration;
+        this.audio.playCrocBite();
+        this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.72);
+        this.reactionBanner = {
+          text: 'CROCODILE JAWS!',
+          color: '#fb7185',
+          timer: 1.35,
+        };
+        this.damagePlayer(ev.biteDamage, ev.biteKnockX * 1.15, ev.biteKnockY * 1.15);
+      }
+    }
+  }
+
+  /**
+   * Locates a scenic bridgeless south-east Kamo River crossing and places the samurai
+   * directly beside or wading into the crocodile-infested channel (for ?river=1 / ?river=leap).
+   */
+  private positionPlayerAtSouthEastRiver(triggerImmediateLeap: boolean): void {
+    // Search south-east quadrant for an unbridged Water tile bordering dry land
+    let bankX = -1;
+    let bankY = -1;
+    let waterX = -1;
+    let waterY = -1;
+
+    for (let wy = 148; wy < 220 && bankX < 0; wy++) {
+      for (let wx = 148; wx < 220 && bankX < 0; wx++) {
+        if (this.world.getTile(wx, wy) !== TileType.Water) continue;
+        // Look for a solid walkable bank 2 tiles west/north-west of this river tile
+        if (
+          this.world.isWalkable(wx - 2, wy) &&
+          this.world.isWaterAt(wx + 1, wy) &&
+          this.world.isWaterAt(wx + 2, wy)
+        ) {
+          bankX = wx - 1.4;
+          bankY = wy + 0.5;
+          waterX = wx + 1.5;
+          waterY = wy + 0.5;
+        }
+      }
+    }
+
+    if (bankX > 0) {
+      this.playerX = triggerImmediateLeap ? waterX - 0.8 : bankX;
+      this.playerY = triggerImmediateLeap ? waterY : bankY;
+      this.playerAngle = Math.atan2(waterY - this.playerY, waterX - this.playerX);
+      this.world.ensureChunksAround(this.playerX, this.playerY, 2);
+      this.wasPlayerInWater = this.world.isWaterAt(this.playerX, this.playerY);
+      this.enemies = [];
+      this.crocodiles = [];
+
+      // Populate dense swarm of crocodiles in the river directly ahead of the samurai
+      const candidates = collectRiverSpawnCandidates(
+        waterX,
+        waterY,
+        1.0,
+        18,
+        (wx, wy) => this.world.getTile(wx, wy),
+        this.crocodiles,
+        2.1
+      );
+      for (let i = 0; i < Math.min(14, candidates.length); i++) {
+        const pt = candidates[i];
+        const heading = Math.atan2(this.playerY - pt.y, this.playerX - pt.x);
+        this.crocodiles.push(createCrocodile(this.nextCrocId++, pt.x, pt.y, heading));
+      }
+
+      // Ensure at least two crocs are directly in front of the camera in the river
+      const closeCroc = createCrocodile(
+        this.nextCrocId++,
+        this.playerX + Math.cos(this.playerAngle) * 3.4,
+        this.playerY + Math.sin(this.playerAngle) * 3.4,
+        this.playerAngle + Math.PI
+      );
+      if (triggerImmediateLeap) {
+        closeCroc.state = 'leap';
+        closeCroc.leapProgress = 0.42;
+        closeCroc.leapStartX = closeCroc.x + 1.5;
+        closeCroc.leapStartY = closeCroc.y;
+        closeCroc.leapTargetX = this.playerX;
+        closeCroc.leapTargetY = this.playerY;
+        this.crocLeapOverlayTimer = this.crocLeapOverlayDuration * 0.62;
+        this.reactionBanner = { text: 'CROCODILE JAWS!', color: '#fb7185', timer: 1.5 };
+      }
+      this.crocodiles.push(closeCroc);
+      this.emitHud();
+    }
+  }
+
+  private updateDynamicSpawning(dt: number): void {
+    this.enemySpawnTimer -= dt;
+    if (this.enemySpawnTimer > 0 || this.enemies.length >= MAX_ACTIVE_ENEMIES) return;
+    this.enemySpawnTimer = 2.6;
+
+    const distFromSpawn = Math.hypot(this.playerX - this.world.spawnX, this.playerY - this.world.spawnY);
+    const attunedCount = this.world.shrines.filter((s) => s.attuned).length;
+    const difficulty = 1 + attunedCount * 0.45 + Math.min(2.5, distFromSpawn / 38);
+
+    const { biome } = this.world.getBiomeAndVariant(this.playerX, this.playerY);
+    const angle = Math.random() * Math.PI * 2;
+    const dist = 16 + Math.random() * 12;
+    const sx = Math.max(5, Math.min(WORLD_WIDTH - 6, this.playerX + Math.cos(angle) * dist));
+    const sy = Math.max(5, Math.min(WORLD_HEIGHT - 6, this.playerY + Math.sin(angle) * dist));
+    if (!this.world.isWalkable(sx, sy)) return;
+
+    const roll = Math.random();
+    let archetype: EnemyArchetype = 'ashigaru';
+    if (biome === 4) {
+      archetype = roll < 0.34 ? 'oni' : roll < 0.68 ? 'ronin' : 'onmyoji';
+    } else if (biome === 3) {
+      archetype = roll < 0.22 ? 'oni' : roll < 0.56 ? 'ronin' : roll < 0.8 ? 'onmyoji' : 'ashigaru';
+    } else if (biome === 1 || biome === 2) {
+      archetype = roll < 0.32 ? 'onmyoji' : roll < 0.64 ? 'ronin' : 'ashigaru';
+    } else {
+      archetype = roll < 0.18 && attunedCount > 0 ? 'ronin' : roll < 0.36 ? 'onmyoji' : 'ashigaru';
+    }
+
+    this.enemies.push(createEnemy(this.nextEnemyId++, archetype, sx, sy, difficulty));
+  }
+
+  private checkInteractables(): void {
+    this.interactPrompt = null;
+    for (const p of this.world.portals) {
+      if (Math.hypot(p.x + 0.5 - this.playerX, p.y + 0.5 - this.playerY) <= 3.4) {
+        this.interactPrompt = `[F] Enter Portal -> ${REALMS[p.targetRealm].name}`;
+        return;
+      }
+    }
+    for (const r of this.world.relicAltars) {
+      if (!r.claimed && Math.hypot(r.x + 0.5 - this.playerX, r.y + 0.5 - this.playerY) <= 3.4) {
+        this.interactPrompt = `[F] Claim Hidden Relic: ${r.title}`;
+        return;
+      }
+    }
+    for (const sh of this.world.shrines) {
+      if (Math.hypot(sh.x + 0.5 - this.playerX, sh.y + 0.5 - this.playerY) <= 3.6) {
+        this.interactPrompt = sh.attuned
+          ? `[F] Rest & Save at ${sh.name}`
+          : `[F] Purify ${sh.name}`;
+        return;
+      }
+    }
+    for (const ch of this.world.chests) {
+      if (!ch.opened && Math.hypot(ch.x + 0.5 - this.playerX, ch.y + 0.5 - this.playerY) <= 2.8) {
+        this.interactPrompt = '[F] Open Spirit Chest';
+        return;
+      }
+    }
+  }
+
+  private tryInteract(): void {
+    for (const p of this.world.portals) {
+      if (Math.hypot(p.x + 0.5 - this.playerX, p.y + 0.5 - this.playerY) <= 3.4) {
+        this.warpToRealm(p.targetRealm);
+        return;
+      }
+    }
+
+    for (const r of this.world.relicAltars) {
+      if (!r.claimed && Math.hypot(r.x + 0.5 - this.playerX, r.y + 0.5 - this.playerY) <= 3.4) {
+        this.claimHiddenQuest(r.id);
+        return;
+      }
+    }
+
+    for (const sh of this.world.shrines) {
+      if (Math.hypot(sh.x + 0.5 - this.playerX, sh.y + 0.5 - this.playerY) <= 3.6) {
+        const wasAttuned = sh.attuned;
+        if (!wasAttuned) {
+          this.world.markShrineAttuned(sh.id);
+          this.score += 500;
+          this.grantXp(80);
+          this.reactionBanner = { text: `${sh.name.toUpperCase()} PURIFIED`, color: '#5eead4', timer: 2.0 };
+        } else {
+          this.reactionBanner = { text: 'VITALITY RESTORED · SAVED', color: '#86efac', timer: 1.5 };
+        }
+        this.playerHp = this.playerMaxHp;
+        this.playerTrailHp = this.playerMaxHp;
+        this.playerStamina = this.playerMaxStamina;
+        this.playerEnergy = this.playerMaxEnergy;
+        this.audio.playShrineChime();
+        this.saveGameToSlot(0);
+
+        // Alternate hidden trial: purifying 3 Torii Shrines unlocks the Heaven-Splitting Mythic Blade!
+        const attunedTotal = this.world.shrines.filter((s) => s.attuned).length;
+        if (attunedTotal >= 3 && !this.armory.completedQuests.includes('quest-mythic-sword')) {
+          this.claimHiddenQuest('quest-mythic-sword');
+        }
+
+        if (this.world.shrines.every((s) => s.attuned)) {
+          this.finalizeOutcome(true);
+        }
+        this.emitHud();
+        return;
+      }
+    }
+
+    for (const ch of this.world.chests) {
+      if (!ch.opened && Math.hypot(ch.x + 0.5 - this.playerX, ch.y + 0.5 - this.playerY) <= 2.8) {
+        this.world.markChestOpened(ch.id);
+        this.score += 250;
+        this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 35);
+        this.playerEnergy = Math.min(this.playerMaxEnergy, this.playerEnergy + 45);
+        this.grantXp(55);
+        this.audio.playShrineChime();
+        this.reactionBanner = { text: '+250 SPIRIT CHEST', color: '#f5d27a', timer: 1.4 };
+        this.emitHud();
+        return;
+      }
+    }
+  }
+
+  private finalizeOutcome(victory: boolean): void {
+    if (this.score > this.bestScore) {
+      this.bestScore = this.score;
+      saveBestScore(this.bestScore);
+    }
+    this.outcome = {
+      victory,
+      score: this.score,
+      bestScore: this.bestScore,
+      level: this.playerLevel,
+      shrinesAttuned: this.world.shrines.filter((s) => s.attuned).length,
+      totalShrines: this.world.shrines.length,
+      enemiesDefeated: this.enemiesDefeated,
+      reactionsTriggered: this.reactionsTriggered,
+      playTime: Math.round(this.playTime),
+      seed: this.world.seed,
+      biomeName: this.world.getBiomeNameAt(this.playerX, this.playerY),
+    };
+    this.setPhase('gameover');
+  }
+
+  private spawnProjectile(
+    fromPlayer: boolean,
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    life: number,
+    damage: number,
+    element: ElementType | null,
+    charCode: number,
+    r: number,
+    g: number,
+    b: number
+  ): void {
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const p = this.projectiles[i];
+      if (!p.active) {
+        p.active = true;
+        p.fromPlayer = fromPlayer;
+        p.x = x;
+        p.y = y;
+        p.vx = vx;
+        p.vy = vy;
+        p.life = life;
+        p.maxLife = life;
+        p.damage = damage;
+        p.element = element;
+        p.charCode = charCode;
+        p.r = r;
+        p.g = g;
+        p.b = b;
+        return;
+      }
+    }
+  }
+
+  private updateProjectiles(dt: number): void {
+    for (let i = 0; i < this.projectiles.length; i++) {
+      const p = this.projectiles[i];
+      if (!p.active) continue;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.life -= dt;
+      if (p.life <= 0 || this.world.isOpaque(Math.floor(p.x), Math.floor(p.y))) {
+        p.active = false;
+        continue;
+      }
+
+      if (p.fromPlayer) {
+        for (const enemy of this.enemies) {
+          if (enemy.state === 'dying') continue;
+          if (Math.hypot(enemy.x - p.x, enemy.y - p.y) <= 1.3) {
+            const d = Math.hypot(p.vx, p.vy) || 1;
+            this.applyDamageToEnemy(enemy, p.damage, p.element, p.vx / d, p.vy / d, 4.5, false);
+            p.active = false;
+            break;
+          }
+        }
+      } else {
+        if (Math.hypot(this.playerX - p.x, this.playerY - p.y) <= 1.05) {
+          const d = Math.hypot(p.vx, p.vy) || 1;
+          this.damagePlayer(p.damage, p.vx / d, p.vy / d);
+          p.active = false;
+        }
+      }
+    }
+  }
+
+  private spawnParticle(
+    x: number,
+    y: number,
+    vx: number,
+    vy: number,
+    life: number,
+    charCode: number,
+    r: number,
+    g: number,
+    b: number
+  ): void {
+    const idx = this.particleCursor;
+    this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
+    this.pActive[idx] = 1;
+    this.pX[idx] = x;
+    this.pY[idx] = y;
+    this.pVx[idx] = vx;
+    this.pVy[idx] = vy;
+    this.pAge[idx] = 0;
+    this.pLife[idx] = life;
+    this.pChar[idx] = charCode;
+    this.pR[idx] = r;
+    this.pG[idx] = g;
+    this.pB[idx] = b;
+  }
+
+  private updateParticles(dt: number): void {
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      if (!this.pActive[i]) continue;
+      this.pAge[i] += dt;
+      if (this.pAge[i] >= this.pLife[i]) {
+        this.pActive[i] = 0;
+        continue;
+      }
+      this.pX[i] += this.pVx[i] * dt;
+      this.pY[i] += this.pVy[i] * dt;
+    }
+  }
+
+  private spawnAmbientWeather(dt: number, biome: BiomeId, centerX: number, centerY: number): void {
+    if (!this.settings.weatherEffects) return;
+    this.ambientPetalTimer += dt;
+    if (this.ambientPetalTimer < 0.08) return;
+    this.ambientPetalTimer = 0;
+
+    const wx = centerX + (Math.random() - 0.5) * 24;
+    const wy = centerY + (Math.random() - 0.5) * 24;
+
+    if (biome === 0 || biome === 3) {
+      this.spawnParticle(
+        wx,
+        wy,
+        -0.7 - Math.random() * 0.6,
+        0.3 + Math.random() * 0.4,
+        3.2 + Math.random() * 2.0,
+        Math.random() > 0.5 ? 44 : 42,
+        248,
+        166,
+        198
+      );
+    } else if (biome === 1) {
+      this.spawnParticle(
+        wx,
+        wy,
+        (Math.random() - 0.5) * 0.8,
+        (Math.random() - 0.5) * 0.8,
+        3.0,
+        46,
+        158,
+        238,
+        168
+      );
+    } else if (biome === 4) {
+      this.spawnParticle(
+        wx,
+        wy,
+        (Math.random() - 0.5) * 1.2,
+        (Math.random() - 0.5) * 1.2,
+        2.4,
+        94,
+        255,
+        128,
+        74
+      );
+    } else {
+      this.spawnParticle(wx, wy, -0.5, 0.2, 2.6, 46, 162, 218, 240);
+    }
+  }
+
+  private renderFrame(): void {
+    if (!this.ctx) return;
+
+    const camX = this.phase === 'title' ? this.titleCamX : this.playerX;
+    const camY = this.phase === 'title' ? this.titleCamY : this.playerY;
+    const camAngle = this.phase === 'title' ? this.titleCamAngle : this.playerAngle;
+
+    this.visibleLightsScratch.length = 0;
+    this.world.collectVisibleLights(
+      camX - 24,
+      camY - 24,
+      camX + 24,
+      camY + 24,
+      this.visibleLightsScratch
+    );
+
+    if (this.phase !== 'title') {
+      const stCfg = STANCES[this.stance];
+      this.visibleLightsScratch.push({
+        x: this.playerX,
+        y: this.playerY,
+        radius: 12,
+        r: Math.round(stCfg.glowRgb[0] * 0.4 + 255 * 0.6),
+        g: Math.round(stCfg.glowRgb[1] * 0.4 + 225 * 0.6),
+        b: Math.round(stCfg.glowRgb[2] * 0.4 + 185 * 0.6),
+        intensity: 0.95,
+      });
+    }
+
+    const headBob =
+      this.phase === 'playing' ? Math.sin(this.walkDistance * 2.5) * 0.014 : 0;
+    const slashProg =
+      this.slashAnimAge > 0 ? 1 - this.slashAnimAge / Math.max(0.01, this.slashAnimDuration) : 0;
+
+    const inWater = this.phase !== 'title' && this.world.isWaterAt(this.playerX, this.playerY);
+    const crocOverlayProg =
+      this.crocLeapOverlayTimer > 0
+        ? 1 - this.crocLeapOverlayTimer / this.crocLeapOverlayDuration
+        : 0;
+
+    this.raycaster.render(
+      this.terminal,
+      this.world,
+      {
+        camX,
+        camY,
+        camAngle,
+        headBobOffset: headBob,
+        timeOfDay: this.timeOfDay,
+        elapsedSec: this.elapsedSec,
+        stance: this.stance,
+        slashProgress: slashProg,
+        slashComboStep: this.comboStep,
+        skillFlash: this.skillFlash,
+        burstFlash: this.burstFlash,
+        playerHitFlash: this.playerHitFlash,
+        showKatana: this.phase !== 'title',
+        lightingFast: this.settings.lightingQuality === 'fast',
+        inWater,
+        crocLeapOverlayProgress: crocOverlayProg,
+        weather: this.settings.weatherEffects ? this.weatherState.current : 'clear',
+        weatherIntensity: this.settings.weatherEffects ? this.weatherState.intensity : 0,
+        lightningFlash: this.settings.weatherEffects ? this.weatherState.lightningFlash : 0,
+        equippedSword: this.armory.equippedSword,
+        shieldActive: this.armory.shieldUnlocked && this.armory.shieldActive,
+        shieldBlockFlash: this.shieldBlockFlash,
+        portalWarpFlash: this.portalWarpFlash,
+        hitSparkTimer: this.hitSparkTimer,
+      },
+      this.visibleLightsScratch,
+      this.phase === 'title' ? [] : this.enemies,
+      this.projectiles,
+      this.pActive,
+      this.pX,
+      this.pY,
+      this.pAge,
+      this.pLife,
+      this.pChar,
+      this.pR,
+      this.pG,
+      this.pB,
+      MAX_PARTICLES,
+      this.phase === 'title' ? [] : this.crocodiles
+    );
+
+    // GPU-composited decaying camera shake
+    const shakeMag = this.cameraTrauma * this.cameraTrauma * 9;
+    if (this.canvas) {
+      if (shakeMag > 0.25) {
+        const sx = Math.round((Math.random() * 2 - 1) * shakeMag);
+        const sy = Math.round((Math.random() * 2 - 1) * shakeMag);
+        this.canvas.style.transform = `translate3d(${sx}px, ${sy}px, 0)`;
+      } else if (this.canvas.style.transform) {
+        this.canvas.style.transform = '';
+      }
+    }
+
+    this.terminal.flushToCanvas(
+      this.ctx,
+      this.canvasW,
+      this.canvasH,
+      0,
+      0,
+      this.dirtyScratch
+    );
+  }
+
+  public getHudSnapshot(): HudSnapshot {
+    const { biome } = this.world.getBiomeAndVariant(this.playerX, this.playerY);
+    const nearest = this.world.getNearestUnattunedShrine(this.playerX, this.playerY);
+    const t = ((this.timeOfDay % 1) + 1) % 1;
+    let timeOfDayLabel = 'Moonlight';
+    if (t >= 0.23 && t < 0.38) timeOfDayLabel = 'Dawn';
+    else if (t >= 0.38 && t < 0.66) timeOfDayLabel = 'Daylight';
+    else if (t >= 0.66 && t < 0.82) timeOfDayLabel = 'Twilight';
+
+    const compassDeg = angleToCompassDegrees(this.playerAngle);
+    const compassCard = compassDegreesToCardinal(compassDeg);
+    const shrineBearings = computeShrineBearings(
+      this.playerX,
+      this.playerY,
+      this.playerAngle,
+      this.world.shrines
+    );
+    const minimap =
+      this.phase === 'playing'
+        ? sampleMinimapSnapshot(
+            this.playerX,
+            this.playerY,
+            this.playerAngle,
+            (wx, wy) => this.world.getTile(wx, wy),
+            this.world.shrines,
+            this.enemies,
+            this.crocodiles,
+            this.world.portals,
+            this.world.relicAltars
+          )
+        : null;
+
+    const weatherMods = getWeatherModifiers(
+      this.weatherState.current,
+      this.weatherState.intensity,
+      this.weatherState.lightningFlash
+    );
+    const realmDef = REALMS[this.world.realmId];
+
+    return {
+      phase: this.phase,
+      hp: Math.round(this.playerHp),
+      maxHp: this.playerMaxHp,
+      trailHp: Math.round(this.playerTrailHp),
+      stamina: Math.round(this.playerStamina),
+      maxStamina: this.playerMaxStamina,
+      energy: Math.round(this.playerEnergy),
+      maxEnergy: this.playerMaxEnergy,
+      level: this.playerLevel,
+      xp: this.playerXp,
+      xpToNext: this.playerXpToNext,
+      stance: this.stance,
+      skillCooldown: Number(this.skillCooldown.toFixed(1)),
+      skillMaxCooldown: this.skillMaxCooldown,
+      comboCount: this.comboStep,
+      score: this.score,
+      bestScore: this.bestScore,
+      realmId: this.world.realmId,
+      realmName: realmDef.name,
+      weather: this.weatherState.current,
+      weatherLabel: weatherMods.label,
+      equippedSword: this.armory.equippedSword,
+      unlockedSwords: [...this.armory.unlockedSwords],
+      shieldUnlocked: this.armory.shieldUnlocked,
+      shieldActive: this.armory.shieldActive,
+      completedQuests: [...this.armory.completedQuests],
+      armoryOpen: this.armoryOpen,
+      biome,
+      biomeName: realmDef.biomeNames[biome] ?? BIOME_NAMES[biome],
+      timeOfDayLabel,
+      playerX: Math.floor(this.playerX),
+      playerY: Math.floor(this.playerY),
+      playerAngle: this.playerAngle,
+      compassDegrees: Math.round(compassDeg),
+      compassCardinal: compassCard,
+      shrineBearings,
+      minimap,
+      shrinesAttuned: this.world.shrines.filter((s) => s.attuned).length,
+      totalShrines: this.world.shrines.length,
+      nearestShrineDir: nearest.dir,
+      nearestShrineDist: nearest.dist,
+      interactPrompt: this.interactPrompt,
+      reactionBanner: this.reactionBanner
+        ? { text: this.reactionBanner.text, color: this.reactionBanner.color }
+        : null,
+      fps: Math.round(this.fpsSmoothed),
+      loadedChunks: this.world.getLoadedChunkCount(),
+      totalWorldTiles: TOTAL_WORLD_TILES,
+      muted: this.settings.muted,
+      worldMapOpen: this.worldMapOpen,
+      outcome: this.outcome,
+    };
+  }
+
+  private emitHud(): void {
+    this.onHudUpdate(this.getHudSnapshot());
+  }
+
+  public static getBiomeForSeed(seed: number, x: number, y: number): BiomeId {
+    const temp = new ProceduralWorld(seed);
+    return temp.computeBiomeAt(x, y);
+  }
+}
+
+export { hash2D };
