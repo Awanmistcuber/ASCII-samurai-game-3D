@@ -76,9 +76,315 @@ export function computeAttackDamage(
   return Math.round(base * comboMult);
 }
 
+export type FightingSkillKind = 'cyclone' | 'blade-wave' | 'sky-plunge' | 'riposte';
+
+export function computeFightingSkillDamage(
+  skill: FightingSkillKind,
+  stance: ElementType,
+  attackPower: number,
+  swordMult: number
+): number {
+  const base = (STANCES[stance].baseDamage + attackPower) * swordMult;
+  switch (skill) {
+    case 'cyclone':
+      return Math.round(base * 1.55);
+    case 'blade-wave':
+      return Math.round(base * 2.05);
+    case 'sky-plunge':
+      return Math.round(base * 1.9);
+    case 'riposte':
+      return Math.round(base * 1.85);
+  }
+}
+
+export function resolvePerfectParry(
+  parryWindowRemaining: number,
+  rawDamage: number
+): {
+  parried: boolean;
+  finalDamage: number;
+  kiGain: number;
+  staminaGain: number;
+  riposteDuration: number;
+} {
+  if (parryWindowRemaining > 0) {
+    return {
+      parried: true,
+      finalDamage: 0,
+      kiGain: 25,
+      staminaGain: 22,
+      riposteDuration: 3.5,
+    };
+  }
+  return {
+    parried: false,
+    finalDamage: rawDamage,
+    kiGain: 0,
+    staminaGain: 0,
+    riposteDuration: 0,
+  };
+}
+
 export function xpRequiredForLevel(level: number): number {
   return Math.round(70 + (level - 1) * 45 + Math.pow(level - 1, 1.35) * 18);
 }
+
+export type EnemyPolicy = 'chaser' | 'charger' | 'kiter' | 'heavy';
+
+export interface EnemyArchetypeSpec {
+  name: string;
+  policy: EnemyPolicy;
+  hp: number;
+  speed: number;
+  damage: number;
+  attackRange: number;
+  aggroRange: number;
+  xp: number;
+  score: number;
+  windupSec: number;
+  dashSpeed?: number;
+  slamRadius?: number;
+  projectileRgb?: [number, number, number];
+}
+
+export const ENEMY_SPECS: Record<EnemyArchetype, EnemyArchetypeSpec> = {
+  // Classic Edo Samurai & Oni
+  ashigaru: {
+    name: 'Ashigaru Spearman',
+    policy: 'chaser',
+    hp: 52,
+    speed: 4.3,
+    damage: 12,
+    attackRange: 1.8,
+    aggroRange: 13,
+    xp: 26,
+    score: 120,
+    windupSec: 0.42,
+  },
+  ronin: {
+    name: 'Cursed Ronin',
+    policy: 'charger',
+    hp: 82,
+    speed: 4.8,
+    damage: 19,
+    attackRange: 5.5,
+    aggroRange: 15,
+    xp: 44,
+    score: 220,
+    windupSec: 0.56,
+    dashSpeed: 19.0,
+  },
+  onmyoji: {
+    name: 'Dark Onmyoji',
+    policy: 'kiter',
+    hp: 60,
+    speed: 3.6,
+    damage: 15,
+    attackRange: 10.5,
+    aggroRange: 16,
+    xp: 38,
+    score: 185,
+    windupSec: 0.62,
+    projectileRgb: [216, 116, 255],
+  },
+  oni: {
+    name: 'Crimson Oni',
+    policy: 'heavy',
+    hp: 145,
+    speed: 3.1,
+    damage: 28,
+    attackRange: 2.8,
+    aggroRange: 14,
+    xp: 85,
+    score: 420,
+    windupSec: 0.72,
+    slamRadius: 3.3,
+  },
+
+  // Famous Japanese Folklore Yokai
+  kitsune: {
+    name: 'Kyubi Kitsune',
+    policy: 'kiter',
+    hp: 74,
+    speed: 4.4,
+    damage: 17,
+    attackRange: 11.0,
+    aggroRange: 17,
+    xp: 52,
+    score: 260,
+    windupSec: 0.54,
+    projectileRgb: [255, 198, 72],
+  },
+  tengu: {
+    name: 'Karasu Tengu',
+    policy: 'charger',
+    hp: 90,
+    speed: 5.3,
+    damage: 21,
+    attackRange: 6.4,
+    aggroRange: 17,
+    xp: 58,
+    score: 290,
+    windupSec: 0.50,
+    dashSpeed: 21.5,
+  },
+  kappa: {
+    name: 'Kamo Kappa',
+    policy: 'chaser',
+    hp: 64,
+    speed: 5.0,
+    damage: 15,
+    attackRange: 2.0,
+    aggroRange: 14,
+    xp: 36,
+    score: 180,
+    windupSec: 0.38,
+  },
+  yurei: {
+    name: 'Vengeful Yurei',
+    policy: 'kiter',
+    hp: 68,
+    speed: 3.9,
+    damage: 18,
+    attackRange: 11.2,
+    aggroRange: 17,
+    xp: 50,
+    score: 250,
+    windupSec: 0.58,
+    projectileRgb: [110, 238, 224],
+  },
+  'yuki-onna': {
+    name: 'Yuki-Onna',
+    policy: 'kiter',
+    hp: 76,
+    speed: 3.8,
+    damage: 19,
+    attackRange: 11.5,
+    aggroRange: 17,
+    xp: 56,
+    score: 275,
+    windupSec: 0.58,
+    projectileRgb: [125, 224, 255],
+  },
+  jorogumo: {
+    name: 'Jorogumo Spider',
+    policy: 'charger',
+    hp: 96,
+    speed: 5.1,
+    damage: 22,
+    attackRange: 5.8,
+    aggroRange: 16,
+    xp: 64,
+    score: 320,
+    windupSec: 0.52,
+    dashSpeed: 20.5,
+  },
+  karakasa: {
+    name: 'Karakasa-Obake',
+    policy: 'chaser',
+    hp: 58,
+    speed: 5.2,
+    damage: 14,
+    attackRange: 2.1,
+    aggroRange: 15,
+    xp: 38,
+    score: 190,
+    windupSec: 0.36,
+  },
+  gashadokuro: {
+    name: 'Gashadokuro Titan',
+    policy: 'heavy',
+    hp: 185,
+    speed: 2.8,
+    damage: 34,
+    attackRange: 3.3,
+    aggroRange: 16,
+    xp: 115,
+    score: 560,
+    windupSec: 0.78,
+    slamRadius: 3.8,
+  },
+  'umi-bozu': {
+    name: 'Umi-Bozu Sea Monk',
+    policy: 'heavy',
+    hp: 168,
+    speed: 2.9,
+    damage: 31,
+    attackRange: 3.2,
+    aggroRange: 16,
+    xp: 105,
+    score: 510,
+    windupSec: 0.75,
+    slamRadius: 3.7,
+  },
+
+  // Indian National & Sacred Animal Guardians
+  'bengal-tiger': {
+    name: 'Royal Bengal Tiger',
+    policy: 'charger',
+    hp: 112,
+    speed: 5.8,
+    damage: 26,
+    attackRange: 6.5,
+    aggroRange: 18,
+    xp: 78,
+    score: 390,
+    windupSec: 0.48,
+    dashSpeed: 22.8,
+  },
+  'sacred-peacock': {
+    name: 'Mayura Divine Peacock',
+    policy: 'kiter',
+    hp: 86,
+    speed: 4.3,
+    damage: 20,
+    attackRange: 11.8,
+    aggroRange: 18,
+    xp: 68,
+    score: 340,
+    windupSec: 0.55,
+    projectileRgb: [52, 232, 182],
+  },
+  'sacred-elephant': {
+    name: 'Airavata Temple Elephant',
+    policy: 'heavy',
+    hp: 205,
+    speed: 2.7,
+    damage: 35,
+    attackRange: 3.5,
+    aggroRange: 16,
+    xp: 130,
+    score: 640,
+    windupSec: 0.80,
+    slamRadius: 4.1,
+  },
+  'king-cobra': {
+    name: 'Sacred Naga Cobra',
+    policy: 'kiter',
+    hp: 78,
+    speed: 4.2,
+    damage: 21,
+    attackRange: 10.8,
+    aggroRange: 17,
+    xp: 62,
+    score: 310,
+    windupSec: 0.52,
+    projectileRgb: [250, 204, 48],
+  },
+  'sacred-bull': {
+    name: 'Nandi Celestial Bull',
+    policy: 'charger',
+    hp: 136,
+    speed: 5.1,
+    damage: 29,
+    attackRange: 6.2,
+    aggroRange: 17,
+    xp: 92,
+    score: 460,
+    windupSec: 0.54,
+    dashSpeed: 21.0,
+  },
+};
 
 export function createEnemy(
   id: number,
@@ -87,157 +393,55 @@ export function createEnemy(
   y: number,
   difficultyScale: number
 ): EnemyEntity {
+  const spec = ENEMY_SPECS[archetype];
   const mult = 1 + (difficultyScale - 1) * 0.25;
-  switch (archetype) {
-    case 'ashigaru':
-      // Swift Chaser / Swarmer
-      return {
-        id,
-        archetype,
-        name: 'Ashigaru Spearman',
-        x,
-        y,
-        homeX: x,
-        homeY: y,
-        vx: 0,
-        vy: 0,
-        facingX: 0,
-        facingY: 1,
-        hp: Math.round(52 * mult),
-        maxHp: Math.round(52 * mult),
-        speed: 4.3,
-        attackDamage: Math.round(12 * mult),
-        attackRange: 1.7,
-        aggroRange: 13,
-        state: 'idle',
-        stateTimer: 0.6,
-        attackCooldown: 0.6,
-        hitFlash: 0,
-        appliedElement: null,
-        elementTimer: 0,
-        walkCycle: 0,
-        hasAttackToken: false,
-        targetX: x,
-        targetY: y,
-        koTimer: 0,
-        xpValue: 26,
-        scoreValue: 120,
-      };
-    case 'ronin':
-      // Line-of-Sight Iaijutsu Dash-Charger
-      return {
-        id,
-        archetype,
-        name: 'Cursed Ronin',
-        x,
-        y,
-        homeX: x,
-        homeY: y,
-        vx: 0,
-        vy: 0,
-        facingX: 0,
-        facingY: 1,
-        hp: Math.round(82 * mult),
-        maxHp: Math.round(82 * mult),
-        speed: 4.8,
-        attackDamage: Math.round(19 * mult),
-        attackRange: 5.5,
-        aggroRange: 15,
-        state: 'idle',
-        stateTimer: 0.8,
-        attackCooldown: 1.0,
-        hitFlash: 0,
-        appliedElement: null,
-        elementTimer: 0,
-        walkCycle: 0,
-        hasAttackToken: false,
-        targetX: x,
-        targetY: y,
-        koTimer: 0,
-        xpValue: 44,
-        scoreValue: 220,
-      };
-    case 'onmyoji':
-      // Ranged Kiter & Spirit Orb Caster
-      return {
-        id,
-        archetype,
-        name: 'Dark Onmyoji',
-        x,
-        y,
-        homeX: x,
-        homeY: y,
-        vx: 0,
-        vy: 0,
-        facingX: 0,
-        facingY: 1,
-        hp: Math.round(60 * mult),
-        maxHp: Math.round(60 * mult),
-        speed: 3.6,
-        attackDamage: Math.round(15 * mult),
-        attackRange: 10.5,
-        aggroRange: 16,
-        state: 'idle',
-        stateTimer: 0.9,
-        attackCooldown: 1.2,
-        hitFlash: 0,
-        appliedElement: null,
-        elementTimer: 0,
-        walkCycle: 0,
-        hasAttackToken: false,
-        targetX: x,
-        targetY: y,
-        koTimer: 0,
-        xpValue: 38,
-        scoreValue: 185,
-      };
-    case 'oni':
-      // Heavy Slam Brute with telegraphed shockwave
-      return {
-        id,
-        archetype,
-        name: 'Crimson Oni',
-        x,
-        y,
-        homeX: x,
-        homeY: y,
-        vx: 0,
-        vy: 0,
-        facingX: 0,
-        facingY: 1,
-        hp: Math.round(145 * mult),
-        maxHp: Math.round(145 * mult),
-        speed: 3.1,
-        attackDamage: Math.round(28 * mult),
-        attackRange: 2.8,
-        aggroRange: 14,
-        state: 'idle',
-        stateTimer: 1.0,
-        attackCooldown: 1.4,
-        hitFlash: 0,
-        appliedElement: null,
-        elementTimer: 0,
-        walkCycle: 0,
-        hasAttackToken: false,
-        targetX: x,
-        targetY: y,
-        koTimer: 0,
-        xpValue: 85,
-        scoreValue: 420,
-      };
-  }
+  const maxHp = Math.round(spec.hp * mult);
+
+  return {
+    id,
+    archetype,
+    name: spec.name,
+    x,
+    y,
+    homeX: x,
+    homeY: y,
+    vx: 0,
+    vy: 0,
+    facingX: 0,
+    facingY: 1,
+    hp: maxHp,
+    maxHp,
+    speed: spec.speed,
+    attackDamage: Math.round(spec.damage * mult),
+    attackRange: spec.attackRange,
+    aggroRange: spec.aggroRange,
+    state: 'idle',
+    stateTimer: 0.7,
+    attackCooldown: 0.85,
+    hitFlash: 0,
+    appliedElement: null,
+    elementTimer: 0,
+    walkCycle: 0,
+    hasAttackToken: false,
+    targetX: x,
+    targetY: y,
+    koTimer: 0,
+    xpValue: spec.xp,
+    scoreValue: spec.score,
+  };
 }
 
 export interface EnemyStepEvents {
   meleeHitDamage: number;
   slamAoeRadius: number;
   fireProjectile: boolean;
+  projectileRgb: [number, number, number];
   windupStarted: boolean;
 }
 
 /**
- * Pure AI policy step for the 4 distinct enemy archetypes.
- * Enforces an attack token budget so large crowds remain fair and readable.
+ * Pure AI policy step supporting all 18 Japanese folklore & Indian sacred archetypes
+ * across 4 distinct behavior policies: Chaser, Dash-Charger/Pouncer, Ranged Kiter, and Heavy AoE Brute.
  */
 export function stepEnemyBehavior(
   enemy: EnemyEntity,
@@ -248,10 +452,13 @@ export function stepEnemyBehavior(
   maxTokens: number,
   isWalkable: (wx: number, wy: number) => boolean
 ): EnemyStepEvents {
+  const spec = ENEMY_SPECS[enemy.archetype];
+  const policy = spec.policy;
   const events: EnemyStepEvents = {
     meleeHitDamage: 0,
     slamAoeRadius: 0,
     fireProjectile: false,
+    projectileRgb: spec.projectileRgb ?? [216, 116, 255],
     windupStarted: false,
   };
 
@@ -292,35 +499,35 @@ export function stepEnemyBehavior(
     enemy.stateTimer -= dt;
     if (enemy.stateTimer <= 0) {
       enemy.state = 'attack';
-      if (enemy.archetype === 'ronin') {
-        // Iaijutsu dash strike toward locked target point
+      if (policy === 'charger') {
         const tdx = enemy.targetX - enemy.x;
         const tdy = enemy.targetY - enemy.y;
         const td = Math.hypot(tdx, tdy) || 1;
-        enemy.vx = (tdx / td) * 19.0;
-        enemy.vy = (tdy / td) * 19.0;
-        enemy.stateTimer = 0.24;
-      } else if (enemy.archetype === 'onmyoji') {
+        const dashSpd = spec.dashSpeed ?? 19.0;
+        enemy.vx = (tdx / td) * dashSpd;
+        enemy.vy = (tdy / td) * dashSpd;
+        enemy.stateTimer = 0.25;
+      } else if (policy === 'kiter') {
         events.fireProjectile = true;
         enemy.state = 'recover';
         enemy.stateTimer = 0.55;
-        enemy.attackCooldown = 2.1;
+        enemy.attackCooldown = 2.05;
         enemy.hasAttackToken = false;
-      } else if (enemy.archetype === 'oni') {
-        events.slamAoeRadius = 3.2;
-        if (dist <= 3.2) events.meleeHitDamage = enemy.attackDamage;
+      } else if (policy === 'heavy') {
+        const slamR = spec.slamRadius ?? 3.3;
+        events.slamAoeRadius = slamR;
+        if (dist <= slamR) events.meleeHitDamage = enemy.attackDamage;
         enemy.state = 'recover';
-        enemy.stateTimer = 0.75;
+        enemy.stateTimer = 0.78;
         enemy.attackCooldown = 2.3;
         enemy.hasAttackToken = false;
       } else {
-        // Ashigaru spear thrust
-        if (dist <= enemy.attackRange + 0.7) {
+        if (dist <= enemy.attackRange + 0.75) {
           events.meleeHitDamage = enemy.attackDamage;
         }
         enemy.state = 'recover';
         enemy.stateTimer = 0.4;
-        enemy.attackCooldown = 1.3;
+        enemy.attackCooldown = 1.25;
         enemy.hasAttackToken = false;
       }
     }
@@ -328,24 +535,23 @@ export function stepEnemyBehavior(
   }
 
   if (enemy.state === 'attack') {
-    // Ronin active dash-slash phase
     enemy.stateTimer -= dt;
     const nx = enemy.x + enemy.vx * dt;
     const ny = enemy.y + enemy.vy * dt;
     if (isWalkable(nx, enemy.y)) enemy.x = nx;
     if (isWalkable(enemy.x, ny)) enemy.y = ny;
-    if (Math.hypot(playerX - enemy.x, playerY - enemy.y) <= 1.55) {
+    if (Math.hypot(playerX - enemy.x, playerY - enemy.y) <= 1.6) {
       events.meleeHitDamage = enemy.attackDamage;
       enemy.state = 'recover';
       enemy.stateTimer = 0.55;
-      enemy.attackCooldown = 2.2;
+      enemy.attackCooldown = 2.1;
       enemy.hasAttackToken = false;
       return events;
     }
     if (enemy.stateTimer <= 0) {
       enemy.state = 'recover';
       enemy.stateTimer = 0.55;
-      enemy.attackCooldown = 2.0;
+      enemy.attackCooldown = 1.95;
       enemy.hasAttackToken = false;
     }
     return events;
@@ -359,11 +565,9 @@ export function stepEnemyBehavior(
     return events;
   }
 
-  // Idle / Patrol / Pursue / Kite policies
   if (dist > enemy.aggroRange + 4) {
     enemy.state = 'idle';
     enemy.hasAttackToken = false;
-    // Gently wander near home anchor
     const hdx = enemy.homeX - enemy.x;
     const hdy = enemy.homeY - enemy.y;
     const hd = Math.hypot(hdx, hdy);
@@ -381,38 +585,28 @@ export function stepEnemyBehavior(
   enemy.facingX = dirX;
   enemy.facingY = dirY;
 
-  // Can we claim an attack token and enter telegraphed windup?
   const canClaimToken = enemy.hasAttackToken || activeTokenCount < maxTokens;
   if (enemy.attackCooldown <= 0 && canClaimToken) {
     if (
-      (enemy.archetype === 'ashigaru' && dist <= enemy.attackRange) ||
-      (enemy.archetype === 'oni' && dist <= enemy.attackRange) ||
-      (enemy.archetype === 'ronin' && dist <= enemy.attackRange && dist >= 2.2) ||
-      (enemy.archetype === 'onmyoji' && dist <= enemy.attackRange && dist >= 3.5)
+      (policy === 'chaser' && dist <= enemy.attackRange) ||
+      (policy === 'heavy' && dist <= enemy.attackRange) ||
+      (policy === 'charger' && dist <= enemy.attackRange && dist >= 2.2) ||
+      (policy === 'kiter' && dist <= enemy.attackRange && dist >= 3.5)
     ) {
       enemy.hasAttackToken = true;
       enemy.state = 'windup';
       enemy.targetX = playerX;
       enemy.targetY = playerY;
-      enemy.stateTimer =
-        enemy.archetype === 'oni'
-          ? 0.72
-          : enemy.archetype === 'ronin'
-          ? 0.56
-          : enemy.archetype === 'onmyoji'
-          ? 0.62
-          : 0.42;
+      enemy.stateTimer = spec.windupSec;
       events.windupStarted = true;
       return events;
     }
   }
 
-  // Archetype-distinct locomotion policies
   let moveX = 0;
   let moveY = 0;
 
-  if (enemy.archetype === 'onmyoji') {
-    // Ranged Kiter: backs away if player is close, strafes at ideal cast distance
+  if (policy === 'kiter') {
     if (dist < 5.5) {
       enemy.state = 'kite';
       moveX = -dirX;
@@ -424,28 +618,30 @@ export function stepEnemyBehavior(
     } else {
       enemy.state = 'kite';
       const strafeDir = enemy.id % 2 === 0 ? 1 : -1;
-      moveX = -dirY * strafeDir * 0.7;
-      moveY = dirX * strafeDir * 0.7;
+      moveX = -dirY * strafeDir * 0.72;
+      moveY = dirX * strafeDir * 0.72;
     }
-  } else if (enemy.archetype === 'ronin') {
-    // Flanker/Charger: orbits slightly while closing to dash-range
+  } else if (policy === 'charger') {
     enemy.state = 'pursue';
     const flank = enemy.id % 2 === 0 ? 0.35 : -0.35;
     moveX = dirX - dirY * flank;
     moveY = dirY + dirX * flank;
-  } else if (enemy.archetype === 'oni') {
-    // Relentless heavy march directly toward player
+  } else if (policy === 'heavy') {
     enemy.state = 'pursue';
     if (dist > 1.8) {
       moveX = dirX;
       moveY = dirY;
     }
   } else {
-    // Ashigaru chaser
     enemy.state = 'pursue';
     if (dist > 1.3) {
-      moveX = dirX;
-      moveY = dirY;
+      // Karakasa & Kappa weave slightly as they rush in
+      const weave =
+        enemy.archetype === 'karakasa' || enemy.archetype === 'kappa'
+          ? Math.sin(enemy.walkCycle * 1.4 + enemy.id) * 0.42
+          : 0;
+      moveX = dirX - dirY * weave;
+      moveY = dirY + dirX * weave;
     }
   }
 

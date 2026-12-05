@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { ENEMY_SPECS } from '../engine/combat';
 import {
   HIDDEN_QUESTS,
   HiddenQuestId,
@@ -12,6 +13,10 @@ import {
 
 interface ArmoryModalProps {
   realmId: RealmId;
+  unlockedRealms: RealmId[];
+  completedRealms: RealmId[];
+  realmKills: number;
+  shrinesAttuned: number;
   equippedSword: SwordId;
   unlockedSwords: SwordId[];
   shieldUnlocked: boolean;
@@ -23,8 +28,41 @@ interface ArmoryModalProps {
   onClose: () => void;
 }
 
+type ArmoryTab = 'realms' | 'armory' | 'quests';
+
+const FIGHTING_SKILLS = [
+  {
+    key: 'R / RMB',
+    name: 'Perfect Parry & Riposte',
+    desc: 'Raise katana guard (0.42s). Negates damage, reflects projectiles, staggers foes, +25 Ki, and empowers your next slash to 1.85x.',
+    color: '#fde047',
+  },
+  {
+    key: 'X',
+    name: '360° Cyclone Slash',
+    desc: '28 Stamina · 3.5s CD. Whirlwind sword hurricane cleaving all surrounding enemies and crocodiles with elemental force.',
+    color: '#5eead4',
+  },
+  {
+    key: 'G',
+    name: 'Iaijutsu Blade Wave',
+    desc: '4.5s CD. Unleash a piercing long-range elemental crescent beam that slices straight through multiple enemies in a line.',
+    color: '#f97316',
+  },
+  {
+    key: 'H',
+    name: 'Sky Plunge Slam',
+    desc: '32 Stamina · 5.0s CD. Vault airborne (invulnerable mid-air) and crash down in an earth-shattering shockwave.',
+    color: '#c084fc',
+  },
+];
+
 export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   realmId,
+  unlockedRealms,
+  completedRealms,
+  realmKills,
+  shrinesAttuned,
   equippedSword,
   unlockedSwords,
   shieldUnlocked,
@@ -35,22 +73,25 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   onWarpRealm,
   onClose,
 }) => {
+  const [tab, setTab] = useState<ArmoryTab>('realms');
+
   return (
     <div
       className="fixed inset-0 z-30 flex items-center justify-center p-4"
-      style={{ backgroundColor: 'rgba(8, 7, 10, 0.86)' }}
+      style={{ backgroundColor: 'rgba(8, 7, 10, 0.88)' }}
       role="dialog"
       aria-modal="true"
-      aria-label="Samurai Armory & Hidden Quests"
+      aria-label="Realms Campaign, Armory and Fighting Skills"
     >
-      <div className="w-full max-w-[820px] border border-[#4a3e36] bg-[#110f14] text-[#ece4d6] p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b border-[#2e2724] pb-3 mb-4">
+      <div className="w-full max-w-[900px] border border-[#4a3e36] bg-[#110f14] text-[#ece4d6] p-5 shadow-2xl max-h-[90vh] flex flex-col">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-[#2e2724] pb-3 mb-3 shrink-0">
           <div>
             <h2 className="font-display text-xl font-bold tracking-wide text-[#f6eee0]">
-              Samurai Armory &amp; Hidden Quests
+              Campaign Realms ({unlockedRealms.length}/10) &amp; Samurai Armory
             </h2>
             <p className="text-xs font-terminal text-[#a89a86] mt-0.5">
-              Toggle forged blades [C], Ward Shield [B], or travel across realms via dimensional portals
+              Complete each realm&apos;s shrines &amp; battle trials to unlock the next map · Toggle blades [C] &amp; Shield [B]
             </p>
           </div>
           <button
@@ -62,197 +103,330 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {/* Left Column: Toggleable Blades & Samurai Ward Shield */}
-          <div className="space-y-4">
-            <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
-                Katana Arsenal ({unlockedSwords.length}/{SWORD_ORDER.length} Forged)
-              </h3>
-              <div className="space-y-2">
-                {SWORD_ORDER.map((id) => {
-                  const def = SWORDS[id];
-                  const unlocked = unlockedSwords.includes(id);
-                  const active = equippedSword === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      disabled={!unlocked}
-                      onClick={() => unlocked && onSelectSword(id)}
-                      className="w-full text-left px-3 py-2 border transition-colors flex items-center justify-between gap-3 cursor-pointer disabled:cursor-not-allowed"
-                      style={{
-                        backgroundColor: active
-                          ? 'rgba(32, 26, 36, 0.96)'
-                          : unlocked
-                            ? 'rgba(18, 15, 22, 0.85)'
-                            : 'rgba(14, 12, 16, 0.55)',
-                        borderColor: active ? def.colorHex : unlocked ? '#3d332d' : '#26201d',
-                        opacity: unlocked ? 1 : 0.6,
-                      }}
-                    >
+        {/* Clean Tab Bar */}
+        <div className="flex items-center gap-2 mb-4 border-b border-[#2a2320] pb-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setTab('realms')}
+            className="px-3.5 py-1.5 border text-xs font-terminal font-semibold cursor-pointer"
+            style={{
+              backgroundColor: tab === 'realms' ? 'rgba(42, 33, 38, 0.96)' : 'rgba(18, 15, 22, 0.8)',
+              borderColor: tab === 'realms' ? '#f5d27a' : '#332b27',
+              color: tab === 'realms' ? '#f9e9c4' : '#a89a86',
+            }}
+          >
+            10 Realms Campaign ({unlockedRealms.length}/10)
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('armory')}
+            className="px-3.5 py-1.5 border text-xs font-terminal font-semibold cursor-pointer"
+            style={{
+              backgroundColor: tab === 'armory' ? 'rgba(42, 33, 38, 0.96)' : 'rgba(18, 15, 22, 0.8)',
+              borderColor: tab === 'armory' ? '#f5d27a' : '#332b27',
+              color: tab === 'armory' ? '#f9e9c4' : '#a89a86',
+            }}
+          >
+            Arsenal &amp; Shield ({unlockedSwords.length}/{SWORD_ORDER.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('quests')}
+            className="px-3.5 py-1.5 border text-xs font-terminal font-semibold cursor-pointer"
+            style={{
+              backgroundColor: tab === 'quests' ? 'rgba(42, 33, 38, 0.96)' : 'rgba(18, 15, 22, 0.8)',
+              borderColor: tab === 'quests' ? '#f5d27a' : '#332b27',
+              color: tab === 'quests' ? '#f9e9c4' : '#a89a86',
+            }}
+          >
+            Quests ({completedQuests.length}/{HIDDEN_QUESTS.length}) &amp; Fighting Skills
+          </button>
+        </div>
+
+        {/* Scrollable Tab Body */}
+        <div className="overflow-y-auto pr-1 flex-1">
+          {tab === 'realms' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {REALM_ORDER.map((rId) => {
+                const r = REALMS[rId];
+                const isCurrent = rId === realmId;
+                const isUnlocked = unlockedRealms.includes(rId);
+                const isDone = completedRealms.includes(rId);
+                const foePreview = r.enemyRoster.map((e) => ENEMY_SPECS[e].name).join(' · ');
+
+                return (
+                  <div
+                    key={rId}
+                    className="px-3 py-2 border flex flex-col justify-between gap-1.5"
+                    style={{
+                      backgroundColor: isCurrent
+                        ? 'rgba(30, 25, 36, 0.95)'
+                        : isUnlocked
+                          ? 'rgba(18, 16, 23, 0.88)'
+                          : 'rgba(14, 12, 17, 0.56)',
+                      borderColor: isCurrent ? r.accentHex : isDone ? '#3b7a6b' : isUnlocked ? '#3a312c' : '#241e1c',
+                      opacity: isUnlocked ? 1 : 0.7,
+                    }}
+                  >
+                    <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
+                          <span className="font-terminal text-[10px] font-bold text-[#9e907d]">
+                            {String(r.index).padStart(2, '0')}/10
+                          </span>
                           <span
-                            className="inline-block w-2.5 h-2.5 shrink-0"
-                            style={{ backgroundColor: unlocked ? def.colorHex : '#574e47' }}
-                          />
-                          <span
-                            className="text-xs font-semibold"
-                            style={{ color: unlocked ? def.colorHex : '#8d8070' }}
+                            className="text-xs font-semibold truncate"
+                            style={{ color: isUnlocked ? r.accentHex : '#8e8170' }}
                           >
-                            {def.name}
-                          </span>
-                          <span className="font-terminal text-[10px] text-[#9b8d79]">
-                            ({def.japaneseName})
+                            {r.name}
                           </span>
                         </div>
-                        <p className="text-[11px] text-[#afa18d] mt-0.5 truncate">
-                          {unlocked ? def.summary : 'Locked — Complete its Hidden Quest to forge'}
-                        </p>
-                      </div>
-                      <div className="text-right font-terminal text-[10px] shrink-0 tabular-nums">
-                        <div className="text-[#e6dccb]">{Math.round(def.damageMult * 100)}% DMG</div>
-                        <div style={{ color: active ? def.colorHex : '#8f8272' }}>
-                          {active ? 'EQUIPPED' : unlocked ? 'EQUIP' : 'LOCKED'}
+                        <div className="text-[10px] font-terminal text-[#b8aa96] mt-0.5 truncate">
+                          {r.regionTag} · {r.subtitle}
                         </div>
                       </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
 
-            {/* Samurai Ward Shield Toggle */}
-            <div className="border-t border-[#2d2623] pt-3">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
-                Defensive Relic
-              </h3>
-              <button
-                type="button"
-                disabled={!shieldUnlocked}
-                onClick={() => shieldUnlocked && onToggleShield()}
-                className="w-full text-left px-3 py-2.5 border transition-colors flex items-center justify-between gap-3 cursor-pointer disabled:cursor-not-allowed"
-                style={{
-                  backgroundColor:
-                    shieldUnlocked && shieldActive
-                      ? 'rgba(38, 31, 22, 0.94)'
-                      : 'rgba(18, 15, 22, 0.78)',
-                  borderColor: shieldUnlocked && shieldActive ? '#e5c896' : '#3a312c',
-                  opacity: shieldUnlocked ? 1 : 0.6,
-                }}
-              >
-                <div>
-                  <div className="text-xs font-semibold text-[#f3dfb8]">
-                    Shogun Ward Shield
-                  </div>
-                  <p className="text-[11px] text-[#afa18d] mt-0.5">
-                    {shieldUnlocked
-                      ? 'Blocks 45% of all incoming enemy & crocodile damage. Toggle anytime [B].'
-                      : 'Locked — Complete "Aegis of the Shogun" hidden quest.'}
-                  </p>
-                </div>
-                <span
-                  className="px-2.5 py-1 border font-terminal text-[11px] font-bold shrink-0"
-                  style={{
-                    borderColor: shieldUnlocked && shieldActive ? '#e5c896' : '#463c35',
-                    color: shieldUnlocked && shieldActive ? '#f7e5bc' : '#8d8070',
-                    backgroundColor: '#0e0c10',
-                  }}
-                >
-                  {!shieldUnlocked ? 'LOCKED' : shieldActive ? 'ACTIVE' : 'STOWED'}
-                </span>
-              </button>
-            </div>
-          </div>
-
-          {/* Right Column: Hidden Quests + Realm Portals Quick Travel */}
-          <div className="space-y-4">
-            <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
-                Hidden Quests ({completedQuests.length}/{HIDDEN_QUESTS.length} Discovered)
-              </h3>
-              <div className="space-y-2">
-                {HIDDEN_QUESTS.map((q) => {
-                  const done = completedQuests.includes(q.id);
-                  return (
-                    <div
-                      key={q.id}
-                      className="px-3 py-2 border"
-                      style={{
-                        backgroundColor: done ? 'rgba(20, 32, 28, 0.75)' : 'rgba(18, 15, 22, 0.8)',
-                        borderColor: done ? '#3b7a6b' : '#2d2623',
-                      }}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className="text-xs font-semibold"
-                          style={{ color: done ? '#5eead4' : '#f2e6d4' }}
-                        >
-                          {q.title}
-                        </span>
-                        <span
-                          className="font-terminal text-[10px] shrink-0"
-                          style={{ color: done ? '#5eead4' : '#e8b878' }}
-                        >
-                          {done ? 'CLAIMED' : q.rewardLabel}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-[#a79986] mt-1 leading-snug">
-                        {q.clue}
-                      </p>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="border-t border-[#2d2623] pt-3">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
-                Realm Portals (3 Maps)
-              </h3>
-              <div className="space-y-1.5">
-                {REALM_ORDER.map((rId) => {
-                  const r = REALMS[rId];
-                  const isCurrent = rId === realmId;
-                  return (
-                    <div
-                      key={rId}
-                      className="flex items-center justify-between gap-2 px-3 py-2 border"
-                      style={{
-                        backgroundColor: isCurrent
-                          ? 'rgba(28, 24, 34, 0.92)'
-                          : 'rgba(16, 14, 20, 0.78)',
-                        borderColor: isCurrent ? r.accentHex : '#2d2623',
-                      }}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold" style={{ color: r.accentHex }}>
-                          {r.name}
-                        </div>
-                        <div className="text-[10px] font-terminal text-[#9d8f7c] truncate">
-                          {r.subtitle}
-                        </div>
-                      </div>
                       <button
                         type="button"
-                        disabled={isCurrent}
-                        onClick={() => onWarpRealm(rId)}
-                        className="px-2.5 py-1 border font-terminal text-[10px] font-semibold cursor-pointer disabled:cursor-default shrink-0"
+                        disabled={isCurrent || !isUnlocked}
+                        onClick={() => isUnlocked && onWarpRealm(rId)}
+                        className="px-2.5 py-1 border font-terminal text-[10px] font-semibold cursor-pointer disabled:cursor-not-allowed shrink-0"
                         style={{
-                          borderColor: isCurrent ? '#463c35' : r.accentHex,
-                          color: isCurrent ? '#8f8272' : '#f7f1e6',
-                          backgroundColor: isCurrent ? '#121015' : 'rgba(34, 28, 42, 0.9)',
+                          borderColor: isCurrent
+                            ? '#4a3e36'
+                            : isUnlocked
+                              ? r.accentHex
+                              : '#342c28',
+                          color: isCurrent
+                            ? '#a89a86'
+                            : isUnlocked
+                              ? '#fff8ef'
+                              : '#786c5e',
+                          backgroundColor: isCurrent
+                            ? '#141118'
+                            : isUnlocked
+                              ? 'rgba(34, 28, 44, 0.94)'
+                              : '#100e13',
                         }}
                       >
-                        {isCurrent ? 'HERE' : 'WARP'}
+                        {isCurrent ? 'HERE' : isUnlocked ? 'WARP' : 'LOCKED'}
                       </button>
                     </div>
-                  );
-                })}
+
+                    <div className="text-[10px] font-terminal text-[#9d907e] leading-snug truncate">
+                      <span className="text-[#c8baa6]">Foes:</span> {foePreview}
+                    </div>
+
+                    <div className="flex items-center justify-between text-[10px] font-terminal pt-1 border-t border-[#26201e]">
+                      <span style={{ color: isDone ? '#5eead4' : isUnlocked ? '#e8b878' : '#857869' }}>
+                        {isDone
+                          ? 'MASTERED'
+                          : isCurrent
+                            ? `Trial: ${shrinesAttuned}/${r.requiredShrines} Shrines · ${realmKills}/${r.requiredKills} Foes`
+                            : isUnlocked
+                              ? `Trial: ${r.requiredShrines} Shrine(s) & ${r.requiredKills} Foes`
+                              : `Unlock: Master Realm ${r.index - 1}`}
+                      </span>
+                      <span className="text-[#7f7364]">Tier {r.difficultyTier.toFixed(1)}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {tab === 'armory' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
+                  Forged Katana Blades ({unlockedSwords.length}/{SWORD_ORDER.length})
+                </h3>
+                <div className="space-y-2">
+                  {SWORD_ORDER.map((id) => {
+                    const def = SWORDS[id];
+                    const unlocked = unlockedSwords.includes(id);
+                    const active = equippedSword === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={!unlocked}
+                        onClick={() => unlocked && onSelectSword(id)}
+                        className="w-full text-left px-3 py-2.5 border transition-colors flex items-center justify-between gap-3 cursor-pointer disabled:cursor-not-allowed"
+                        style={{
+                          backgroundColor: active
+                            ? 'rgba(32, 26, 36, 0.96)'
+                            : unlocked
+                              ? 'rgba(18, 15, 22, 0.85)'
+                              : 'rgba(14, 12, 16, 0.55)',
+                          borderColor: active ? def.colorHex : unlocked ? '#3d332d' : '#26201d',
+                          opacity: unlocked ? 1 : 0.62,
+                        }}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="inline-block w-2.5 h-2.5 shrink-0"
+                              style={{ backgroundColor: unlocked ? def.colorHex : '#574e47' }}
+                            />
+                            <span
+                              className="text-xs font-semibold"
+                              style={{ color: unlocked ? def.colorHex : '#8d8070' }}
+                            >
+                              {def.name}
+                            </span>
+                            <span className="font-terminal text-[10px] text-[#9b8d79]">
+                              ({def.japaneseName})
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#afa18d] mt-0.5 truncate">
+                            {unlocked ? def.summary : 'Locked — Discover its Hidden Relic Altar'}
+                          </p>
+                        </div>
+                        <div className="text-right font-terminal text-[10px] shrink-0 tabular-nums">
+                          <div className="text-[#e6dccb]">{Math.round(def.damageMult * 100)}% DMG</div>
+                          <div style={{ color: active ? def.colorHex : '#8f8272' }}>
+                            {active ? 'EQUIPPED' : unlocked ? 'EQUIP' : 'LOCKED'}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
+                    Defensive Relic
+                  </h3>
+                  <button
+                    type="button"
+                    disabled={!shieldUnlocked}
+                    onClick={() => shieldUnlocked && onToggleShield()}
+                    className="w-full text-left px-3 py-3 border transition-colors flex items-center justify-between gap-3 cursor-pointer disabled:cursor-not-allowed"
+                    style={{
+                      backgroundColor:
+                        shieldUnlocked && shieldActive
+                          ? 'rgba(38, 31, 22, 0.94)'
+                          : 'rgba(18, 15, 22, 0.78)',
+                      borderColor: shieldUnlocked && shieldActive ? '#e5c896' : '#3a312c',
+                      opacity: shieldUnlocked ? 1 : 0.62,
+                    }}
+                  >
+                    <div>
+                      <div className="text-xs font-semibold text-[#f3dfb8]">
+                        Shogun Ward Shield
+                      </div>
+                      <p className="text-[11px] text-[#afa18d] mt-0.5">
+                        {shieldUnlocked
+                          ? 'Blocks 45% of all incoming enemy & crocodile damage. Toggle anytime [B].'
+                          : 'Locked — Cross the crocodile river SE in Sakura Edo for "Aegis of the Shogun".'}
+                      </p>
+                    </div>
+                    <span
+                      className="px-2.5 py-1 border font-terminal text-[11px] font-bold shrink-0"
+                      style={{
+                        borderColor: shieldUnlocked && shieldActive ? '#e5c896' : '#463c35',
+                        color: shieldUnlocked && shieldActive ? '#f7e5bc' : '#8d8070',
+                        backgroundColor: '#0e0c10',
+                      }}
+                    >
+                      {!shieldUnlocked ? 'LOCKED' : shieldActive ? 'ACTIVE' : 'STOWED'}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="border-t border-[#2d2623] pt-3">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
+                    Samurai Combat Controls
+                  </h3>
+                  <div className="space-y-1.5 text-[11px] font-terminal text-[#b8aa96]">
+                    <div><span className="text-[#f5d27a]">[LMB / J]</span> 3-Hit Katana Combo (Kesagiri → Gyakugesa → Cross Finisher)</div>
+                    <div><span className="text-[#fde047]">[R / RMB]</span> Perfect Parry Guard &amp; 1.85x Riposte Counter</div>
+                    <div><span className="text-[#5eead4]">[X]</span> 360° Cyclone Slash · <span className="text-[#f97316]">[G]</span> Piercing Blade Wave · <span className="text-[#c084fc]">[H]</span> Sky Plunge</div>
+                    <div><span className="text-[#93c5fd]">[1/2/3]</span> Switch Stances · <span className="text-[#93c5fd]">[E]</span> Stance Skill · <span className="text-[#93c5fd]">[Q]</span> Elemental Burst</div>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
+          )}
+
+          {tab === 'quests' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
+                  Realm Hidden Quests ({completedQuests.length}/{HIDDEN_QUESTS.length})
+                </h3>
+                <div className="space-y-2">
+                  {HIDDEN_QUESTS.map((q) => {
+                    const done = completedQuests.includes(q.id);
+                    const realmDef = REALMS[q.realm];
+                    return (
+                      <div
+                        key={q.id}
+                        className="px-3 py-2 border"
+                        style={{
+                          backgroundColor: done ? 'rgba(20, 32, 28, 0.78)' : 'rgba(18, 15, 22, 0.84)',
+                          borderColor: done ? '#3b7a6b' : '#2d2623',
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="text-xs font-semibold"
+                            style={{ color: done ? '#5eead4' : '#f2e6d4' }}
+                          >
+                            {q.title}
+                          </span>
+                          <span
+                            className="font-terminal text-[10px] shrink-0"
+                            style={{ color: done ? '#5eead4' : '#e8b878' }}
+                          >
+                            {done ? 'CLAIMED' : q.rewardLabel}
+                          </span>
+                        </div>
+                        <div className="text-[10px] font-terminal mt-0.5" style={{ color: realmDef.accentHex }}>
+                          Map {realmDef.index}/10 · {realmDef.name}
+                        </div>
+                        <p className="text-[11px] text-[#a79986] mt-0.5 leading-snug">
+                          {q.clue}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
+                  Mastered Fighting Techniques
+                </h3>
+                <div className="space-y-2.5">
+                  {FIGHTING_SKILLS.map((sk) => (
+                    <div
+                      key={sk.key}
+                      className="p-3 border border-[#322a26] bg-[#16131b]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold" style={{ color: sk.color }}>
+                          {sk.name}
+                        </span>
+                        <span
+                          className="px-2 py-0.5 border font-terminal text-[10px] font-bold"
+                          style={{ borderColor: sk.color, color: sk.color }}
+                        >
+                          [{sk.key}]
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#b4a693] mt-1 leading-relaxed">
+                        {sk.desc}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

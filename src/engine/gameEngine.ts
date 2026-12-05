@@ -1,8 +1,10 @@
 import { SamuraiAudioSynth } from './audio';
 import {
   computeAttackDamage,
+  computeFightingSkillDamage,
   createEnemy,
   resolveElementalReaction,
+  resolvePerfectParry,
   stepEnemyBehavior,
   xpRequiredForLevel,
 } from './combat';
@@ -22,14 +24,21 @@ import {
 import { WolfensteinAsciiRenderer } from './raycaster3d';
 import {
   ArmoryState,
+  CampaignState,
+  HIDDEN_QUESTS,
   HiddenQuestId,
   REALMS,
+  REALM_ORDER,
   RealmId,
   SWORDS,
+  SWORD_ORDER,
   SwordId,
   applyShieldMitigation,
   createInitialArmory,
+  createInitialCampaign,
   cycleEquippedSword,
+  evaluateRealmCompletion,
+  isRealmUnlocked,
   unlockQuestReward,
 } from './realms';
 import { hash2D } from './rng';
@@ -97,12 +106,25 @@ export class SamuraiGameEngine {
   private armoryOpen = false;
   private outcome: RunOutcomeSnapshot | null = null;
 
-  // Dynamic Weather, Multi-Realm Portals & Samurai Armory / Hidden Quests
+  // Dynamic Weather, 10-Realm Unlock Campaign, Armory & New Fighting Skills
   private weatherState: WeatherState = createWeatherState('clear');
   private armory: ArmoryState = createInitialArmory();
+  private campaign: CampaignState = createInitialCampaign();
   private shieldBlockFlash = 0;
   private portalWarpFlash = 0;
   private hitSparkTimer = 0;
+
+  // New Samurai Fighting Skills: [R] Parry, [X] 360 Cyclone, [G] Blade Wave, [H] Sky Plunge
+  private parryActiveTimer = 0;
+  private parryCooldown = 0;
+  private parryFlash = 0;
+  private riposteTimer = 0;
+  private cycloneCooldown = 0;
+  private cycloneFlash = 0;
+  private bladeWaveCooldown = 0;
+  private plungeCooldown = 0;
+  private plungeAirTimer = 0;
+  private plungeFlash = 0;
 
   private rafId: number | null = null;
   private lastTimestamp = 0;
@@ -292,6 +314,7 @@ export class SamuraiGameEngine {
       } else if (e.button === 2) {
         this.isDraggingLook = true;
         this.lastPointerX = e.clientX;
+        this.triggerPerfectParry();
       }
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -308,6 +331,7 @@ export class SamuraiGameEngine {
     const realmParam = params.get('realm') as RealmId | null;
     const weatherParam = params.get('weather') as WeatherType | null;
     const showcaseParam = params.get('showcase');
+    const unlockAllParam = params.get('unlockall');
     const swordParam = params.get('sword') as SwordId | null;
 
     const initialRealm: RealmId =
@@ -316,7 +340,7 @@ export class SamuraiGameEngine {
     if (riverParam === '1' || riverParam === 'leap') {
       this.startNewGame(this.world.baseSeed, initialRealm);
       this.positionPlayerAtSouthEastRiver(riverParam === 'leap');
-    } else if (params.get('autostart') === '1' || showcaseParam === '1') {
+    } else if (params.get('autostart') === '1' || showcaseParam === '1' || unlockAllParam === '1') {
       this.startNewGame(this.world.baseSeed, initialRealm);
     } else {
       this.setPhase('title');
@@ -334,17 +358,19 @@ export class SamuraiGameEngine {
       this.weatherState.intensity = weatherParam === 'clear' ? 0 : 1.0;
     }
 
-    if (showcaseParam === '1') {
+    if (unlockAllParam === '1' || showcaseParam === '1') {
+      this.campaign.unlockedRealms = [...REALM_ORDER];
       this.armory = {
-        unlockedSwords: ['iron', 'flame', 'ice', 'mythic'],
+        unlockedSwords: [...SWORD_ORDER],
         equippedSword:
-          swordParam && SWORDS[swordParam] ? swordParam : 'flame',
+          swordParam && SWORDS[swordParam] ? swordParam : initialRealm === 'swarna-mandir' || initialRealm === 'kailash-dham' ? 'surya' : 'flame',
         shieldUnlocked: true,
         shieldActive: true,
         completedQuests: [
           'quest-flame-sword',
           'quest-shogun-shield',
           'quest-ice-sword',
+          'quest-surya-blade',
         ],
       };
       this.world.relicAltars.forEach((r) => {
@@ -453,14 +479,27 @@ export class SamuraiGameEngine {
     this.world = new ProceduralWorld(chosenSeed, realmId);
     this.weatherState = createWeatherState(REALMS[realmId].defaultWeather);
     this.armory = createInitialArmory();
+    this.campaign = createInitialCampaign();
+    if (!this.campaign.unlockedRealms.includes(realmId)) {
+      this.campaign.unlockedRealms.push(realmId);
+    }
     this.armoryOpen = false;
     this.shieldBlockFlash = 0;
     this.portalWarpFlash = 0;
     this.hitSparkTimer = 0;
+    this.parryActiveTimer = 0;
+    this.parryCooldown = 0;
+    this.parryFlash = 0;
+    this.riposteTimer = 0;
+    this.cycloneCooldown = 0;
+    this.cycloneFlash = 0;
+    this.bladeWaveCooldown = 0;
+    this.plungeCooldown = 0;
+    this.plungeAirTimer = 0;
+    this.plungeFlash = 0;
 
     this.playerX = this.world.spawnX - 2.0;
     this.playerY = this.world.spawnY + 0.5;
-    // Face directly east-northeast through the courtyard archway toward portals, bamboo, sakura, and Torii Shrine
     const firstShrine = this.world.shrines[0];
     this.playerAngle = firstShrine
       ? Math.atan2(firstShrine.y - this.playerY, firstShrine.x - this.playerX)
@@ -494,7 +533,7 @@ export class SamuraiGameEngine {
     this.defeatDelayTimer = 0;
     this.outcome = null;
 
-    this.timeOfDay = realmId === 'frost-peaks' ? 0.48 : realmId === 'shadow-citadel' ? 0.86 : 0.72;
+    this.timeOfDay = REALMS[realmId].defaultTimeOfDay;
     this.score = 0;
     this.enemiesDefeated = 0;
     this.reactionsTriggered = 0;
@@ -543,10 +582,32 @@ export class SamuraiGameEngine {
     for (const qid of this.armory.completedQuests) {
       this.world.markRelicClaimed(qid);
     }
+    this.campaign = data.campaign
+      ? {
+          unlockedRealms: [...data.campaign.unlockedRealms],
+          completedRealms: [...data.campaign.completedRealms],
+          realmStats: Object.fromEntries(
+            Object.entries(data.campaign.realmStats).map(([k, v]) => [k, { ...v }])
+          ),
+        }
+      : createInitialCampaign();
+    if (!this.campaign.unlockedRealms.includes(realmId)) {
+      this.campaign.unlockedRealms.push(realmId);
+    }
     this.armoryOpen = false;
     this.shieldBlockFlash = 0;
     this.portalWarpFlash = 0;
     this.hitSparkTimer = 0;
+    this.parryActiveTimer = 0;
+    this.parryCooldown = 0;
+    this.parryFlash = 0;
+    this.riposteTimer = 0;
+    this.cycloneCooldown = 0;
+    this.cycloneFlash = 0;
+    this.bladeWaveCooldown = 0;
+    this.plungeCooldown = 0;
+    this.plungeAirTimer = 0;
+    this.plungeFlash = 0;
 
     this.playerX = Math.max(4, Math.min(WORLD_WIDTH - 5, data.player.x));
     this.playerY = Math.max(4, Math.min(WORLD_HEIGHT - 5, data.player.y));
@@ -623,6 +684,13 @@ export class SamuraiGameEngine {
         shieldUnlocked: this.armory.shieldUnlocked,
         shieldActive: this.armory.shieldActive,
         completedQuests: [...this.armory.completedQuests],
+      },
+      campaign: {
+        unlockedRealms: [...this.campaign.unlockedRealms],
+        completedRealms: [...this.campaign.completedRealms],
+        realmStats: Object.fromEntries(
+          Object.entries(this.campaign.realmStats).map(([k, v]) => [k, { ...v }])
+        ),
       },
       stats: {
         score: this.score,
@@ -757,6 +825,16 @@ export class SamuraiGameEngine {
 
   public warpToRealm(targetRealm: RealmId): void {
     if (targetRealm === this.world.realmId) return;
+    if (!isRealmUnlocked(this.campaign, targetRealm)) {
+      const def = REALMS[targetRealm];
+      this.reactionBanner = {
+        text: `LOCKED: COMPLETE CURRENT REALM QUEST TO ENTER ${def.name.toUpperCase()}`,
+        color: '#f59e0b',
+        timer: 2.2,
+      };
+      this.emitHud();
+      return;
+    }
     this.armoryOpen = false;
     this.worldMapOpen = false;
     this.world = new ProceduralWorld(this.world.baseSeed, targetRealm);
@@ -764,8 +842,7 @@ export class SamuraiGameEngine {
       this.world.markRelicClaimed(qid);
     }
     this.weatherState = createWeatherState(REALMS[targetRealm].defaultWeather);
-    this.timeOfDay =
-      targetRealm === 'frost-peaks' ? 0.48 : targetRealm === 'shadow-citadel' ? 0.86 : 0.72;
+    this.timeOfDay = REALMS[targetRealm].defaultTimeOfDay;
     this.playerX = this.world.spawnX - 2.0;
     this.playerY = this.world.spawnY + 0.5;
     const firstShrine = this.world.shrines[0];
@@ -782,7 +859,7 @@ export class SamuraiGameEngine {
     this.spawnInitialEncounters();
     this.audio.playPortalWarp();
     this.reactionBanner = {
-      text: `ENTERED ${REALMS[targetRealm].name.toUpperCase()}`,
+      text: `ENTERED ${REALMS[targetRealm].name.toUpperCase()} (${REALMS[targetRealm].index}/10)`,
       color: REALMS[targetRealm].accentHex,
       timer: 2.2,
     };
@@ -790,10 +867,51 @@ export class SamuraiGameEngine {
     this.emitHud();
   }
 
+  private checkRealmProgression(): void {
+    const realmId = this.world.realmId;
+    const attuned = this.world.shrines.filter((s) => s.attuned).length;
+    const currentKills = this.campaign.realmStats[realmId]?.kills ?? 0;
+
+    const res = evaluateRealmCompletion(this.campaign, this.armory, realmId, attuned, currentKills);
+    if (res.newlyCompleted) {
+      this.score += 1000;
+      this.grantXp(140);
+      this.audio.playRealmUnlock();
+      if (res.unlockedNextRealm) {
+        const nextDef = REALMS[res.unlockedNextRealm];
+        this.reactionBanner = {
+          text: `REALM MASTERED! UNLOCKED ${nextDef.index}/10: ${nextDef.name.toUpperCase()}`,
+          color: '#fde047',
+          timer: 3.4,
+        };
+      } else {
+        this.reactionBanner = {
+          text: 'ALL 10 REALMS CONQUERED — CELESTIAL SHOGUN!',
+          color: '#fef08a',
+          timer: 3.6,
+        };
+        if (realmId === 'takamagahara') {
+          this.finalizeOutcome(true);
+        }
+      }
+      this.saveGameToSlot(0);
+    }
+  }
+
   private claimHiddenQuest(questId: HiddenQuestId): void {
     const res = unlockQuestReward(this.armory, questId);
     this.world.markRelicClaimed(questId);
     if (!res.newlyCompleted) return;
+    if (res.bonusAttack) this.playerAttackPower += res.bonusAttack;
+    if (res.bonusMaxHp) {
+      this.playerMaxHp += res.bonusMaxHp;
+      this.playerHp = Math.min(this.playerMaxHp, this.playerHp + res.bonusMaxHp);
+      this.playerTrailHp = this.playerHp;
+    }
+    if (res.bonusMaxStamina) {
+      this.playerMaxStamina += res.bonusMaxStamina;
+      this.playerStamina = this.playerMaxStamina;
+    }
     this.score += 650;
     this.grantXp(95);
     this.audio.playQuestUnlock();
@@ -802,6 +920,7 @@ export class SamuraiGameEngine {
       color: res.colorHex,
       timer: 2.5,
     };
+    this.checkRealmProgression();
     this.saveGameToSlot(0);
     this.emitHud();
   }
@@ -849,24 +968,41 @@ export class SamuraiGameEngine {
     }
   }
 
+  private findNearestWalkableSpot(targetX: number, targetY: number): [number, number] | null {
+    if (this.world.isWalkable(targetX, targetY)) return [targetX, targetY];
+    for (let r = 1; r <= 5; r++) {
+      for (let a = 0; a < 8; a++) {
+        const ang = (a / 8) * Math.PI * 2;
+        const tx = targetX + Math.cos(ang) * r;
+        const ty = targetY + Math.sin(ang) * r;
+        if (this.world.isWalkable(tx, ty)) return [tx, ty];
+      }
+    }
+    return null;
+  }
+
   private spawnInitialEncounters(): void {
-    // Place enemies outside the walled courtyard (>12 tiles away) so player is safe on frame 1
-    // yet sees a guarding Ronin & Ashigaru down the lantern-lit road ahead!
-    const initialSpawns: Array<{ dx: number; dy: number; type: EnemyArchetype }> = [
-      { dx: 14.5, dy: -1.5, type: 'ashigaru' },
-      { dx: 17.5, dy: 1.5, type: 'ronin' },
-      { dx: 21.5, dy: -4.5, type: 'onmyoji' },
-      { dx: -15.5, dy: -3.5, type: 'ashigaru' },
-      { dx: -18.5, dy: 4.5, type: 'onmyoji' },
-      { dx: 5.5, dy: 15.5, type: 'ronin' },
-      { dx: -6.5, dy: 16.5, type: 'ashigaru' },
+    const realmDef = REALMS[this.world.realmId];
+    const roster = realmDef.enemyRoster;
+    const diff = realmDef.difficultyTier;
+
+    const offsets: Array<[number, number]> = [
+      [11.5, -1.5],
+      [14.5, 1.5],
+      [17.5, -3.5],
+      [13.5, 3.0],
+      [-14.5, -2.5],
+      [-16.5, 4.0],
+      [5.5, 13.5],
+      [-5.5, 14.5],
     ];
 
-    for (const sp of initialSpawns) {
-      const ex = this.world.spawnX + sp.dx;
-      const ey = this.world.spawnY + sp.dy;
-      if (this.world.isWalkable(ex, ey)) {
-        this.enemies.push(createEnemy(this.nextEnemyId++, sp.type, ex, ey, 1));
+    for (let i = 0; i < offsets.length; i++) {
+      const [dx, dy] = offsets[i];
+      const archetype = roster[i % roster.length];
+      const spot = this.findNearestWalkableSpot(this.world.spawnX + dx, this.world.spawnY + dy);
+      if (spot) {
+        this.enemies.push(createEnemy(this.nextEnemyId++, archetype, spot[0], spot[1], diff));
       }
     }
   }
@@ -1043,6 +1179,40 @@ export class SamuraiGameEngine {
     if (this.hitSparkTimer > 0) {
       this.hitSparkTimer = Math.max(0, this.hitSparkTimer - dt);
     }
+    if (this.parryActiveTimer > 0) {
+      this.parryActiveTimer = Math.max(0, this.parryActiveTimer - dt);
+    }
+    if (this.parryCooldown > 0) {
+      this.parryCooldown = Math.max(0, this.parryCooldown - dt);
+    }
+    if (this.parryFlash > 0) {
+      this.parryFlash = Math.max(0, this.parryFlash - dt * 2.4);
+    }
+    if (this.riposteTimer > 0) {
+      this.riposteTimer = Math.max(0, this.riposteTimer - dt);
+    }
+    if (this.cycloneCooldown > 0) {
+      this.cycloneCooldown = Math.max(0, this.cycloneCooldown - dt);
+    }
+    if (this.cycloneFlash > 0) {
+      this.cycloneFlash = Math.max(0, this.cycloneFlash - dt * 2.1);
+    }
+    if (this.bladeWaveCooldown > 0) {
+      this.bladeWaveCooldown = Math.max(0, this.bladeWaveCooldown - dt);
+    }
+    if (this.plungeCooldown > 0) {
+      this.plungeCooldown = Math.max(0, this.plungeCooldown - dt);
+    }
+    if (this.plungeFlash > 0) {
+      this.plungeFlash = Math.max(0, this.plungeFlash - dt * 2.0);
+    }
+    if (this.plungeAirTimer > 0) {
+      this.plungeAirTimer -= dt;
+      if (this.plungeAirTimer <= 0) {
+        this.plungeAirTimer = 0;
+        this.resolveSkyPlungeImpact();
+      }
+    }
     if (this.reactionBanner) {
       this.reactionBanner.timer -= dt;
       if (this.reactionBanner.timer <= 0) this.reactionBanner = null;
@@ -1113,6 +1283,18 @@ export class SamuraiGameEngine {
     }
     if (this.justPressedKeys.has('KeyQ') || this.justPressedKeys.has('KeyL')) {
       this.tryElementalBurst();
+    }
+    if (this.justPressedKeys.has('KeyR')) {
+      this.triggerPerfectParry();
+    }
+    if (this.justPressedKeys.has('KeyX')) {
+      this.triggerCycloneSlash();
+    }
+    if (this.justPressedKeys.has('KeyG')) {
+      this.triggerBladeWave();
+    }
+    if (this.justPressedKeys.has('KeyH')) {
+      this.triggerSkyPlunge();
     }
     if (this.justPressedKeys.has('KeyF')) {
       this.tryInteract();
@@ -1265,13 +1447,19 @@ export class SamuraiGameEngine {
     const reach = (this.comboStep === 3 ? 4.5 : 3.7) + sword.reachBonus;
     const halfCone = this.comboStep === 3 ? 1.12 : 0.90;
     const baseDamage = computeAttackDamage(this.stance, this.playerAttackPower, this.comboStep, false, false);
-    const damage = Math.round(baseDamage * sword.damageMult);
+    const riposteBoost = this.riposteTimer > 0 ? 1.85 : 1.0;
+    const wasRiposte = this.riposteTimer > 0;
+    if (wasRiposte) {
+      this.riposteTimer = 0;
+      this.reactionBanner = { text: 'CRITICAL RIPOSTE COUNTER!', color: '#fde047', timer: 1.2 };
+    }
+    const damage = Math.round(baseDamage * sword.damageMult * riposteBoost);
     const applyElem: ElementType | null =
-      sword.id === 'flame'
+      sword.id === 'flame' || sword.id === 'surya'
         ? 'hi'
         : sword.id === 'mythic'
           ? this.stance
-          : this.comboStep === 3
+          : this.comboStep === 3 || wasRiposte
             ? this.stance
             : null;
     this.hitEnemiesInArc(
@@ -1282,8 +1470,119 @@ export class SamuraiGameEngine {
       halfCone,
       damage,
       applyElem,
-      this.comboStep === 3 || sword.id === 'mythic'
+      this.comboStep === 3 || sword.id === 'mythic' || sword.id === 'surya' || wasRiposte
     );
+  }
+
+  public triggerPerfectParry(): void {
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen) return;
+    if (this.parryCooldown > 0) return;
+    this.parryActiveTimer = 0.42;
+    this.parryCooldown = 0.85;
+    this.audio.playShieldBlock();
+    this.emitHud();
+  }
+
+  public triggerCycloneSlash(): void {
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen) return;
+    if (this.cycloneCooldown > 0 || this.playerStamina < 28) return;
+    const sword = SWORDS[this.armory.equippedSword];
+    this.playerStamina -= 28;
+    this.cycloneCooldown = 3.5;
+    this.cycloneFlash = 1.0;
+    this.attackCooldown = 0.28;
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.34);
+    this.audio.playCyclone();
+
+    const dmg = computeFightingSkillDamage('cyclone', this.stance, this.playerAttackPower, sword.damageMult);
+    this.hitEnemiesInRadius(this.playerX, this.playerY, 5.6 + sword.reachBonus, dmg, this.stance, true, 6.2);
+    this.reactionBanner = { text: '360° CYCLONE SLASH!', color: sword.colorHex, timer: 1.35 };
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
+      this.spawnParticle(
+        this.playerX + Math.cos(a) * 1.8,
+        this.playerY + Math.sin(a) * 1.8,
+        Math.cos(a) * 7.5,
+        Math.sin(a) * 7.5,
+        0.42,
+        42,
+        sword.coreRgb[0],
+        sword.coreRgb[1],
+        sword.coreRgb[2]
+      );
+    }
+    this.emitHud();
+  }
+
+  public triggerBladeWave(): void {
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen) return;
+    if (this.bladeWaveCooldown > 0) return;
+    const sword = SWORDS[this.armory.equippedSword];
+    this.bladeWaveCooldown = 4.5;
+    this.slashAnimDuration = 0.28;
+    this.slashAnimAge = 0.28;
+    this.comboStep = 3;
+    this.audio.playBladeWave();
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.24);
+
+    const dmg = computeFightingSkillDamage('blade-wave', this.stance, this.playerAttackPower, sword.damageMult);
+    const fwdX = Math.cos(this.playerAngle);
+    const fwdY = Math.sin(this.playerAngle);
+    this.spawnProjectile(
+      true,
+      this.playerX + fwdX * 0.9,
+      this.playerY + fwdY * 0.9,
+      fwdX * 17.5,
+      fwdY * 17.5,
+      1.25,
+      dmg,
+      this.stance,
+      61,
+      sword.coreRgb[0],
+      sword.coreRgb[1],
+      sword.coreRgb[2],
+      true
+    );
+    this.reactionBanner = { text: 'IAIJUTSU BLADE WAVE!', color: sword.colorHex, timer: 1.25 };
+    this.emitHud();
+  }
+
+  public triggerSkyPlunge(): void {
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen) return;
+    if (this.plungeCooldown > 0 || this.plungeAirTimer > 0 || this.playerStamina < 32) return;
+    this.playerStamina -= 32;
+    this.plungeCooldown = 5.0;
+    this.plungeAirTimer = 0.30;
+    this.invulnTimer = Math.max(this.invulnTimer, 0.45);
+    this.audio.playDash();
+    this.movePlayerWithCollision(Math.cos(this.playerAngle) * 2.2, Math.sin(this.playerAngle) * 2.2);
+    this.emitHud();
+  }
+
+  private resolveSkyPlungeImpact(): void {
+    const sword = SWORDS[this.armory.equippedSword];
+    const dmg = computeFightingSkillDamage('sky-plunge', this.stance, this.playerAttackPower, sword.damageMult);
+    this.plungeFlash = 1.0;
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.65);
+    this.hitstopTimer = 0.045;
+    this.audio.playSkyPlunge();
+    this.hitEnemiesInRadius(this.playerX, this.playerY, 6.4, dmg, this.stance, true, 9.5);
+    this.reactionBanner = { text: 'SKY PLUNGE EARTH-SLAM!', color: '#fbbf24', timer: 1.4 };
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      this.spawnParticle(
+        this.playerX + Math.cos(a) * 1.2,
+        this.playerY + Math.sin(a) * 1.2,
+        Math.cos(a) * 8.5,
+        Math.sin(a) * 8.5,
+        0.5,
+        94,
+        255,
+        214,
+        104
+      );
+    }
+    this.emitHud();
   }
 
   private executeElementalSkill(): void {
@@ -1570,6 +1869,9 @@ export class SamuraiGameEngine {
     enemy.koTimer = 0.42;
     enemy.hasAttackToken = false;
     this.enemiesDefeated++;
+    const realmId = this.world.realmId;
+    const curStats = this.campaign.realmStats[realmId] ?? { shrinesPurified: 0, kills: 0, questClaimed: false };
+    this.campaign.realmStats[realmId] = { ...curStats, kills: curStats.kills + 1 };
     this.score += enemy.scoreValue;
     if (this.score > this.bestScore) {
       this.bestScore = this.score;
@@ -1578,6 +1880,7 @@ export class SamuraiGameEngine {
     this.hitstopTimer = Math.max(this.hitstopTimer, 0.042);
     this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.30);
     this.grantXp(enemy.xpValue);
+    this.checkRealmProgression();
 
     for (let i = 0; i < 16; i++) {
       const a = (i / 16) * Math.PI * 2;
@@ -1613,6 +1916,32 @@ export class SamuraiGameEngine {
 
   private damagePlayer(amount: number, knockX: number, knockY: number): void {
     if (this.invulnTimer > 0 || this.pendingDefeat) return;
+
+    // Perfect Parry Deflection: negates 100% damage, grants Ki/Stamina, staggers nearby foes & primes Riposte!
+    const parryRes = resolvePerfectParry(this.parryActiveTimer, amount);
+    if (parryRes.parried) {
+      this.parryActiveTimer = 0;
+      this.parryCooldown = 0.25;
+      this.parryFlash = 1.0;
+      this.riposteTimer = parryRes.riposteDuration;
+      this.invulnTimer = 0.45;
+      this.hitstopTimer = 0.055;
+      this.playerEnergy = Math.min(this.playerMaxEnergy, this.playerEnergy + parryRes.kiGain);
+      this.playerStamina = Math.min(this.playerMaxStamina, this.playerStamina + parryRes.staminaGain);
+      this.audio.playPerfectParry();
+      this.reactionBanner = { text: 'PERFECT PARRY! RIPOSTE PRIMED (1.85x)', color: '#fde047', timer: 1.5 };
+      // Stagger nearby attackers in melee range
+      for (const e of this.enemies) {
+        if (e.state !== 'dying' && Math.hypot(e.x - this.playerX, e.y - this.playerY) <= 4.5) {
+          e.state = 'stagger';
+          e.stateTimer = 1.1;
+          e.hasAttackToken = false;
+        }
+      }
+      this.emitHud();
+      return;
+    }
+
     const { finalDamage, blocked } = applyShieldMitigation(amount, this.armory);
     this.playerHp = Math.max(0, this.playerHp - finalDamage);
     this.invulnTimer = 0.58;
@@ -1682,19 +2011,20 @@ export class SamuraiGameEngine {
         const dx = this.playerX - enemy.x;
         const dy = this.playerY - enemy.y;
         const d = Math.hypot(dx, dy) || 1;
+        const prgb = ev.projectileRgb ?? [216, 116, 255];
         this.spawnProjectile(
           false,
           enemy.x,
           enemy.y,
-          (dx / d) * 8.8,
-          (dy / d) * 8.8,
-          2.4,
+          (dx / d) * 9.0,
+          (dy / d) * 9.0,
+          2.5,
           enemy.attackDamage,
           null,
           111,
-          216,
-          116,
-          255
+          prgb[0],
+          prgb[1],
+          prgb[2]
         );
       }
 
@@ -1869,32 +2199,23 @@ export class SamuraiGameEngine {
   private updateDynamicSpawning(dt: number): void {
     this.enemySpawnTimer -= dt;
     if (this.enemySpawnTimer > 0 || this.enemies.length >= MAX_ACTIVE_ENEMIES) return;
-    this.enemySpawnTimer = 2.6;
+    this.enemySpawnTimer = 2.5;
 
+    const realmDef = REALMS[this.world.realmId];
     const distFromSpawn = Math.hypot(this.playerX - this.world.spawnX, this.playerY - this.world.spawnY);
     const attunedCount = this.world.shrines.filter((s) => s.attuned).length;
-    const difficulty = 1 + attunedCount * 0.45 + Math.min(2.5, distFromSpawn / 38);
+    const difficulty = realmDef.difficultyTier + attunedCount * 0.35 + Math.min(1.8, distFromSpawn / 45);
 
-    const { biome } = this.world.getBiomeAndVariant(this.playerX, this.playerY);
     const angle = Math.random() * Math.PI * 2;
-    const dist = 16 + Math.random() * 12;
+    const dist = 15 + Math.random() * 12;
     const sx = Math.max(5, Math.min(WORLD_WIDTH - 6, this.playerX + Math.cos(angle) * dist));
     const sy = Math.max(5, Math.min(WORLD_HEIGHT - 6, this.playerY + Math.sin(angle) * dist));
-    if (!this.world.isWalkable(sx, sy)) return;
+    const spot = this.findNearestWalkableSpot(sx, sy);
+    if (!spot) return;
 
-    const roll = Math.random();
-    let archetype: EnemyArchetype = 'ashigaru';
-    if (biome === 4) {
-      archetype = roll < 0.34 ? 'oni' : roll < 0.68 ? 'ronin' : 'onmyoji';
-    } else if (biome === 3) {
-      archetype = roll < 0.22 ? 'oni' : roll < 0.56 ? 'ronin' : roll < 0.8 ? 'onmyoji' : 'ashigaru';
-    } else if (biome === 1 || biome === 2) {
-      archetype = roll < 0.32 ? 'onmyoji' : roll < 0.64 ? 'ronin' : 'ashigaru';
-    } else {
-      archetype = roll < 0.18 && attunedCount > 0 ? 'ronin' : roll < 0.36 ? 'onmyoji' : 'ashigaru';
-    }
-
-    this.enemies.push(createEnemy(this.nextEnemyId++, archetype, sx, sy, difficulty));
+    const roster = realmDef.enemyRoster;
+    const archetype: EnemyArchetype = roster[Math.floor(Math.random() * roster.length)];
+    this.enemies.push(createEnemy(this.nextEnemyId++, archetype, spot[0], spot[1], difficulty));
   }
 
   private checkInteractables(): void {
@@ -1966,9 +2287,7 @@ export class SamuraiGameEngine {
           this.claimHiddenQuest('quest-mythic-sword');
         }
 
-        if (this.world.shrines.every((s) => s.attuned)) {
-          this.finalizeOutcome(true);
-        }
+        this.checkRealmProgression();
         this.emitHud();
         return;
       }
@@ -2022,7 +2341,8 @@ export class SamuraiGameEngine {
     charCode: number,
     r: number,
     g: number,
-    b: number
+    b: number,
+    piercing = false
   ): void {
     for (let i = 0; i < this.projectiles.length; i++) {
       const p = this.projectiles[i];
@@ -2041,6 +2361,7 @@ export class SamuraiGameEngine {
         p.r = r;
         p.g = g;
         p.b = b;
+        p.piercing = piercing;
         return;
       }
     }
@@ -2061,15 +2382,35 @@ export class SamuraiGameEngine {
       if (p.fromPlayer) {
         for (const enemy of this.enemies) {
           if (enemy.state === 'dying') continue;
-          if (Math.hypot(enemy.x - p.x, enemy.y - p.y) <= 1.3) {
+          if (Math.hypot(enemy.x - p.x, enemy.y - p.y) <= (p.piercing ? 1.65 : 1.3)) {
             const d = Math.hypot(p.vx, p.vy) || 1;
-            this.applyDamageToEnemy(enemy, p.damage, p.element, p.vx / d, p.vy / d, 4.5, false);
-            p.active = false;
-            break;
+            this.applyDamageToEnemy(enemy, p.damage, p.element, p.vx / d, p.vy / d, 4.5, Boolean(p.piercing));
+            if (!p.piercing) {
+              p.active = false;
+              break;
+            }
           }
         }
       } else {
-        if (Math.hypot(this.playerX - p.x, this.playerY - p.y) <= 1.05) {
+        if (Math.hypot(this.playerX - p.x, this.playerY - p.y) <= 1.15) {
+          if (this.parryActiveTimer > 0) {
+            // Perfect Parry reflects enemy projectile straight back at high speed!
+            p.fromPlayer = true;
+            p.vx = -p.vx * 1.65;
+            p.vy = -p.vy * 1.65;
+            p.damage = Math.round(p.damage * 2.1);
+            p.life = 1.6;
+            p.r = 255;
+            p.g = 236;
+            p.b = 112;
+            this.parryActiveTimer = 0;
+            this.parryFlash = 1.0;
+            this.riposteTimer = 4.0;
+            this.playerEnergy = Math.min(this.playerMaxEnergy, this.playerEnergy + 25);
+            this.audio.playPerfectParry();
+            this.reactionBanner = { text: 'PROJECTILE DEFLECTED!', color: '#fde047', timer: 1.3 };
+            continue;
+          }
           const d = Math.hypot(p.vx, p.vy) || 1;
           this.damagePlayer(p.damage, p.vx / d, p.vy / d);
           p.active = false;
@@ -2235,6 +2576,14 @@ export class SamuraiGameEngine {
         shieldBlockFlash: this.shieldBlockFlash,
         portalWarpFlash: this.portalWarpFlash,
         hitSparkTimer: this.hitSparkTimer,
+        parryActive: this.parryActiveTimer > 0,
+        parryFlash: this.parryFlash,
+        riposteReady: this.riposteTimer > 0,
+        cycloneFlash: this.cycloneFlash,
+        plungeFlash: this.plungeFlash,
+        verticalLiftOffset:
+          this.plungeAirTimer > 0 ? Math.sin((this.plungeAirTimer / 0.30) * Math.PI) * 0.14 : 0,
+        unlockedRealms: this.campaign.unlockedRealms,
       },
       this.visibleLightsScratch,
       this.phase === 'title' ? [] : this.enemies,
@@ -2312,6 +2661,13 @@ export class SamuraiGameEngine {
       this.weatherState.lightningFlash
     );
     const realmDef = REALMS[this.world.realmId];
+    const realmStats = this.campaign.realmStats[this.world.realmId] ?? {
+      shrines: 0,
+      kills: 0,
+      questClaimed: false,
+    };
+    const realmQuestIds = HIDDEN_QUESTS.filter((q) => q.realm === this.world.realmId).map((q) => q.id);
+    const realmQuestClaimed = realmQuestIds.some((qid) => this.armory.completedQuests.includes(qid));
 
     return {
       phase: this.phase,
@@ -2333,6 +2689,14 @@ export class SamuraiGameEngine {
       bestScore: this.bestScore,
       realmId: this.world.realmId,
       realmName: realmDef.name,
+      realmIndex: realmDef.index,
+      totalRealms: REALM_ORDER.length,
+      unlockedRealms: [...this.campaign.unlockedRealms],
+      completedRealms: [...this.campaign.completedRealms],
+      realmKills: realmStats.kills,
+      realmRequiredKills: realmDef.requiredKills,
+      realmRequiredShrines: realmDef.requiredShrines,
+      realmQuestClaimed,
       weather: this.weatherState.current,
       weatherLabel: weatherMods.label,
       equippedSword: this.armory.equippedSword,
@@ -2341,6 +2705,12 @@ export class SamuraiGameEngine {
       shieldActive: this.armory.shieldActive,
       completedQuests: [...this.armory.completedQuests],
       armoryOpen: this.armoryOpen,
+      parryCooldown: Number(this.parryCooldown.toFixed(1)),
+      parryActive: this.parryActiveTimer > 0,
+      riposteReady: this.riposteTimer > 0,
+      cycloneCooldown: Number(this.cycloneCooldown.toFixed(1)),
+      bladeWaveCooldown: Number(this.bladeWaveCooldown.toFixed(1)),
+      plungeCooldown: Number(this.plungeCooldown.toFixed(1)),
       biome,
       biomeName: realmDef.biomeNames[biome] ?? BIOME_NAMES[biome],
       timeOfDayLabel,

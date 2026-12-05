@@ -13,6 +13,10 @@ interface HudOverlayProps {
   onCycleWeather: () => void;
   onCycleSword: () => void;
   onToggleShield: () => void;
+  onTriggerParry: () => void;
+  onTriggerCyclone: () => void;
+  onTriggerBladeWave: () => void;
+  onTriggerPlunge: () => void;
   onTogglePause: () => void;
 }
 
@@ -27,6 +31,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onCycleWeather,
   onCycleSword,
   onToggleShield,
+  onTriggerParry,
+  onTriggerCyclone,
+  onTriggerBladeWave,
+  onTriggerPlunge,
   onTogglePause,
 }) => {
   const activeSword = SWORDS[hud.equippedSword];
@@ -165,24 +173,25 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         {/* Top-Right: Realm, Weather, Shrine Progress, Score & Utility Buttons */}
         <div className="flex items-start gap-2.5">
           <div
-            className="px-3.5 py-2 border border-[#3d332d] text-right pointer-events-auto"
+            className="px-3 py-2 border border-[#3d332d] text-right pointer-events-auto max-w-[300px]"
             style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
           >
-            <div className="flex items-center justify-end gap-2 leading-tight">
+            <div className="flex items-center justify-end gap-1.5 leading-tight">
+              <span className="font-terminal text-[10px] text-[#9e907d] shrink-0">
+                MAP {hud.realmIndex}/{hud.totalRealms}
+              </span>
               <span
-                className="text-[11px] font-semibold tracking-wide"
+                className="text-xs font-semibold tracking-wide truncate"
                 style={{ color: activeRealm.accentHex }}
               >
                 {hud.realmName}
               </span>
-              <span className="text-[#4a3e36]">·</span>
-              <span className="text-xs font-semibold text-[#f3eadc]">
-                {hud.biomeName}
-              </span>
             </div>
-            <div className="flex items-center justify-end gap-2 text-[11px] font-terminal text-[#a89a86] tabular-nums mt-0.5">
+            <div className="flex items-center justify-end gap-1.5 text-[10px] font-terminal text-[#b8aa96] tabular-nums mt-0.5">
+              <span className="text-[#f3eadc] truncate max-w-[140px]">{hud.biomeName}</span>
+              <span className="text-[#5a4e44]">·</span>
               <span>{hud.timeOfDayLabel}</span>
-              <span>·</span>
+              <span className="text-[#5a4e44]">·</span>
               <button
                 type="button"
                 tabIndex={-1}
@@ -191,18 +200,19 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   onCycleWeather();
                 }}
                 title="Cycle Weather [V]"
-                className="text-[#c6dff2] hover:text-[#ffffff] underline decoration-dotted underline-offset-2 cursor-pointer"
+                className="text-[#c6dff2] hover:text-[#ffffff] underline decoration-dotted underline-offset-2 cursor-pointer shrink-0"
               >
                 {hud.weatherLabel} [V]
               </button>
             </div>
             <div className="flex items-center justify-end gap-3 mt-1 text-[11px] font-terminal tabular-nums">
-              <span className="text-[#e8b878]">
-                Shrines {hud.shrinesAttuned}/{hud.totalShrines}
-                {hud.shrinesAttuned < hud.totalShrines
-                  ? ` (${hud.nearestShrineDir} ${hud.nearestShrineDist}m)`
-                  : ''}
-              </span>
+              {hud.completedRealms.includes(hud.realmId) ? (
+                <span className="text-[#5eead4]">REALM MASTERED · NEXT OPEN [I]</span>
+              ) : (
+                <span className="text-[#e8b878]">
+                  Shrines {hud.shrinesAttuned}/{hud.realmRequiredShrines} · Foes {hud.realmKills}/{hud.realmRequiredKills}
+                </span>
+              )}
               <span className="text-[#d9cfc0]">Score {hud.score.toLocaleString()}</span>
             </div>
           </div>
@@ -416,6 +426,89 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               }}
             >
               {!hud.shieldUnlocked ? 'Shield Locked' : hud.shieldActive ? 'Shield ON' : 'Shield OFF'}
+            </span>
+          </button>
+        </div>
+
+        {/* Fighting Arts Row: [R] Parry, [X] Cyclone, [G] Blade Wave, [H] Sky Plunge */}
+        <div className="flex flex-wrap items-center justify-center gap-1.5 pointer-events-auto">
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onTriggerParry();
+            }}
+            title="Perfect Parry & Riposte [R / Right-Click]"
+            className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
+            style={{
+              backgroundColor: hud.riposteReady || hud.parryActive ? 'rgba(48, 38, 16, 0.94)' : 'rgba(13, 11, 15, 0.84)',
+              borderColor: hud.riposteReady || hud.parryActive ? '#fde047' : '#3a312c',
+            }}
+          >
+            <span className="text-[#9e907d]">[R]</span>{' '}
+            <span style={{ color: hud.riposteReady ? '#fde047' : hud.parryCooldown > 0 ? '#8c7e6d' : '#f3e7d3' }}>
+              {hud.riposteReady ? 'RIPOSTE 1.85x!' : hud.parryCooldown > 0 ? `Parry ${hud.parryCooldown.toFixed(1)}s` : 'Parry'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onTriggerCyclone();
+            }}
+            title="360° Cyclone Slash [X] (28 Stam)"
+            className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
+            style={{
+              backgroundColor: 'rgba(13, 11, 15, 0.84)',
+              borderColor: hud.cycloneCooldown > 0 ? '#2e2724' : '#3b6b64',
+            }}
+          >
+            <span className="text-[#9e907d]">[X]</span>{' '}
+            <span style={{ color: hud.cycloneCooldown > 0 ? '#8c7e6d' : '#5eead4' }}>
+              {hud.cycloneCooldown > 0 ? `Cyclone ${hud.cycloneCooldown.toFixed(1)}s` : '360° Cyclone'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onTriggerBladeWave();
+            }}
+            title="Iaijutsu Piercing Blade Wave [G]"
+            className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
+            style={{
+              backgroundColor: 'rgba(13, 11, 15, 0.84)',
+              borderColor: hud.bladeWaveCooldown > 0 ? '#2e2724' : '#7c4128',
+            }}
+          >
+            <span className="text-[#9e907d]">[G]</span>{' '}
+            <span style={{ color: hud.bladeWaveCooldown > 0 ? '#8c7e6d' : '#fb923c' }}>
+              {hud.bladeWaveCooldown > 0 ? `Wave ${hud.bladeWaveCooldown.toFixed(1)}s` : 'Blade Wave'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onTriggerPlunge();
+            }}
+            title="Sky Plunge Earth-Slam [H] (32 Stam)"
+            className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
+            style={{
+              backgroundColor: 'rgba(13, 11, 15, 0.84)',
+              borderColor: hud.plungeCooldown > 0 ? '#2e2724' : '#5e3c78',
+            }}
+          >
+            <span className="text-[#9e907d]">[H]</span>{' '}
+            <span style={{ color: hud.plungeCooldown > 0 ? '#8c7e6d' : '#d8b4fe' }}>
+              {hud.plungeCooldown > 0 ? `Plunge ${hud.plungeCooldown.toFixed(1)}s` : 'Sky Plunge'}
             </span>
           </button>
         </div>

@@ -22,32 +22,37 @@ interface WorldMapModalProps {
 const CANVAS_PX = 512; // 128 atlas cells * 4px per cell
 const FOV_HALF_RAD = 0.56;
 
-function getAtlasTerrainColor(code: AtlasTerrain): string {
+function getAtlasTerrainColor(code: AtlasTerrain, theme: string): string {
+  const isIndia = theme === 'india-temple' || theme === 'india-divine';
+  const isHaunted = theme === 'haunted';
+  const isCelestial = theme === 'celestial';
+  const isFrost = theme === 'frost';
+
   switch (code) {
     case AtlasTerrain.SakuraGrass:
-      return '#233b28';
+      return isIndia ? '#5c4b22' : isHaunted ? '#16282a' : isFrost ? '#4a607a' : isCelestial ? '#5c5878' : '#233b28';
     case AtlasTerrain.BambooGrass:
-      return '#1d442b';
+      return isIndia ? '#4a5a26' : isHaunted ? '#132428' : isFrost ? '#3f5670' : '#1d442b';
     case AtlasTerrain.RiverGrass:
-      return '#264938';
+      return isIndia ? '#3f5d38' : '#264938';
     case AtlasTerrain.CrimsonGround:
-      return '#462b2c';
+      return isIndia ? '#733e24' : '#462b2c';
     case AtlasTerrain.AshGround:
-      return '#332c33';
+      return isIndia ? '#62402b' : '#332c33';
     case AtlasTerrain.StoneRoad:
-      return '#837567';
+      return isIndia ? '#b88c52' : isCelestial ? '#c4b898' : '#837567';
     case AtlasTerrain.Water:
-      return '#24609c';
+      return isIndia ? '#1d6c7e' : isHaunted ? '#19454e' : '#24609c';
     case AtlasTerrain.Bridge:
       return '#c48b51';
     case AtlasTerrain.CastleWall:
-      return '#dfd0bc';
+      return isIndia ? '#f0c46c' : '#dfd0bc';
     case AtlasTerrain.MountainRim:
       return '#4c4855';
     case AtlasTerrain.SakuraGrove:
-      return '#df86ae';
+      return isIndia ? '#f59e0b' : isHaunted ? '#3d7c74' : '#df86ae';
     case AtlasTerrain.BambooGrove:
-      return '#3cb368';
+      return isIndia ? '#65a30d' : '#3cb368';
     case AtlasTerrain.LavaRift:
       return '#e0532c';
     default:
@@ -98,18 +103,18 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     ctx.fillStyle = '#100f14';
     ctx.fillRect(0, 0, CANVAS_PX, CANVAS_PX);
 
+    const visualTheme = REALMS[atlasData.realmId].visualTheme;
     for (let row = 0; row < size; row++) {
       const py = row * cellPx;
       const rowOff = row * size;
       for (let col = 0; col < size; col++) {
         const code = terrain[rowOff + col] as AtlasTerrain;
         const px = col * cellPx;
-        ctx.fillStyle = getAtlasTerrainColor(code);
+        ctx.fillStyle = getAtlasTerrainColor(code, visualTheme);
         ctx.fillRect(px, py, cellPx, cellPx);
 
-        // Vermilion roof accent on Edo castle walls so sanctuaries stand out crisply
         if (code === AtlasTerrain.CastleWall) {
-          ctx.fillStyle = '#b43f37';
+          ctx.fillStyle = visualTheme === 'india-temple' || visualTheme === 'india-divine' ? '#f59e0b' : '#b43f37';
           ctx.fillRect(px, py, cellPx, 1.5);
         }
       }
@@ -324,10 +329,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         <div className="flex items-center justify-between border-b border-[#2e2724] pb-3 mb-4">
           <div>
             <h2 className="font-display text-xl font-bold tracking-wide text-[#f6eee0]">
-              {REALMS[atlasData.realmId].name} — Atlas
+              Map {REALMS[atlasData.realmId].index}/10 · {REALMS[atlasData.realmId].name} — Atlas
             </h2>
             <p className="text-xs font-terminal text-[#a89a86] tabular-nums mt-0.5">
-              {biomeName} · Position ({playerX}, {playerY}) · {exploredPct}% Charted
+              {REALMS[atlasData.realmId].regionTag} · {biomeName} · Position ({playerX}, {playerY}) · {exploredPct}% Charted
             </p>
           </div>
 

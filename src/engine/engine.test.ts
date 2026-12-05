@@ -20,9 +20,12 @@ import {
 import { AsciiTerminalBuffer, sanitizeAsciiCode } from './terminalBuffer';
 import { DynamicLightingEngine, getAmbientLight } from './lighting';
 import {
+  ENEMY_SPECS,
   computeAttackDamage,
+  computeFightingSkillDamage,
   createEnemy,
   resolveElementalReaction,
+  resolvePerfectParry,
   stepEnemyBehavior,
 } from './combat';
 import {
@@ -35,6 +38,7 @@ import {
   serializeSaveExport,
 } from './storage';
 import { castWallRayDDA, sampleWallTexture } from './raycaster3d';
+import { getEnemySpriteScale, sampleEnemySpriteCell } from './enemySprites3d';
 import { GLYPH_H, GLYPH_TABLE } from './asciiFont';
 import {
   MINIMAP_GRID_SIZE,
@@ -45,10 +49,19 @@ import {
   wrapAngleRad,
 } from './navigation';
 import {
+  HIDDEN_QUESTS,
+  REALMS,
   REALM_ORDER,
+  SWORD_ORDER,
   applyShieldMitigation,
   createInitialArmory,
+  createInitialCampaign,
   cycleEquippedSword,
+  evaluateRealmCompletion,
+  getNextRealmId,
+  getPrevRealmId,
+  isRealmCompleted,
+  isRealmUnlocked,
   unlockQuestReward,
 } from './realms';
 import {
@@ -57,7 +70,7 @@ import {
   getWeatherModifiers,
   stepWeatherState,
 } from './weather';
-import { DEFAULT_SETTINGS, SaveGameData, TileType } from './types';
+import { DEFAULT_SETTINGS, EnemyArchetype, SaveGameData, TileType } from './types';
 
 function createMemoryStore(): KeyValueStore {
   const map = new Map<string, string>();
@@ -448,4 +461,161 @@ test('multi-realm maps spawn 2 dimensional portals, hidden relic altars, togglea
   armory.shieldActive = false;
   assert.equal(applyShieldMitigation(40, armory).blocked, false);
   assert.equal(applyShieldMitigation(40, armory).finalDamage, 40);
+});
+
+test('10-realm campaign unlocks sequentially upon completing map shrines and quests/kills, with Surya blade & save persistence', () => {
+  assert.equal(REALM_ORDER.length, 10, 'campaign must include at least 10 distinct realms');
+  assert.equal(SWORD_ORDER.length, 5, 'arsenal must include 5 toggleable swords including Surya');
+  assert.equal(HIDDEN_QUESTS.length, 11, 'all 11 realm hidden quests must be defined');
+
+  // Verify required thematic realms exist
+  assert.equal(REALMS['haunted-village'].visualTheme, 'haunted');
+  assert.equal(REALMS['abandoned-ruins'].visualTheme, 'ruins');
+  assert.equal(REALMS['crimson-sea'].visualTheme, 'sea');
+  assert.equal(REALMS['swarna-mandir'].visualTheme, 'india-temple');
+  assert.equal(REALMS['kailash-dham'].visualTheme, 'india-divine');
+  assert.equal(getNextRealmId('sakura-edo'), 'frost-peaks');
+  assert.equal(getPrevRealmId('sakura-edo'), null);
+  assert.equal(getNextRealmId('takamagahara'), null);
+
+  const campaign = createInitialCampaign();
+  const armory = createInitialArmory();
+
+  assert.equal(isRealmUnlocked(campaign, 'sakura-edo'), true);
+  assert.equal(isRealmUnlocked(campaign, 'frost-peaks'), false);
+  assert.equal(isRealmUnlocked(campaign, 'swarna-mandir'), false);
+
+  // Insufficient shrines must not unlock next realm
+  const partial = evaluateRealmCompletion(campaign, armory, 'sakura-edo', 1, 10);
+  assert.equal(partial.newlyCompleted, false);
+  assert.equal(partial.unlockedNextRealm, null);
+  assert.equal(isRealmUnlocked(campaign, 'frost-peaks'), false);
+
+  // Meeting required shrines + claiming the realm quest completes Realm 1 & unlocks Realm 2
+  unlockQuestReward(armory, REALMS['sakura-edo'].realmQuestId);
+  const completed1 = evaluateRealmCompletion(campaign, armory, 'sakura-edo', 2, 0);
+  assert.equal(completed1.newlyCompleted, true);
+  assert.equal(completed1.unlockedNextRealm, 'frost-peaks');
+  assert.equal(isRealmCompleted(campaign, 'sakura-edo'), true);
+  assert.equal(isRealmUnlocked(campaign, 'frost-peaks'), true);
+  assert.equal(isRealmUnlocked(campaign, 'haunted-village'), false);
+
+  // Completing Realm 2 by shrines + kills unlocks Realm 3
+  const completed2 = evaluateRealmCompletion(campaign, armory, 'frost-peaks', 2, 5);
+  assert.equal(completed2.newlyCompleted, true);
+  assert.equal(completed2.unlockedNextRealm, 'haunted-village');
+  assert.equal(isRealmUnlocked(campaign, 'haunted-village'), true);
+
+  // Unlocking Surya Divine Blade in Swarna Mandir adds it to sword cycle
+  const suryaRes = unlockQuestReward(armory, 'quest-surya-blade');
+  assert.equal(suryaRes.newlyCompleted, true);
+  assert.equal(armory.equippedSword, 'surya');
+  assert.ok(armory.unlockedSwords.includes('surya'));
+
+  // Campaign + 5-sword armory round-trip cleanly through save export/import
+  const save: SaveGameData = {
+    version: 1,
+    savedAt: 1700000001000,
+    seed: 555111,
+    armory,
+    campaign,
+    player: {
+      x: 128.5,
+      y: 128.5,
+      hp: 120,
+      maxHp: 140,
+      stamina: 95,
+      maxStamina: 100,
+      energy: 50,
+      level: 4,
+      xp: 12,
+      xpToNext: 250,
+      stance: 'hi',
+      attackPower: 28,
+    },
+    world: {
+      timeOfDay: 0.7,
+      attunedShrineIds: [0, 1],
+      openedChestIds: [1],
+      exploredChunks: [136],
+      realmId: 'swarna-mandir',
+      weather: 'clear',
+    },
+    stats: {
+      score: 4200,
+      bestScore: 4200,
+      enemiesDefeated: 19,
+      reactionsTriggered: 6,
+      playTime: 240,
+    },
+  };
+  const parsed = parseSaveImport(serializeSaveExport(save));
+  assert.ok(parsed);
+  assert.equal(parsed.world.realmId, 'swarna-mandir');
+  assert.equal(parsed.armory?.equippedSword, 'surya');
+  assert.deepEqual(parsed.campaign?.unlockedRealms, ['sakura-edo', 'frost-peaks', 'haunted-village']);
+  assert.deepEqual(parsed.campaign?.completedRealms, ['sakura-edo', 'frost-peaks']);
+});
+
+test('all 18 Japanese folklore yokai & Indian sacred animals simulate cleanly and render 3D ASCII sprites', () => {
+  const archetypes = Object.keys(ENEMY_SPECS) as EnemyArchetype[];
+  assert.equal(archetypes.length, 18, 'expected 18 enemy archetypes (13 Japanese folklore + 5 Indian sacred animals)');
+
+  const alwaysWalk = () => true;
+  for (let i = 0; i < archetypes.length; i++) {
+    const kind = archetypes[i];
+    const enemy = createEnemy(i + 1, kind, 20, 20, 1.5);
+    assert.ok(enemy.maxHp > 0 && enemy.attackDamage > 0, `${kind} must have valid stats`);
+
+    // Step behavior across idle/pursue/windup without throwing
+    enemy.attackCooldown = 0;
+    stepEnemyBehavior(enemy, 24, 20, 0.1, 0, 3, alwaysWalk);
+    assert.ok(Number.isFinite(enemy.x) && Number.isFinite(enemy.y), `${kind} coordinates must remain finite`);
+
+    // Verify 3D sprite sampler produces visible ASCII cells and valid scale
+    const scale = getEnemySpriteScale(kind);
+    assert.ok(scale.heightScale >= 0.8 && scale.widthScale >= 0.7, `${kind} sprite scale must be valid`);
+    let hitCells = 0;
+    for (let vy = 0; vy < 20; vy++) {
+      for (let ux = 0; ux < 20; ux++) {
+        const cell = sampleEnemySpriteCell(kind, (ux + 0.5) / 20, (vy + 0.5) / 20, 1.25);
+        if (cell.hit) {
+          hitCells++;
+          assert.ok(cell.ch >= 32 && cell.ch <= 126, `${kind} sprite cell must be printable 7-bit ASCII`);
+        }
+      }
+    }
+    assert.ok(hitCells >= 25, `${kind} 3D sprite must have substantial silhouette density (got ${hitCells})`);
+  }
+
+  // Verify Indian temple & sea wall themes output distinct printable ASCII wall texels
+  const indiaWall = sampleWallTexture(TileType.ShrineWall, 0.5, 0.45, 0, 'india-temple');
+  const seaWall = sampleWallTexture(TileType.ShrineWall, 0.5, 0.45, 0, 'sea');
+  assert.ok(indiaWall.r > 180 && indiaWall.g > 120, 'Indian temple sandstone should be warm golden-ochre');
+  assert.ok(seaWall.ch >= 32 && indiaWall.ch >= 32, 'themed wall texels must output printable ASCII');
+});
+
+test('new samurai fighting skills compute damage scaling and Perfect Parry negates damage & primes Riposte', () => {
+  const cyclone = computeFightingSkillDamage('cyclone', 'kaze', 22, 1.54);
+  const wave = computeFightingSkillDamage('blade-wave', 'hi', 22, 1.54);
+  const plunge = computeFightingSkillDamage('sky-plunge', 'rai', 22, 1.54);
+  const riposte = computeFightingSkillDamage('riposte', 'kaze', 22, 1.54);
+
+  assert.ok(cyclone > 50, '360° Cyclone damage should scale with sword & attack power');
+  assert.ok(wave > cyclone, 'Iaijutsu Blade Wave should hit harder than Cyclone');
+  assert.ok(plunge > cyclone, 'Sky Plunge Slam should hit harder than Cyclone');
+  assert.ok(riposte > cyclone, 'Riposte counter-slash should exceed Cyclone multiplier');
+
+  const parried = resolvePerfectParry(0.32, 42);
+  assert.equal(parried.parried, true);
+  assert.equal(parried.finalDamage, 0);
+  assert.equal(parried.kiGain, 25);
+  assert.equal(parried.staminaGain, 22);
+  assert.ok(parried.riposteDuration >= 3.0);
+
+  const missed = resolvePerfectParry(0, 42);
+  assert.equal(missed.parried, false);
+  assert.equal(missed.finalDamage, 42);
+  assert.equal(missed.kiGain, 0);
+  assert.equal(missed.riposteDuration, 0);
 });

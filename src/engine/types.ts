@@ -172,7 +172,25 @@ export const DEFAULT_SETTINGS: GameSettings = {
   volume: 0.55,
 };
 
-export type EnemyArchetype = 'ashigaru' | 'ronin' | 'onmyoji' | 'oni';
+export type EnemyArchetype =
+  | 'ashigaru'
+  | 'ronin'
+  | 'onmyoji'
+  | 'oni'
+  | 'kitsune'
+  | 'tengu'
+  | 'kappa'
+  | 'yurei'
+  | 'yuki-onna'
+  | 'jorogumo'
+  | 'karakasa'
+  | 'gashadokuro'
+  | 'umi-bozu'
+  | 'bengal-tiger'
+  | 'sacred-peacock'
+  | 'sacred-elephant'
+  | 'king-cobra'
+  | 'sacred-bull';
 
 export type EnemyState =
   | 'idle'
@@ -233,6 +251,7 @@ export interface Projectile {
   r: number;
   g: number;
   b: number;
+  piercing?: boolean;
 }
 
 export interface LightSource {
@@ -299,19 +318,24 @@ export interface SaveGameData {
     attunedShrineIds: number[];
     openedChestIds: number[];
     exploredChunks: number[];
-    realmId?: 'sakura-edo' | 'frost-peaks' | 'shadow-citadel';
+    realmId?: import('./realms').RealmId;
     weather?: 'clear' | 'rain' | 'snow' | 'fog';
   };
   armory?: {
-    unlockedSwords: Array<'iron' | 'flame' | 'ice' | 'mythic'>;
-    equippedSword: 'iron' | 'flame' | 'ice' | 'mythic';
+    unlockedSwords: Array<import('./realms').SwordId>;
+    equippedSword: import('./realms').SwordId;
     shieldUnlocked: boolean;
     shieldActive: boolean;
-    completedQuests: Array<
-      | 'quest-flame-sword'
-      | 'quest-ice-sword'
-      | 'quest-shogun-shield'
-      | 'quest-mythic-sword'
+    completedQuests: Array<import('./realms').HiddenQuestId>;
+  };
+  campaign?: {
+    unlockedRealms: Array<import('./realms').RealmId>;
+    completedRealms: Array<import('./realms').RealmId>;
+    realmStats: Partial<
+      Record<
+        import('./realms').RealmId,
+        { shrinesPurified: number; kills: number; questClaimed: boolean }
+      >
     >;
   };
   stats: {
@@ -352,25 +376,35 @@ export interface HudSnapshot {
   stance: ElementType;
   skillCooldown: number;
   skillMaxCooldown: number;
+  // New samurai fighting skills live state
+  parryCooldown: number;
+  parryActive: boolean;
+  riposteReady: boolean;
+  cycloneCooldown: number;
+  bladeWaveCooldown: number;
+  plungeCooldown: number;
   comboCount: number;
   score: number;
   bestScore: number;
   biome: BiomeId;
   biomeName: string;
-  realmId: 'sakura-edo' | 'frost-peaks' | 'shadow-citadel';
+  realmId: import('./realms').RealmId;
   realmName: string;
+  realmIndex: number;
+  totalRealms: number;
+  unlockedRealms: Array<import('./realms').RealmId>;
+  completedRealms: Array<import('./realms').RealmId>;
+  realmKills: number;
+  realmRequiredKills: number;
+  realmRequiredShrines: number;
+  realmQuestClaimed: boolean;
   weather: 'clear' | 'rain' | 'snow' | 'fog';
   weatherLabel: string;
-  equippedSword: 'iron' | 'flame' | 'ice' | 'mythic';
-  unlockedSwords: Array<'iron' | 'flame' | 'ice' | 'mythic'>;
+  equippedSword: import('./realms').SwordId;
+  unlockedSwords: Array<import('./realms').SwordId>;
   shieldUnlocked: boolean;
   shieldActive: boolean;
-  completedQuests: Array<
-    | 'quest-flame-sword'
-    | 'quest-ice-sword'
-    | 'quest-shogun-shield'
-    | 'quest-mythic-sword'
-  >;
+  completedQuests: Array<import('./realms').HiddenQuestId>;
   armoryOpen: boolean;
   timeOfDayLabel: string;
   playerX: number;

@@ -1,6 +1,7 @@
 import { CrocodileEntity } from './crocodiles';
+import { getEnemySpriteScale, sampleEnemySpriteCell } from './enemySprites3d';
 import { getAmbientLight } from './lighting';
-import { PortalPoint, REALMS, RelicAltarPoint, SWORDS, SwordId } from './realms';
+import { PortalPoint, REALMS, RealmId, RealmVisualTheme, RelicAltarPoint, SWORDS, SwordId } from './realms';
 import { AsciiTerminalBuffer } from './terminalBuffer';
 import {
   ElementType,
@@ -10,6 +11,7 @@ import {
   STANCES,
   TileType,
 } from './types';
+import { sampleThemedWallTexture } from './wallTextures3d';
 import { WeatherType, getWeatherModifiers } from './weather';
 import { ProceduralWorld } from './world';
 
@@ -135,171 +137,17 @@ export interface TexelSample {
 }
 
 /**
- * Procedural 3D Architectural Wall Textures (Edo Castle Shikkui & Volcanic Basalt Cliff).
- * Multiple micro-ASCII characters compose authentic plaster panels, dark timber beams,
- * crimson trim, stone ishigaki foundation blocks, and rugged rock strata.
+ * Procedural 3D Architectural Wall Textures delegated across all 10 realm themes
+ * (Edo Shikkui, Indian Sandstone Gopuram, Warship Timber Hulls, Haunted Shoji, Ruins, Celestial).
  */
 export function sampleWallTexture(
   tile: TileType,
   u: number,
   v: number,
-  side: 0 | 1
+  side: 0 | 1,
+  theme: RealmVisualTheme = 'edo'
 ): TexelSample {
-  const shade = side === 1 ? 0.78 : 1.0;
-
-  if (tile === TileType.ShrineWall) {
-    // 1. Dark tiled eaves / cornice along top (v < 0.13)
-    if (v < 0.13) {
-      const tileRib = ((u * 10) | 0) % 2 === 0;
-      return {
-        ch: tileRib ? 94 : 61, // '^' or '='
-        r: (tileRib ? 92 : 66) * shade,
-        g: (tileRib ? 96 : 70) * shade,
-        b: (tileRib ? 114 : 86) * shade,
-        bgR: 28 * shade,
-        bgG: 30 * shade,
-        bgB: 38 * shade,
-        bold: 1,
-      };
-    }
-    // 2. Vermilion lacquer beam under eaves (0.13..0.21)
-    if (v < 0.21) {
-      const stud = Math.abs((u * 4) % 1 - 0.5) < 0.12 && v > 0.15 && v < 0.19;
-      return {
-        ch: stud ? 42 : 61, // '*' brass stud or '=' lacquer beam
-        r: (stud ? 245 : 212) * shade,
-        g: (stud ? 202 : 64) * shade,
-        b: (stud ? 102 : 56) * shade,
-        bgR: 92 * shade,
-        bgG: 22 * shade,
-        bgB: 20 * shade,
-        bold: 1,
-      };
-    }
-    // 3. Stone Ishigaki masonry base (v > 0.76)
-    if (v > 0.76) {
-      const brickRow = Math.floor((v - 0.76) * 16);
-      const offsetU = (u * 3 + (brickRow % 2) * 0.5) % 1;
-      const mortarV = ((v - 0.76) * 16) % 1 < 0.16;
-      const mortarU = offsetU < 0.09;
-      if (mortarU || mortarV) {
-        return {
-          ch: 58, // ':'
-          r: 68 * shade,
-          g: 66 * shade,
-          b: 72 * shade,
-          bgR: 26 * shade,
-          bgG: 25 * shade,
-          bgB: 29 * shade,
-          bold: 0,
-        };
-      }
-      const grain = ((Math.floor(u * 18) + brickRow * 7) % 3 === 0) ? 35 : 37; // '#' or '%'
-      return {
-        ch: grain,
-        r: 146 * shade,
-        g: 140 * shade,
-        b: 136 * shade,
-        bgR: 62 * shade,
-        bgG: 59 * shade,
-        bgB: 58 * shade,
-        bold: 0,
-      };
-    }
-    // 4. Dark vertical timber pillars framing Edo white Shikkui plaster (u < 0.10 or u > 0.90 or center lattice)
-    if (u < 0.11 || u > 0.89 || (v > 0.71 && v <= 0.76)) {
-      return {
-        ch: 124, // '|'
-        r: 108 * shade,
-        g: 74 * shade,
-        b: 54 * shade,
-        bgR: 44 * shade,
-        bgG: 28 * shade,
-        bgB: 21 * shade,
-        bold: 1,
-      };
-    }
-    // 5. Traditional lattice window (koushi) in center of upper panel
-    if (u > 0.30 && u < 0.70 && v > 0.31 && v < 0.57) {
-      const barX = ((u - 0.30) * 16) % 1 < 0.24;
-      const barY = ((v - 0.31) * 8) % 1 < 0.22;
-      if (barX || barY) {
-        return {
-          ch: barX && barY ? 43 : barX ? 124 : 45, // '+' '|' '-'
-          r: 128 * shade,
-          g: 84 * shade,
-          b: 58 * shade,
-          bgR: 48 * shade,
-          bgG: 31 * shade,
-          bgB: 22 * shade,
-          bold: 0,
-        };
-      }
-      // Warm glowing shoji paper behind wood lattice
-      return {
-        ch: 58, // ':'
-        r: 238 * shade,
-        g: 196 * shade,
-        b: 132 * shade,
-        bgR: 124 * shade,
-        bgG: 86 * shade,
-        bgB: 48 * shade,
-        bold: 0,
-      };
-    }
-    // 6. Clean cream-white Shikkui plaster panel
-    const speck = ((Math.floor(u * 20) * 13 + Math.floor(v * 20) * 7) % 11) === 0;
-    return {
-      ch: speck ? 46 : 58, // '.' or ':'
-      r: (speck ? 196 : 226) * shade,
-      g: (speck ? 188 : 216) * shade,
-      b: (speck ? 174 : 198) * shade,
-      bgR: 132 * shade,
-      bgG: 124 * shade,
-      bgB: 112 * shade,
-      bold: 0,
-    };
-  }
-
-  // RockWall: Rugged mossy basalt cliff wall with horizontal rock strata
-  const strata = Math.sin(v * 18 + Math.sin(u * 9) * 1.4);
-  const mossTop = v < 0.16 + Math.sin(u * 12) * 0.05;
-  if (mossTop) {
-    return {
-      ch: strata > 0 ? 34 : 39, // '"' or '\''
-      r: 118 * shade,
-      g: 168 * shade,
-      b: 98 * shade,
-      bgR: 38 * shade,
-      bgG: 62 * shade,
-      bgB: 36 * shade,
-      bold: 0,
-    };
-  }
-  const ridge = strata > 0.35;
-  const crack = Math.abs(Math.sin(u * 14 + v * 6)) > 0.94;
-  if (crack) {
-    return {
-      ch: 47, // '/'
-      r: 58 * shade,
-      g: 56 * shade,
-      b: 64 * shade,
-      bgR: 22 * shade,
-      bgG: 21 * shade,
-      bgB: 26 * shade,
-      bold: 0,
-    };
-  }
-  return {
-    ch: ridge ? 35 : 37, // '#' or '%'
-    r: (ridge ? 138 : 108) * shade,
-    g: (ridge ? 134 : 104) * shade,
-    b: (ridge ? 144 : 114) * shade,
-    bgR: (ridge ? 56 : 42) * shade,
-    bgG: (ridge ? 54 : 40) * shade,
-    bgB: (ridge ? 60 : 46) * shade,
-    bold: ridge ? 1 : 0,
-  };
+  return sampleThemedWallTexture(tile, u, v, side, theme);
 }
 
 interface Renderable3DObject {
@@ -345,6 +193,14 @@ export interface FirstPersonViewState {
   shieldBlockFlash?: number;
   portalWarpFlash?: number;
   hitSparkTimer?: number;
+  /** New Samurai Fighting Skills */
+  parryActive?: boolean;
+  parryFlash?: number;
+  riposteReady?: boolean;
+  cycloneFlash?: number;
+  plungeFlash?: number;
+  verticalLiftOffset?: number;
+  unlockedRealms?: readonly RealmId[];
 }
 
 /**
@@ -395,7 +251,8 @@ export class WolfensteinAsciiRenderer {
     const planeY = dirX * planeLen;
 
     const waterDip = view.inWater ? 0.042 : 0;
-    const horizon = Math.floor(rows * (0.48 + waterDip) + view.headBobOffset * rows);
+    const jumpLift = view.verticalLiftOffset ?? 0;
+    const horizon = Math.floor(rows * (0.48 + waterDip + jumpLift) + view.headBobOffset * rows);
     const weather: WeatherType = view.weather ?? 'clear';
     const weatherIntensity = view.weatherIntensity ?? 0;
     const lightningFlash = view.lightningFlash ?? 0;
@@ -404,6 +261,7 @@ export class WolfensteinAsciiRenderer {
     const effectiveMaxDist = Math.max(9.5, RAY_MAX_DIST * wm.visibilityScale);
     const realmId = world.realmId;
     const realmDef = REALMS[realmId];
+    const visualTheme: RealmVisualTheme = realmDef.visualTheme;
     const tSec = view.elapsedSec;
 
     // Sky & fog colors derived smoothly from time of day + realm atmosphere + active weather
@@ -418,20 +276,19 @@ export class WolfensteinAsciiRenderer {
     let skyHorizG = isNight ? 34 : isDuskOrDawn ? 74 : 186;
     let skyHorizB = isNight ? 58 : isDuskOrDawn ? 78 : 212;
 
-    if (realmId === 'frost-peaks') {
-      skyTopR = Math.round(skyTopR * 0.45 + realmDef.skyTopRgb[0] * 0.55);
-      skyTopG = Math.round(skyTopG * 0.45 + realmDef.skyTopRgb[1] * 0.55);
-      skyTopB = Math.round(skyTopB * 0.45 + realmDef.skyTopRgb[2] * 0.55);
-      skyHorizR = Math.round(skyHorizR * 0.35 + realmDef.skyHorizRgb[0] * 0.65);
-      skyHorizG = Math.round(skyHorizG * 0.35 + realmDef.skyHorizRgb[1] * 0.65);
-      skyHorizB = Math.round(skyHorizB * 0.35 + realmDef.skyHorizRgb[2] * 0.65);
-    } else if (realmId === 'shadow-citadel') {
-      skyTopR = Math.round(skyTopR * 0.3 + realmDef.skyTopRgb[0] * 0.7);
-      skyTopG = Math.round(skyTopG * 0.3 + realmDef.skyTopRgb[1] * 0.7);
-      skyTopB = Math.round(skyTopB * 0.3 + realmDef.skyTopRgb[2] * 0.7);
-      skyHorizR = Math.round(skyHorizR * 0.3 + realmDef.skyHorizRgb[0] * 0.7);
-      skyHorizG = Math.round(skyHorizG * 0.3 + realmDef.skyHorizRgb[1] * 0.7);
-      skyHorizB = Math.round(skyHorizB * 0.3 + realmDef.skyHorizRgb[2] * 0.7);
+    if (realmId !== 'sakura-edo') {
+      const blend =
+        visualTheme === 'india-temple' || visualTheme === 'india-divine' || visualTheme === 'celestial'
+          ? 0.78
+          : visualTheme === 'haunted' || visualTheme === 'shadow' || visualTheme === 'wreck'
+            ? 0.76
+            : 0.62;
+      skyTopR = Math.round(skyTopR * (1 - blend) + realmDef.skyTopRgb[0] * blend);
+      skyTopG = Math.round(skyTopG * (1 - blend) + realmDef.skyTopRgb[1] * blend);
+      skyTopB = Math.round(skyTopB * (1 - blend) + realmDef.skyTopRgb[2] * blend);
+      skyHorizR = Math.round(skyHorizR * (1 - blend) + realmDef.skyHorizRgb[0] * blend);
+      skyHorizG = Math.round(skyHorizG * (1 - blend) + realmDef.skyHorizRgb[1] * blend);
+      skyHorizB = Math.round(skyHorizB * (1 - blend) + realmDef.skyHorizRgb[2] * blend);
     }
 
     // Weather modifies sky dome tone & horizon atmospheric fog
@@ -451,16 +308,19 @@ export class WolfensteinAsciiRenderer {
     const fogB = Math.min(252, baseFogB * (1 - wb) + wm.fogTintB * wb + lightningFlash * 62);
 
     // ------------------------------------------------------------------
-    // PASS 1: 3D Rotating Skybox (Mt. Fuji, Ridge Layers, Clouds, Moon/Sun)
+    // PASS 1: 3D Rotating Skybox (Mt. Fuji / Indian Temple Shikhara / Ghost Warships / Celestial Spire)
     // ------------------------------------------------------------------
-    const fujiAngle = -0.35; // Positioned slightly northeast across Sakura Vale
+    const fujiAngle = -0.35;
     const sunAngle = -0.15;
+    const isIndiaSky = visualTheme === 'india-temple' || visualTheme === 'india-divine';
+    const isSeaSky = visualTheme === 'sea' || visualTheme === 'wreck';
+    const isHauntedSky = visualTheme === 'haunted' || visualTheme === 'shadow';
+    const isCelestialSky = visualTheme === 'celestial';
 
     for (let col = 0; col < cols; col++) {
       const camNorm = (2 * col) / cols - 1;
       const rayAngle = Math.atan2(dirY + planeY * camNorm, dirX + planeX * camNorm);
 
-      // Angular distance to Mt. Fuji & Moon/Sun
       let dFuji = rayAngle - fujiAngle;
       while (dFuji > Math.PI) dFuji -= Math.PI * 2;
       while (dFuji < -Math.PI) dFuji += Math.PI * 2;
@@ -469,43 +329,97 @@ export class WolfensteinAsciiRenderer {
       while (dSun > Math.PI) dSun -= Math.PI * 2;
       while (dSun < -Math.PI) dSun += Math.PI * 2;
 
-      // Iconic Mt. Fuji silhouette profile + distant Japanese Alps ridge
-      const fujiPeak = Math.max(0, 1 - Math.abs(dFuji) * 2.15);
-      const fujiHeight = Math.pow(fujiPeak, 1.55) * rows * 0.24;
-      const ridgeHeight =
-        (Math.sin(rayAngle * 5.0) * 0.45 +
-          Math.sin(rayAngle * 11.3 + 1.2) * 0.28 +
-          Math.cos(rayAngle * 19.0) * 0.12 +
-          0.95) *
-        rows *
-        0.075;
+      // Realm-specific distant monument silhouette!
+      let fujiHeight = 0;
+      if (isIndiaSky) {
+        // Stepped Sacred Temple Shikhara / Kailash Himalayan Spire!
+        const shikharaCore = Math.max(0, 1 - Math.abs(dFuji) * 2.8);
+        const tiered = Math.floor(Math.pow(shikharaCore, 1.35) * 6) / 6;
+        fujiHeight = tiered * rows * 0.28;
+      } else if (isSeaSky) {
+        // Distant Ghost Warship Galleon sails on the horizon!
+        const shipA = Math.abs(Math.sin(rayAngle * 2.5 + 0.6));
+        const sailPeak = shipA > 0.84 ? (shipA - 0.84) * 5.2 : 0;
+        fujiHeight = sailPeak * rows * 0.19;
+      } else {
+        const fujiPeak = Math.max(0, 1 - Math.abs(dFuji) * 2.15);
+        fujiHeight = Math.pow(fujiPeak, 1.55) * rows * 0.24;
+      }
+
+      const ridgeHeight = isSeaSky
+        ? (Math.sin(rayAngle * 8 + tSec * 0.5) * 0.2 + 0.35) * rows * 0.03
+        : (Math.sin(rayAngle * 5.0) * 0.45 +
+            Math.sin(rayAngle * 11.3 + 1.2) * 0.28 +
+            Math.cos(rayAngle * 19.0) * 0.12 +
+            0.95) *
+          rows *
+          0.075;
 
       const fujiTopRow = horizon - Math.floor(fujiHeight);
       const ridgeTopRow = horizon - Math.floor(ridgeHeight);
       const fujiSnowLine = fujiTopRow + Math.floor(fujiHeight * 0.34);
 
       for (let row = 0; row < horizon; row++) {
-        const skyT = row / Math.max(1, horizon); // 0 top -> 1 horizon
+        const skyT = row / Math.max(1, horizon);
 
-        // Check distant ridge (closer silhouette)
+        // Distant ridge / sea swell line
         if (row >= ridgeTopRow && row < horizon) {
           const depthT = (row - ridgeTopRow) / Math.max(1, horizon - ridgeTopRow);
-          const rr = (isNight ? 20 : isDuskOrDawn ? 48 : 44) * (1 - depthT * 0.25);
-          const rg = (isNight ? 24 : isDuskOrDawn ? 36 : 62) * (1 - depthT * 0.25);
-          const rb = (isNight ? 42 : isDuskOrDawn ? 52 : 76) * (1 - depthT * 0.25);
-          const ch = depthT < 0.25 ? 94 : depthT < 0.65 ? 58 : 46; // '^' ':' '.'
+          let rr = (isNight ? 20 : isDuskOrDawn ? 48 : 44) * (1 - depthT * 0.25);
+          let rg = (isNight ? 24 : isDuskOrDawn ? 36 : 62) * (1 - depthT * 0.25);
+          let rb = (isNight ? 42 : isDuskOrDawn ? 52 : 76) * (1 - depthT * 0.25);
+          if (isIndiaSky) {
+            rr = 112 * (1 - depthT * 0.25);
+            rg = 64 * (1 - depthT * 0.25);
+            rb = 38 * (1 - depthT * 0.25);
+          } else if (isSeaSky) {
+            rr = 18; rg = 46; rb = 72;
+          } else if (isHauntedSky) {
+            rr = 18; rg = 32; rb = 36;
+          } else if (isCelestialSky) {
+            rr = 136; rg = 128; rb = 164;
+          }
+          const ch = isSeaSky ? 126 : depthT < 0.25 ? 94 : depthT < 0.65 ? 58 : 46;
           terminal.setCell(col, row, ch, rr + 24, rg + 26, rb + 32, rr, rg, rb, 0);
           continue;
         }
 
-        // Check Mt. Fuji snow-capped silhouette
+        // Distant Landmark Silhouette (Mt. Fuji / Indian Shikhara / Ghost Galleon / Celestial Spire)
         if (fujiHeight > 2 && row >= fujiTopRow && row < horizon) {
-          if (row <= fujiSnowLine) {
-            const snowGlow = isDuskOrDawn ? 1.0 : isNight ? 0.68 : 1.05;
+          if (isIndiaSky) {
+            const topGold = row <= fujiTopRow + 2;
             terminal.setCell(
               col,
               row,
-              row === fujiTopRow ? 94 : 47, // '^' '/'
+              topGold ? 42 : row % 2 === 0 ? 61 : 35,
+              topGold ? 255 : 228,
+              topGold ? 236 : 162,
+              topGold ? 112 : 78,
+              topGold ? 182 : 118,
+              topGold ? 126 : 68,
+              topGold ? 34 : 32,
+              topGold ? 1 : 0
+            );
+          } else if (isSeaSky) {
+            const hull = row > horizon - 3;
+            terminal.setCell(
+              col,
+              row,
+              hull ? 61 : 47,
+              hull ? 78 : 172,
+              hull ? 56 : 196,
+              hull ? 48 : 212,
+              hull ? 34 : 42,
+              hull ? 24 : 62,
+              hull ? 22 : 78,
+              0
+            );
+          } else if (row <= fujiSnowLine) {
+            const snowGlow = isCelestialSky ? 1.15 : isDuskOrDawn ? 1.0 : isNight ? 0.68 : 1.05;
+            terminal.setCell(
+              col,
+              row,
+              row === fujiTopRow ? 94 : 47,
               235 * snowGlow,
               (isDuskOrDawn ? 205 : 235) * snowGlow,
               (isDuskOrDawn ? 208 : 248) * snowGlow,
@@ -518,7 +432,7 @@ export class WolfensteinAsciiRenderer {
             terminal.setCell(
               col,
               row,
-              58, // ':'
+              58,
               isDuskOrDawn ? 92 : 68,
               isDuskOrDawn ? 68 : 82,
               isDuskOrDawn ? 96 : 112,
@@ -531,18 +445,19 @@ export class WolfensteinAsciiRenderer {
           continue;
         }
 
-        // Moon / Setting Sun disc
-        const sunRow = Math.floor(horizon * 0.34);
+        // Sun / Sacred Surya Solar Halo / Spectral Moon
+        const sunRow = Math.floor(horizon * (isIndiaSky ? 0.30 : 0.34));
         const sunDist = Math.hypot(dSun * (cols / FOV_RAD) * 0.55, (row - sunRow) * 1.15);
-        if (sunDist < 5.2) {
-          const core = sunDist < 3.4;
-          const sr = isNight ? 240 : isDuskOrDawn ? 255 : 255;
-          const sg = isNight ? 236 : isDuskOrDawn ? 148 : 246;
-          const sb = isNight ? 214 : isDuskOrDawn ? 98 : 196;
+        const sunRad = isIndiaSky || isCelestialSky ? 7.6 : 5.2;
+        if (sunDist < sunRad) {
+          const core = sunDist < (isIndiaSky ? 4.2 : 3.4);
+          const sr = isHauntedSky ? 132 : isIndiaSky ? 255 : isNight ? 240 : 255;
+          const sg = isHauntedSky ? 236 : isIndiaSky ? (core ? 242 : 178) : isNight ? 236 : isDuskOrDawn ? 148 : 246;
+          const sb = isHauntedSky ? 214 : isIndiaSky ? (core ? 132 : 52) : isNight ? 214 : isDuskOrDawn ? 98 : 196;
           terminal.setCell(
             col,
             row,
-            core ? 64 : 42, // '@' or '*'
+            core ? 64 : 42,
             sr,
             sg,
             sb,
@@ -637,15 +552,56 @@ export class WolfensteinAsciiRenderer {
 
         if (tile === TileType.StoneRoad || tile === TileType.StoneFloor) {
           const seam = fx < 0.08 || fy < 0.08 || (Math.abs(fx - 0.5) < 0.05 && fy > 0.5);
-          ch = seam ? 58 : ((wx + wy) & 1) === 0 ? 43 : 46; // ':' '+' '.'
-          if (realmId === 'frost-peaks') {
+          ch = seam ? 58 : ((wx + wy) & 1) === 0 ? 43 : 46;
+          if (visualTheme === 'india-temple' || visualTheme === 'india-divine') {
+            // Warm carved sandstone / marble temple floor with marigold & rangoli accents
+            const marigold = ((Math.floor(fx * 4) * 13 + Math.floor(fy * 4) * 17 + wx + wy) % 19 === 0);
+            ch = marigold ? 42 : seam ? 61 : 46;
+            fr = marigold ? 255 : seam ? 168 : 232;
+            fg = marigold ? 162 : seam ? 114 : 188;
+            fb = marigold ? 42 : seam ? 58 : 118;
+            br = seam ? 72 : 116;
+            bg = seam ? 48 : 82;
+            bb = seam ? 26 : 44;
+          } else if (visualTheme === 'sea' || visualTheme === 'wreck') {
+            // Weathered oak warship deck planks!
+            const plankSeam = (fy * 5) % 1 < 0.14;
+            ch = plankSeam ? 45 : 61;
+            fr = plankSeam ? 66 : visualTheme === 'wreck' ? 112 : 148;
+            fg = plankSeam ? 48 : visualTheme === 'wreck' ? 88 : 108;
+            fb = plankSeam ? 38 : visualTheme === 'wreck' ? 76 : 74;
+            br = plankSeam ? 28 : 62;
+            bg = plankSeam ? 22 : 44;
+            bb = plankSeam ? 18 : 30;
+          } else if (visualTheme === 'haunted') {
+            fr = seam ? 48 : 94;
+            fg = seam ? 72 : 126;
+            fb = seam ? 76 : 122;
+            br = seam ? 18 : 32;
+            bg = seam ? 28 : 48;
+            bb = seam ? 32 : 52;
+          } else if (visualTheme === 'ruins') {
+            fr = seam ? 68 : 126;
+            fg = seam ? 76 : 132;
+            fb = seam ? 64 : 114;
+            br = seam ? 28 : 52;
+            bg = seam ? 34 : 56;
+            bb = seam ? 26 : 48;
+          } else if (visualTheme === 'celestial') {
+            fr = seam ? 196 : 244;
+            fg = seam ? 176 : 234;
+            fb = seam ? 128 : 212;
+            br = seam ? 96 : 134;
+            bg = seam ? 86 : 122;
+            bb = seam ? 68 : 108;
+          } else if (visualTheme === 'frost') {
             fr = seam ? 116 : 196;
             fg = seam ? 142 : 218;
             fb = seam ? 172 : 240;
             br = seam ? 52 : 94;
             bg = seam ? 68 : 114;
             bb = seam ? 92 : 142;
-          } else if (realmId === 'shadow-citadel') {
+          } else if (visualTheme === 'shadow') {
             fr = seam ? 72 : 124;
             fg = seam ? 52 : 96;
             fb = seam ? 86 : 138;
@@ -662,16 +618,29 @@ export class WolfensteinAsciiRenderer {
           }
         } else if (tile === TileType.Water) {
           const ripple = Math.sin(floorX * 4.5 + tSec * 3.8 + Math.sin(floorY * 3.2));
-          ch = ripple > 0.45 ? 126 : ripple < -0.45 ? 61 : 45; // '~' '=' '-'
-          fr = ripple > 0.45 ? 174 : 96;
-          fg = ripple > 0.45 ? 222 : 154;
-          fb = ripple > 0.45 ? 250 : 212;
-          br = 22;
-          bg = 48;
-          bb = 82;
+          ch = ripple > 0.45 ? 126 : ripple < -0.45 ? 61 : 45;
+          if (visualTheme === 'india-temple' || visualTheme === 'india-divine') {
+            // Sacred lotus pond water with floating pink lotus petals
+            const lotus = ((Math.floor(fx * 4) * 7 + Math.floor(fy * 4) * 11 + wx + wy) % 23 === 0);
+            ch = lotus ? 42 : ch;
+            fr = lotus ? 255 : ripple > 0.45 ? 132 : 74;
+            fg = lotus ? 142 : ripple > 0.45 ? 218 : 158;
+            fb = lotus ? 196 : ripple > 0.45 ? 226 : 192;
+            br = 18; bg = 56; bb = 78;
+          } else if (visualTheme === 'wreck' || visualTheme === 'haunted') {
+            fr = ripple > 0.45 ? 112 : 58;
+            fg = ripple > 0.45 ? 192 : 122;
+            fb = ripple > 0.45 ? 178 : 128;
+            br = 14; bg = 36; bb = 44;
+          } else {
+            fr = ripple > 0.45 ? 174 : 96;
+            fg = ripple > 0.45 ? 222 : 154;
+            fb = ripple > 0.45 ? 250 : 212;
+            br = 22; bg = 48; bb = 82;
+          }
         } else if (tile === TileType.Bridge) {
           const plank = (fy * 6) % 1 < 0.16;
-          ch = plank ? 45 : 61; // '-' '='
+          ch = plank ? 45 : 61;
           fr = plank ? 88 : 178;
           fg = plank ? 60 : 126;
           fb = plank ? 42 : 78;
@@ -689,55 +658,64 @@ export class WolfensteinAsciiRenderer {
           bb = 14;
         } else if (tile === TileType.AshGround) {
           ch = ((Math.floor(fx * 4) + Math.floor(fy * 4)) % 3 === 0) ? 44 : 46;
-          fr = 104;
-          fg = 96;
-          fb = 102;
-          br = 42;
-          bg = 38;
-          bb = 42;
+          fr = 104; fg = 96; fb = 102; br = 42; bg = 38; bb = 42;
         } else if (tile === TileType.TallGrass || tile === TileType.Reed) {
           const sway = Math.sin(tSec * 2.8 + wx * 0.8 + wy * 0.5) > 0;
-          ch = sway ? 47 : 34; // '/' '"'
-          fr = 116;
-          fg = 186;
-          fb = 104;
-          br = 34;
-          bg = 58;
-          bb = 30;
-        } else if (realmId === 'frost-peaks') {
-          // Snow-blanketed alpine floor with glistening frost sparkles
+          ch = sway ? 47 : 34;
+          fr = visualTheme === 'haunted' ? 76 : visualTheme === 'india-temple' ? 148 : 116;
+          fg = visualTheme === 'haunted' ? 142 : visualTheme === 'india-temple' ? 196 : 186;
+          fb = visualTheme === 'haunted' ? 128 : visualTheme === 'india-temple' ? 88 : 104;
+          br = 34; bg = 58; bb = 30;
+        } else if (visualTheme === 'india-temple' || visualTheme === 'india-divine') {
+          const flower = ((Math.floor(fx * 5) * 11 + Math.floor(fy * 5) * 19 + wx + wy) % 17 === 0);
+          ch = flower ? 42 : ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0 ? 39 : 46;
+          fr = flower ? 255 : 138;
+          fg = flower ? 172 : 168;
+          fb = flower ? 44 : 84;
+          br = 46; bg = 64; bb = 28;
+        } else if (visualTheme === 'haunted') {
+          const wisp = ((Math.floor(fx * 5) * 13 + Math.floor(fy * 5) * 7 + wx + wy) % 21 === 0);
+          ch = wisp ? 126 : 46;
+          fr = wisp ? 96 : 64;
+          fg = wisp ? 214 : 96;
+          fb = wisp ? 188 : 92;
+          br = 18; bg = 30; bb = 32;
+        } else if (visualTheme === 'ruins') {
+          const rubble = ((Math.floor(fx * 4) + Math.floor(fy * 4) + wx) % 5 === 0);
+          ch = rubble ? 44 : 46;
+          fr = rubble ? 132 : 96;
+          fg = rubble ? 126 : 122;
+          fb = rubble ? 114 : 86;
+          br = 36; bg = 44; bb = 34;
+        } else if (visualTheme === 'celestial') {
+          const star = ((Math.floor(fx * 5) * 7 + Math.floor(fy * 5) * 13 + wx + wy) % 19 === 0);
+          ch = star ? 42 : 58;
+          fr = star ? 255 : 212;
+          fg = star ? 238 : 204;
+          fb = star ? 148 : 232;
+          br = 96; bg = 92; bb = 118;
+        } else if (visualTheme === 'frost') {
           const sparkle = ((Math.floor(fx * 5) * 13 + Math.floor(fy * 5) * 19 + wx + wy) % 17 === 0);
-          ch = sparkle ? 42 : ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0 ? 46 : 58; // '*' '.' ':'
+          ch = sparkle ? 42 : ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0 ? 46 : 58;
           fr = sparkle ? 248 : 196;
           fg = sparkle ? 252 : 216;
           fb = 242;
-          br = 88;
-          bg = 108;
-          bb = 136;
-        } else if (realmId === 'shadow-citadel') {
-          // Dark volcanic obsidian & cursed crimson moss ground
+          br = 88; bg = 108; bb = 136;
+        } else if (visualTheme === 'shadow') {
           const ember = ((Math.floor(fx * 5) * 11 + Math.floor(fy * 5) * 17 + wx + wy) % 23 === 0);
           ch = ember ? 44 : ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0 ? 58 : 46;
           fr = ember ? 198 : 88;
           fg = ember ? 72 : 66;
           fb = ember ? 128 : 96;
-          br = 28;
-          bg = 20;
-          bb = 34;
+          br = 28; bg = 20; bb = 34;
         } else {
-          // Biome-tinted grass with scattered fallen sakura petals in Sakura Vale
           const checker = ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0;
           const petal = biome === 0 && ((Math.floor(fx * 5) * 11 + Math.floor(fy * 5) * 17 + wx + wy) % 19 === 0);
           if (petal) {
-            ch = 44; // ',' fallen pink blossom petal
-            fr = 246;
-            fg = 166;
-            fb = 198;
-            br = 36;
-            bg = 52;
-            bb = 34;
+            ch = 44;
+            fr = 246; fg = 166; fb = 198; br = 36; bg = 52; bb = 34;
           } else if (biome === 1) {
-            ch = checker ? 39 : 46; // '\'' '.'
+            ch = checker ? 39 : 46;
             fr = 88; fg = 152; fb = 96; br = 24; bg = 46; bb = 28;
           } else if (biome === 3) {
             ch = checker ? 44 : 46;
@@ -831,24 +809,19 @@ export class WolfensteinAsciiRenderer {
       lg = Math.min(1.65, lg);
       lb = Math.min(1.65, lb);
 
-      // Subtle realm-specific architectural tinting
-      const wallTintR = realmId === 'frost-peaks' ? 0.88 : realmId === 'shadow-citadel' ? 0.84 : 1.0;
-      const wallTintG = realmId === 'frost-peaks' ? 0.98 : realmId === 'shadow-citadel' ? 0.72 : 1.0;
-      const wallTintB = realmId === 'frost-peaks' ? 1.14 : realmId === 'shadow-citadel' ? 0.96 : 1.0;
-
       for (let row = drawStart; row <= drawEnd; row++) {
         const v = (row - drawStartRaw) / Math.max(1, lineHeight);
-        const tex = sampleWallTexture(hit.tile, hit.wallX, v, hit.side);
+        const tex = sampleWallTexture(hit.tile, hit.wallX, v, hit.side, visualTheme);
 
         // Subtle vertical ambient occlusion near bottom of wall where it meets ground
         const ao = v > 0.86 ? 0.78 + (1 - v) * 1.4 : 1.0;
 
-        const outFr = tex.r * wallTintR * lr * ao * fogFactor + fogR * (1 - fogFactor);
-        const outFg = tex.g * wallTintG * lg * ao * fogFactor + fogG * (1 - fogFactor);
-        const outFb = tex.b * wallTintB * lb * ao * fogFactor + fogB * (1 - fogFactor);
-        const outBr = tex.bgR * wallTintR * lr * ao * fogFactor + fogR * 0.72 * (1 - fogFactor);
-        const outBg = tex.bgG * wallTintG * lg * ao * fogFactor + fogG * 0.72 * (1 - fogFactor);
-        const outBb = tex.bgB * wallTintB * lb * ao * fogFactor + fogB * 0.72 * (1 - fogFactor);
+        const outFr = tex.r * lr * ao * fogFactor + fogR * (1 - fogFactor);
+        const outFg = tex.g * lg * ao * fogFactor + fogG * (1 - fogFactor);
+        const outFb = tex.b * lb * ao * fogFactor + fogB * (1 - fogFactor);
+        const outBr = tex.bgR * lr * ao * fogFactor + fogR * 0.72 * (1 - fogFactor);
+        const outBg = tex.bgG * lg * ao * fogFactor + fogG * 0.72 * (1 - fogFactor);
+        const outBb = tex.bgB * lb * ao * fogFactor + fogB * 0.72 * (1 - fogFactor);
 
         terminal.setCell(col, row, tex.ch, outFr, outFg, outFb, outBr, outBg, outBb, tex.bold);
       }
@@ -1018,7 +991,8 @@ export class WolfensteinAsciiRenderer {
           fogG,
           fogB,
           obj.portal,
-          obj.relic
+          obj.relic,
+          view.unlockedRealms
         );
       } else if (obj.kind === 'enemy' && obj.enemy) {
         this.draw3DEnemy(
@@ -1152,7 +1126,8 @@ export class WolfensteinAsciiRenderer {
     fogG: number,
     fogB: number,
     portal?: PortalPoint,
-    relic?: RelicAltarPoint
+    relic?: RelicAltarPoint,
+    unlockedRealms?: readonly RealmId[]
   ): void {
     const baseH = rows / depth;
     const baseW = (cols * 0.56) / depth; // Account for micro-ASCII cell aspect ratio (~5:9)
@@ -1574,13 +1549,20 @@ export class WolfensteinAsciiRenderer {
       depth < this.zBuffer[screenX] &&
       depth < 14
     ) {
+      const targetId = portal?.targetRealm ?? 'frost-peaks';
+      const isUnlocked = !unlockedRealms || unlockedRealms.includes(targetId);
+      const shortName = REALMS[targetId].name.split(' ').slice(0, 2).join(' ').toUpperCase();
       const tag =
         tile === TileType.Portal
-          ? `[PORTAL: ${REALMS[portal?.targetRealm ?? 'frost-peaks'].name.split(' ')[0].toUpperCase()}]`
-          : `[HIDDEN RELIC]`;
-      const tc =
+          ? isUnlocked
+            ? `[PORTAL: ${shortName}]`
+            : `[SEALED: ${shortName}]`
+          : `[RELIC: ${(relic?.title ?? 'HIDDEN').split(' ').slice(0, 2).join(' ').toUpperCase()}]`;
+      const tc: [number, number, number] =
         tile === TileType.Portal
-          ? (portal?.colorRgb ?? [125, 211, 252])
+          ? isUnlocked
+            ? (portal?.colorRgb ?? [125, 211, 252])
+            : [215, 162, 108]
           : (relic?.colorRgb ?? [250, 204, 21]);
       terminal.drawText(
         Math.max(1, screenX - Math.floor(tag.length / 2)),
@@ -1595,8 +1577,8 @@ export class WolfensteinAsciiRenderer {
   }
 
   /**
-   * Renders 4 distinct 3D Samurai/Yokai enemy archetypes with recognizable Japanese armor,
-   * headgear, weapons, walk bob, glowing attack windup telegraphs, and HP bar overhead.
+   * Renders all 18 Japanese Folklore Yokai & Indian National/Sacred Animal 3D ASCII sprites
+   * with walk bob, attack telegraphs, overhead HP bar, and species nameplate.
    */
   private draw3DEnemy(
     terminal: AsciiTerminalBuffer,
@@ -1617,15 +1599,16 @@ export class WolfensteinAsciiRenderer {
   ): void {
     const baseH = rows / depth;
     const baseW = (cols * 0.56) / depth;
-    const isOni = enemy.archetype === 'oni';
-    const heightScale = isOni ? 1.28 : 0.96;
-    const widthScale = isOni ? 1.02 : 0.74;
+    const { heightScale, widthScale } = getEnemySpriteScale(enemy.archetype);
 
     const sprH = Math.max(4, Math.floor(baseH * heightScale));
     const sprW = Math.max(4, Math.floor(baseW * widthScale));
+    const isFloating = enemy.archetype === 'yurei' || enemy.archetype === 'tengu' || enemy.archetype === 'yuki-onna';
     const walkBob = enemy.state === 'dying'
       ? Math.floor((1 - enemy.koTimer / 0.42) * sprH * 0.45)
-      : Math.floor(Math.abs(Math.sin(enemy.walkCycle * 1.8)) * Math.max(1, sprH * 0.05));
+      : isFloating
+        ? Math.floor(Math.sin(tSec * 3.4 + enemy.id) * Math.max(1, sprH * 0.08) - sprH * 0.1)
+        : Math.floor(Math.abs(Math.sin(enemy.walkCycle * 1.8)) * Math.max(1, sprH * 0.05));
 
     const floorRow = Math.floor(horizon + baseH * 0.52) + walkBob;
     const startY = floorRow - sprH;
@@ -1645,132 +1628,18 @@ export class WolfensteinAsciiRenderer {
     for (let col = minCol; col <= maxCol; col++) {
       if (depth >= this.zBuffer[col]) continue;
       const u = (col - startX) / Math.max(1, sprW);
-      const dx = Math.abs(u - 0.5);
 
       for (let row = minRow; row <= maxRow; row++) {
         const v = (row - startY) / Math.max(1, sprH);
-        let hit = false;
-        let ch = 35;
-        let fr = 220;
-        let fg = 90;
-        let fb = 85;
-        let br = 76;
-        let bg = 24;
-        let bb = 24;
-        let bold = 1;
+        const cell = sampleEnemySpriteCell(enemy.archetype, u, v, tSec);
+        if (!cell.hit) continue;
 
-        if (enemy.archetype === 'ronin') {
-          // Wide conical woven Kasa straw hat + dark crimson haori + drawn katana
-          if (v >= 0.08 && v < 0.24 && dx < (v - 0.06) * 2.8) {
-            hit = true;
-            ch = 61;
-            fr = 216; fg = 178; fb = 112; br = 96; bg = 74; bb = 42;
-          } else if (v >= 0.24 && v < 0.35 && dx < 0.16) {
-            // Shadowed face with glowing eyes
-            hit = true;
-            const eye = Math.abs(dx - 0.07) < 0.04 && v > 0.27 && v < 0.32;
-            ch = eye ? 42 : 35;
-            fr = eye ? 255 : 52; fg = eye ? 90 : 44; fb = eye ? 86 : 48;
-            br = 22; bg = 18; bb = 24;
-          } else if (v >= 0.35 && v < 0.78 && dx < 0.28 + (v - 0.35) * 0.25) {
-            // Samurai haori & chest plates
-            hit = true;
-            const sash = Math.abs(v - 0.58) < 0.05;
-            ch = sash ? 61 : 77; // '=' 'M'
-            fr = sash ? 235 : 212; fg = sash ? 196 : 62; fb = sash ? 112 : 84;
-            br = 72; bg = 22; bb = 32;
-          } else if (v >= 0.78 && Math.abs(dx - 0.14) < 0.09) {
-            // Hakama legs
-            hit = true;
-            ch = 124;
-            fr = 94; fg = 82; fb = 96; br = 32; bg = 28; bb = 36;
-          } else if (u > 0.74 && u < 0.88 && v > 0.18 && v < 0.65) {
-            // Gleaming vertical katana blade raised
-            hit = true;
-            ch = 47; // '/'
-            fr = 245; fg = 248; fb = 255; br = 88; bg = 96; bb = 112;
-          }
-        } else if (enemy.archetype === 'onmyoji') {
-          // Tall dark court hat (Eboshi) + mystic violet robes + floating spirit talisman
-          if (v >= 0.02 && v < 0.22 && dx < 0.12 + (v * 0.2)) {
-            hit = true;
-            ch = 94;
-            fr = 92; fg = 74; fb = 128; br = 34; bg = 24; bb = 54;
-          } else if (v >= 0.22 && v < 0.34 && dx < 0.15) {
-            hit = true;
-            ch = 79;
-            fr = 226; fg = 208; fb = 222; br = 72; bg = 58; bb = 82;
-          } else if (v >= 0.34 && v < 0.94 && dx < 0.24 + (v - 0.34) * 0.28) {
-            hit = true;
-            const rune = Math.abs(u - 0.5) < 0.06;
-            ch = rune ? 43 : 37; // '+' '%'
-            fr = rune ? 228 : 178; fg = rune ? 168 : 96; fb = 255;
-            br = 58; bg = 28; bb = 98;
-          } else if (Math.hypot(u - 0.82, v - 0.44) < 0.12) {
-            // Orbiting spirit orb
-            hit = true;
-            ch = 42;
-            fr = 236; fg = 152; fb = 255; br = 126; bg = 42; bb = 164;
-          }
-        } else if (enemy.archetype === 'oni') {
-          // Towering horned Crimson Oni demon with iron kanabo club
-          if (v < 0.18 && Math.abs(dx - 0.19) < 0.07) {
-            // Curved ivory horns
-            hit = true;
-            ch = u < 0.5 ? 92 : 47;
-            fr = 246; fg = 232; fb = 196; br = 110; bg = 98; bb = 78;
-          } else if (v >= 0.14 && v < 0.34 && dx < 0.24) {
-            // Oni face & burning yellow eyes
-            hit = true;
-            const eye = Math.abs(dx - 0.10) < 0.05 && v > 0.20 && v < 0.26;
-            ch = eye ? 64 : 87;
-            fr = eye ? 255 : 238; fg = eye ? 232 : 66; fb = eye ? 86 : 56;
-            br = 104; bg = 22; bb = 18;
-          } else if (v >= 0.34 && v < 0.78 && dx < 0.38) {
-            // Broad muscular crimson torso & tiger-pelt loincloth
-            hit = true;
-            const pelt = v > 0.62;
-            ch = pelt ? 37 : 35;
-            fr = pelt ? 238 : 226; fg = pelt ? 176 : 62; fb = pelt ? 64 : 52;
-            br = pelt ? 96 : 102; bg = pelt ? 62 : 20; bb = pelt ? 22 : 18;
-          } else if (v >= 0.78 && Math.abs(dx - 0.18) < 0.12) {
-            hit = true;
-            ch = 72;
-            fr = 204; fg = 58; fb = 48; br = 76; bg = 20; bb = 18;
-          } else if (u > 0.80 && v > 0.15 && v < 0.75) {
-            // Spiked iron Kanabo club
-            hit = true;
-            ch = 35;
-            fr = 148; fg = 144; fb = 156; br = 54; bg = 52; bb = 60;
-          }
-        } else {
-          // Ashigaru Spearman: jingasa war hat + lacquered armor + spear
-          if (v >= 0.08 && v < 0.23 && dx < (v - 0.06) * 2.2) {
-            hit = true;
-            ch = 94;
-            fr = 186; fg = 66; fb = 56; br = 78; bg = 24; bb = 22;
-          } else if (v >= 0.23 && v < 0.35 && dx < 0.14) {
-            hit = true;
-            ch = 111;
-            fr = 216; fg = 178; fb = 152; br = 76; bg = 56; bb = 48;
-          } else if (v >= 0.35 && v < 0.76 && dx < 0.26) {
-            hit = true;
-            ch = 61;
-            fr = 224; fg = 108; fb = 76; br = 86; bg = 36; bb = 28;
-          } else if (v >= 0.76 && Math.abs(dx - 0.12) < 0.08) {
-            hit = true;
-            ch = 124;
-            fr = 102; fg = 92; fb = 88; br = 36; bg = 32; bb = 32;
-          } else if (Math.abs(u - 0.82) < 0.06 && v > 0.04 && v < 0.86) {
-            // Yari spear
-            hit = true;
-            ch = v < 0.18 ? 94 : 124;
-            fr = v < 0.18 ? 245 : 172; fg = v < 0.18 ? 245 : 124; fb = v < 0.18 ? 255 : 82;
-            br = 52; bg = 38; bb = 28;
-          }
-        }
-
-        if (!hit) continue;
+        let fr = cell.fr;
+        let fg = cell.fg;
+        let fb = cell.fb;
+        let br = cell.br;
+        let bg = cell.bg;
+        let bb = cell.bb;
 
         if (flashWhite) {
           fr = 255; fg = 255; fb = 255; br = 210; bg = 210; bb = 210;
@@ -1785,11 +1654,11 @@ export class WolfensteinAsciiRenderer {
         const outBg = bg * lg * dyingFade * fog + fogG * 0.7 * (1 - fog);
         const outBb = bb * lb * dyingFade * fog + fogB * 0.7 * (1 - fog);
 
-        terminal.setCell(col, row, ch, outFr, outFg, outFb, outBr, outBg, outBb, bold);
+        terminal.setCell(col, row, cell.ch, outFr, outFg, outFb, outBr, outBg, outBb, cell.bold);
       }
     }
 
-    // Overhead 3D Enemy Health Bar + Windup '!' Warning + Applied Element Aura
+    // Overhead 3D Enemy Nameplate, Health Bar, Windup '!!!' Warning & Applied Element Aura
     if (enemy.state !== 'dying' && startY > 2 && screenX >= 4 && screenX < cols - 4 && depth < this.zBuffer[screenX]) {
       const barW = Math.max(6, Math.min(16, Math.floor(sprW * 0.85)));
       const barX = screenX - Math.floor(barW * 0.5);
@@ -1802,7 +1671,7 @@ export class WolfensteinAsciiRenderer {
         terminal.setCell(
           cx,
           barY,
-          isFill ? 61 : 45, // '=' or '-'
+          isFill ? 61 : 45,
           isFill ? 248 : 88,
           isFill ? 82 : 76,
           isFill ? 76 : 78,
@@ -1824,6 +1693,17 @@ export class WolfensteinAsciiRenderer {
           el.rgb[1],
           el.rgb[2],
           1
+        );
+      } else if (depth < 14 && barY > 2) {
+        const label = enemy.name.toUpperCase().slice(0, 18);
+        terminal.drawText(
+          Math.max(1, screenX - Math.floor(label.length / 2)),
+          barY - 1,
+          label,
+          244,
+          228,
+          192,
+          0
         );
       }
     }
@@ -2070,7 +1950,7 @@ export class WolfensteinAsciiRenderer {
     edgeRgb: [number, number, number],
     coreRgb: [number, number, number],
     glowRgb: [number, number, number],
-    effectKind: 'steel' | 'flame' | 'ice' | 'mythic',
+    effectKind: 'steel' | 'flame' | 'ice' | 'mythic' | 'surya',
     tSec: number
   ): void {
     const head = Math.min(1.0, progress * 1.65);
@@ -2086,27 +1966,27 @@ export class WolfensteinAsciiRenderer {
       const px = inv * inv * x0 + 2 * inv * f * ctrlX + f * f * x1;
       const py = inv * inv * y0 + 2 * inv * f * ctrlY + f * f * y1;
 
-      // Tangent & perpendicular normal for thick crescent tapering
       const tx = 2 * inv * (ctrlX - x0) + 2 * f * (x1 - ctrlX);
       const ty = 2 * inv * (ctrlY - y0) + 2 * f * (y1 - ctrlY);
       const tLen = Math.hypot(tx, ty) || 1;
       const nx = -ty / tLen;
       const ny = tx / tLen;
 
-      // Taper thickness sharply at head & tail, thickest near leading crest
-      const localFrac = (f - tail) / Math.max(0.05, head - tail); // 0 at tail -> 1 at leading edge
+      const localFrac = (f - tail) / Math.max(0.05, head - tail);
       const taper = Math.sin(localFrac * Math.PI) * (0.65 + 0.35 * localFrac);
       const halfThick = Math.max(1, Math.round(maxHalfThick * taper));
 
-      const leadChar = Math.abs(tx) > Math.abs(ty) * 1.6 ? 61 : tx * ty < 0 ? 47 : 92; // '=' '/' '\'
+      const leadChar = Math.abs(tx) > Math.abs(ty) * 1.6 ? 61 : tx * ty < 0 ? 47 : 92;
       const bodyChar =
         effectKind === 'flame'
-          ? 94 // '^' licking fire
+          ? 94
           : effectKind === 'ice'
-            ? 42 // '*' frost crystal
-            : effectKind === 'mythic'
-              ? 43 // '+' starlight rune
-              : 35; // '#' steel energy
+            ? 42
+            : effectKind === 'surya'
+              ? 64
+              : effectKind === 'mythic'
+                ? 43
+                : 35;
 
       for (let d = -halfThick; d <= halfThick; d++) {
         const col = Math.round(px + nx * d * 1.15);
@@ -2234,6 +2114,61 @@ export class WolfensteinAsciiRenderer {
             stCfg.glowRgb[2] * 0.48,
             1
           );
+        }
+      }
+    }
+
+    // 1.5 NEW FIGHTING SKILLS VFX: 360° Cyclone Ribbon, Sky Plunge Shockwave, and Perfect Parry Deflect Burst
+    if (view.cycloneFlash && view.cycloneFlash > 0.02) {
+      const cp = 1 - view.cycloneFlash;
+      for (let band = 0; band < 3; band++) {
+        const yOff = rows * (0.38 + band * 0.10);
+        this.drawSlashRibbon(
+          terminal,
+          cols,
+          rows,
+          Math.min(1, cp * 1.25),
+          cols * (band % 2 === 0 ? 0.04 : 0.96),
+          yOff - 3,
+          cols * 0.5,
+          yOff + (band % 2 === 0 ? 7 : -7),
+          cols * (band % 2 === 0 ? 0.96 : 0.04),
+          yOff + 3,
+          3.4,
+          edgeRgb,
+          coreRgb,
+          glowRgb,
+          sword.effectKind,
+          tSec
+        );
+      }
+    }
+
+    if (view.plungeFlash && view.plungeFlash > 0.02) {
+      const pp = 1 - view.plungeFlash;
+      const slamY = Math.floor(rows * 0.72);
+      const waveW = cols * (0.18 + pp * 0.48);
+      for (let s = 0; s < 48; s++) {
+        const a = (s / 48) * Math.PI * 2;
+        const sc = Math.round(cols * 0.5 + Math.cos(a) * waveW);
+        const sr = Math.round(slamY + Math.sin(a) * waveW * 0.24);
+        if (sc >= 0 && sr >= 0 && sc < cols && sr < rows) {
+          terminal.setCell(sc, sr, s % 2 === 0 ? 94 : 35, 255, 224, 112, 168, 72, 22, 1);
+        }
+      }
+    }
+
+    if (view.parryFlash && view.parryFlash > 0.02) {
+      const pf = view.parryFlash;
+      const cx = cols * 0.5;
+      const cy = rows * 0.50;
+      const rad = cols * (0.12 + (1 - pf) * 0.26);
+      for (let i = 0; i < 32; i++) {
+        const ang = (i / 32) * Math.PI * 2 + tSec * 6;
+        const pc = Math.round(cx + Math.cos(ang) * rad);
+        const pr = Math.round(cy + Math.sin(ang) * rad * 0.55);
+        if (pc >= 0 && pr >= 0 && pc < cols && pr < rows) {
+          terminal.setCell(pc, pr, 42, 255, 248, 164, 212, 164, 42, 1);
         }
       }
     }
@@ -2408,26 +2343,37 @@ export class WolfensteinAsciiRenderer {
     const bobX = Math.round(Math.sin(tSec * 2.4) * 1.5);
     const bobY = Math.round(Math.cos(tSec * 4.8) * 1.0 + view.headBobOffset * rows * 0.6);
 
-    // Dynamic weapon-swing trajectory matched to combo step
+    // Dynamic weapon-swing trajectory matched to combo step (or Horizontal Parry Guard Stance!)
     let swingShiftX = 0;
     let swingShiftY = 0;
     let bladeAngleTilt = -0.62;
-    if (view.slashProgress > 0) {
+    if (view.parryActive) {
+      swingShiftX = Math.round(-cols * 0.22);
+      swingShiftY = Math.round(-rows * 0.14);
+      bladeAngleTilt = -1.65;
+      // Glowing defensive deflect arc in front of raised katana
+      const arcCx = Math.floor(cols * 0.5);
+      const arcCy = Math.floor(rows * 0.56);
+      for (let a = -12; a <= 12; a++) {
+        const col = arcCx + a * 2;
+        const row = arcCy + Math.round((a * a) * 0.045);
+        if (col >= 0 && row >= 0 && col < cols && row < rows) {
+          terminal.setCell(col, row, 61, 255, 236, 142, 128, 92, 28, 1);
+        }
+      }
+    } else if (view.slashProgress > 0) {
       const p = view.slashProgress;
       const snap = Math.sin(Math.min(1, p * 1.15) * Math.PI);
       const step = view.slashComboStep || 1;
       if (step === 1) {
-        // Raised high-right, then slashes steeply left-down
         swingShiftX = Math.round((0.12 - p * 0.56) * cols * snap);
         swingShiftY = Math.round((-0.12 + p * 0.24) * rows * snap);
         bladeAngleTilt = -0.62 - snap * 0.72;
       } else if (step === 2) {
-        // Low-left rising backhand slash right-up
         swingShiftX = Math.round((-0.44 + p * 0.52) * cols * snap);
         swingShiftY = Math.round((0.14 - p * 0.24) * rows * snap);
         bladeAngleTilt = -0.22 + snap * 0.75;
       } else {
-        // Heavy Iaijutsu cross thrust & sweeping cleave
         swingShiftX = Math.round(-cols * 0.30 * snap);
         swingShiftY = Math.round(-rows * 0.08 * snap);
         bladeAngleTilt = -0.95 * snap - 0.35;
@@ -2436,9 +2382,9 @@ export class WolfensteinAsciiRenderer {
 
     const hiltX = Math.floor(cols * 0.79) + bobX + swingShiftX;
     const hiltY = Math.floor(rows * 0.87) + bobY + swingShiftY;
-    const bladeLen = Math.floor(rows * (swordId === 'mythic' ? 0.50 : 0.46));
+    const bladeLen = Math.floor(rows * (swordId === 'mythic' || swordId === 'surya' ? 0.50 : 0.46));
 
-    // Draw gleaming curved katana blade with distinct Iron / Flame / Ice / Mythic forge styling
+    // Draw gleaming curved katana blade with Iron / Flame / Ice / Surya / Mythic forge styling
     for (let s = 0; s < bladeLen; s++) {
       const f = s / Math.max(1, bladeLen);
       const curve = f * f * 5.2;
@@ -2450,21 +2396,21 @@ export class WolfensteinAsciiRenderer {
         if (col < 0 || by < 0 || col >= cols || by >= rows) continue;
 
         if (w === -2) {
-          // Animated elemental flames / ice crystals / mythic starlight aura rising off blade!
           if (swordId === 'flame' && (s + Math.floor(tSec * 18)) % 2 === 0 && f > 0.12) {
             const flickRow = Math.max(0, by - ((s + Math.floor(tSec * 22)) % 2));
-            terminal.setCell(col, flickRow, 94, 255, 192, 68, 178, 42, 16, 1); // '^' licking flame
+            terminal.setCell(col, flickRow, 94, 255, 192, 68, 178, 42, 16, 1);
           } else if (swordId === 'ice' && (s + Math.floor(tSec * 10)) % 3 === 0 && f > 0.1) {
-            terminal.setCell(col, by, 42, 210, 248, 255, 36, 98, 138, 1); // '*' frost crystal
+            terminal.setCell(col, by, 42, 210, 248, 255, 36, 98, 138, 1);
+          } else if (swordId === 'surya' && (s + Math.floor(tSec * 16)) % 2 === 0 && f > 0.08) {
+            terminal.setCell(col, by, 42, 255, 236, 122, 186, 108, 24, 1);
           } else if (swordId === 'mythic' && (s + Math.floor(tSec * 14)) % 2 === 0 && f > 0.08) {
             const alt = ((s + Math.floor(tSec * 12)) & 1) === 0;
             terminal.setCell(col, by, alt ? 43 : 42, alt ? 255 : 216, alt ? 236 : 162, alt ? 128 : 255, 82, 42, 128, 1);
           }
         } else if (w === -1) {
-          // Glowing cutting-edge aura
-          const showAura = swordId !== 'iron' || (s + Math.floor(tSec * 12)) % 3 === 0;
+          const showAura = swordId !== 'iron' || view.riposteReady || (s + Math.floor(tSec * 12)) % 3 === 0;
           if (showAura) {
-            const auraCh = swordId === 'flame' ? 126 : swordId === 'ice' ? 43 : swordId === 'mythic' ? 42 : 47;
+            const auraCh = swordId === 'flame' ? 126 : swordId === 'ice' ? 43 : swordId === 'surya' ? 64 : swordId === 'mythic' ? 42 : 47;
             terminal.setCell(
               col,
               by,

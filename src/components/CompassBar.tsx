@@ -74,7 +74,7 @@ export const CompassBar: React.FC<CompassBarProps> = ({
     >
       {/* Horizon Compass Tape */}
       <div
-        className="relative w-[312px] sm:w-[368px] h-[34px] border border-[#3d332d] overflow-hidden"
+        className="relative w-[272px] sm:w-[312px] h-[34px] border border-[#3d332d] overflow-hidden"
         style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
       >
         {/* Subtle top-edge horizon rule */}

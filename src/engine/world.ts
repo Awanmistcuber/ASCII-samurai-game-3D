@@ -2,10 +2,11 @@ import {
   HIDDEN_QUESTS,
   PortalPoint,
   REALMS,
-  REALM_ORDER,
   RealmId,
   RelicAltarPoint,
   SWORDS,
+  getNextRealmId,
+  getPrevRealmId,
 } from './realms';
 import { fbm2D, hash2D } from './rng';
 import {
@@ -147,12 +148,15 @@ export class ProceduralWorld {
   }
 
   private generatePortalLocations(): PortalPoint[] {
-    const otherRealms = REALM_ORDER.filter((id) => id !== this.realmId);
+    const nextRealm = getNextRealmId(this.realmId) ?? 'sakura-edo';
+    const prevRealm = getPrevRealmId(this.realmId) ?? 'swarna-mandir';
+    const targets: RealmId[] =
+      prevRealm === nextRealm ? [nextRealm, 'sakura-edo'] : [nextRealm, prevRealm];
     const offsets: Array<[number, number]> = [
-      [5, -3], // Right beside the northern courtyard flank (immediately visible!)
-      [5, 3], // Right beside the southern courtyard flank (immediately visible!)
+      [5, -3], // Northern courtyard flank (Next Campaign Realm)
+      [5, 3], // Southern courtyard flank (Previous / Hub Realm)
     ];
-    return otherRealms.map((targetId, idx) => {
+    return targets.map((targetId, idx) => {
       const [ox, oy] = offsets[idx] ?? [5, -3];
       const def = REALMS[targetId];
       return {
@@ -172,12 +176,23 @@ export class ProceduralWorld {
       'quest-flame-sword': [this.spawnX + 14, this.spawnY - 12],
       'quest-shogun-shield': [this.spawnX + 46, this.spawnY + 34],
       'quest-ice-sword': [this.spawnX + 17, this.spawnY - 13],
+      'quest-haunted-seal': [this.spawnX - 18, this.spawnY - 14],
+      'quest-ruins-aegis': [this.spawnX + 18, this.spawnY + 15],
+      'quest-sea-compass': [this.spawnX + 20, this.spawnY - 11],
       'quest-mythic-sword': [this.spawnX + 19, this.spawnY + 12],
+      'quest-surya-blade': [this.spawnX + 16, this.spawnY - 14],
+      'quest-kailash-blessing': [this.spawnX - 17, this.spawnY + 14],
+      'quest-armada-crown': [this.spawnX + 21, this.spawnY + 13],
+      'quest-celestial-oath': [this.spawnX + 15, this.spawnY - 15],
     };
     return realmQuests.map((q) => {
       const [rx, ry] = coordsByQuest[q.id] ?? [this.spawnX + 16, this.spawnY - 12];
       const rgb: [number, number, number] =
-        q.rewardSwordId ? SWORDS[q.rewardSwordId].coreRgb : [245, 206, 116];
+        q.rewardSwordId
+          ? SWORDS[q.rewardSwordId].coreRgb
+          : q.rewardKind === 'shield'
+            ? [245, 206, 116]
+            : REALMS[this.realmId].portalColorRgb;
       return {
         id: q.id,
         title: q.title,
@@ -307,6 +322,18 @@ export class ProceduralWorld {
 
     const baseX = cx * CHUNK_SIZE;
     const baseY = cy * CHUNK_SIZE;
+    const theme = REALMS[this.realmId].visualTheme;
+    const isSeaRealm = theme === 'sea' || theme === 'wreck';
+    const isRuinsRealm = theme === 'ruins';
+    const isHauntedRealm = theme === 'haunted';
+    const isIndiaRealm = theme === 'india-temple' || theme === 'india-divine';
+    const lanternRgb: [number, number, number] = isHauntedRealm
+      ? [116, 238, 212]
+      : isIndiaRealm
+        ? [255, 192, 72]
+        : isSeaRealm
+          ? [124, 212, 248]
+          : [255, 196, 118];
 
     for (let ly = 0; ly < CHUNK_SIZE; ly++) {
       const wy = baseY + ly;
@@ -317,7 +344,7 @@ export class ProceduralWorld {
         const variant = Math.floor(hash2D(wx, wy, this.seed + 77) * 16) & 0x0f;
         biomes[idx] = (variant << 4) | (biome & 0x0f);
 
-        // World boundary mountain rim
+        // World boundary mountain rim (or open ocean cliff)
         if (wx <= 2 || wy <= 2 || wx >= WORLD_WIDTH - 3 || wy >= WORLD_HEIGHT - 3) {
           tiles[idx] = TileType.RockWall;
           continue;
@@ -359,59 +386,73 @@ export class ProceduralWorld {
           continue;
         }
 
-        // Guaranteed open Edo Courtyard Plaza at spawn framed by authentic 3D castle walls,
-        // wide eastern gateway, stone lanterns, flanking bamboo clusters, and sakura trees
+        // Guaranteed open Courtyard / Flagship Deck / Temple Mandapa at spawn
         const sdxSpawn = wx - this.spawnX;
         const sdySpawn = wy - this.spawnY;
         const spawnDist = Math.hypot(sdxSpawn, sdySpawn);
         if (Math.abs(sdxSpawn) <= 8 && Math.abs(sdySpawn) <= 8) {
-          // Outer Edo Shikkui castle wall enclosure with wide 5-tile open gates on East, North, South, West
           if (
             (Math.abs(sdxSpawn) === 8 || Math.abs(sdySpawn) === 8) &&
             Math.abs(sdxSpawn) > 2 &&
             Math.abs(sdySpawn) > 2
           ) {
-            tiles[idx] = TileType.ShrineWall;
+            // Crumbled wall gaps in Abandoned Ruins & Wreck realms
+            const crumbled = (isRuinsRealm || theme === 'wreck') && hash2D(wx, wy, this.seed + 991) > 0.68;
+            tiles[idx] = crumbled ? TileType.StoneFloor : TileType.ShrineWall;
           } else if (
             (Math.abs(sdxSpawn) === 5 && Math.abs(sdySpawn) === 4) ||
             (sdxSpawn === 7 && Math.abs(sdySpawn) === 3)
           ) {
             tiles[idx] = TileType.Lantern;
-            lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 10, r: 255, g: 196, b: 118, intensity: 1.15, flicker: 0.14 });
+            lights.push({
+              x: wx + 0.5,
+              y: wy + 0.5,
+              radius: 10.5,
+              r: lanternRgb[0],
+              g: lanternRgb[1],
+              b: lanternRgb[2],
+              intensity: 1.2,
+              flicker: 0.14,
+            });
           } else if (
-            (sdxSpawn === 4 && sdySpawn === -5) ||
-            (sdxSpawn === 6 && sdySpawn === -5) ||
-            (sdxSpawn === 5 && sdySpawn === 6) ||
-            (sdxSpawn === -4 && sdySpawn === -5)
+            !isSeaRealm &&
+            ((sdxSpawn === 4 && sdySpawn === -5) ||
+              (sdxSpawn === 6 && sdySpawn === -5) ||
+              (sdxSpawn === 5 && sdySpawn === 6) ||
+              (sdxSpawn === -4 && sdySpawn === -5))
           ) {
-            tiles[idx] = TileType.Bamboo;
+            tiles[idx] = isIndiaRealm ? TileType.Brazier : TileType.Bamboo;
+            if (isIndiaRealm) {
+              lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 9.5, r: 255, g: 168, b: 64, intensity: 1.15, flicker: 0.2 });
+            }
           } else if (
-            (sdxSpawn === 4 && sdySpawn === 5) ||
-            (sdxSpawn === -5 && sdySpawn === 5) ||
-            (sdxSpawn === 6 && sdySpawn === 6)
+            !isSeaRealm &&
+            ((sdxSpawn === 4 && sdySpawn === 5) ||
+              (sdxSpawn === -5 && sdySpawn === 5) ||
+              (sdxSpawn === 6 && sdySpawn === 6))
           ) {
             tiles[idx] = TileType.SakuraTree;
           } else if (spawnDist <= 4.5) {
             tiles[idx] = TileType.StoneFloor;
           } else {
-            tiles[idx] = TileType.StoneRoad;
+            tiles[idx] = isSeaRealm ? TileType.Bridge : TileType.StoneRoad;
           }
           continue;
         }
 
-        // Keep 3x3 stone clearing around each hidden Relic Altar so it's never buried in a tree/wall
+        // Keep 3x3 clearing around each hidden Relic Altar so it's never buried in walls/ocean
         let nearRelic = false;
         for (let r = 0; r < this.relicAltars.length; r++) {
           const al = this.relicAltars[r];
           if (Math.abs(wx - al.x) <= 2 && Math.abs(wy - al.y) <= 2) {
-            tiles[idx] = TileType.StoneFloor;
+            tiles[idx] = isSeaRealm ? TileType.Bridge : TileType.StoneFloor;
             nearRelic = true;
             break;
           }
         }
         if (nearRelic) continue;
 
-        // Shrine courtyard layout
+        // Shrine courtyard / Docked Ghost Ship / Sanctum layout
         let nearShrine = false;
         for (let s = 0; s < this.shrines.length; s++) {
           const sh = this.shrines[s];
@@ -425,9 +466,9 @@ export class ProceduralWorld {
                 x: wx + 0.5,
                 y: wy + 0.5,
                 radius: 13,
-                r: sh.attuned ? 110 : 255,
-                g: sh.attuned ? 240 : 120,
-                b: sh.attuned ? 220 : 95,
+                r: sh.attuned ? 110 : isIndiaRealm ? 255 : 255,
+                g: sh.attuned ? 240 : isIndiaRealm ? 196 : 120,
+                b: sh.attuned ? 220 : isIndiaRealm ? 76 : 95,
                 intensity: 1.25,
                 flicker: 0.12,
               });
@@ -441,9 +482,10 @@ export class ProceduralWorld {
               Math.abs(sdx) > 1 &&
               Math.abs(sdy) > 1
             ) {
-              tiles[idx] = TileType.ShrineWall;
+              const broken = (isRuinsRealm || theme === 'wreck') && hash2D(wx, wy, this.seed + 773) > 0.65;
+              tiles[idx] = broken ? TileType.StoneFloor : TileType.ShrineWall;
             } else {
-              tiles[idx] = TileType.StoneFloor;
+              tiles[idx] = isSeaRealm ? TileType.StoneFloor : TileType.StoneFloor;
             }
             break;
           }
@@ -461,6 +503,40 @@ export class ProceduralWorld {
         }
 
         const roadDist = this.distanceToRoad(wx, wy);
+
+        // Sea & Ghost Ships / Sunken Armada: expansive ocean with timber warships & gangplank walkways!
+        if (isSeaRealm) {
+          if (roadDist < 2.2) {
+            tiles[idx] = TileType.Bridge;
+            continue;
+          }
+          if (roadDist >= 2.2 && roadDist < 3.0 && hash2D(wx, wy, this.seed + 404) > 0.955) {
+            tiles[idx] = TileType.Lantern;
+            lights.push({
+              x: wx + 0.5,
+              y: wy + 0.5,
+              radius: 9.0,
+              r: lanternRgb[0],
+              g: lanternRgb[1],
+              b: lanternRgb[2],
+              intensity: 1.0,
+              flicker: 0.16,
+            });
+            continue;
+          }
+          // Procedural floating ghost warships & timber wreck decks scattered across the sea
+          const shipNoise = fbm2D(wx * 0.055, wy * 0.055, this.seed + 313, 2);
+          if (shipNoise > 0.72) {
+            const edge = shipNoise < 0.755 && hash2D(wx, wy, this.seed + 521) > 0.48;
+            tiles[idx] = edge ? TileType.ShrineWall : TileType.StoneFloor;
+          } else if (shipNoise > 0.67) {
+            tiles[idx] = TileType.Bridge;
+          } else {
+            tiles[idx] = TileType.Water;
+          }
+          continue;
+        }
+
         const river = this.isRiverAt(wx, wy);
 
         if (river) {
@@ -477,10 +553,20 @@ export class ProceduralWorld {
           continue;
         }
 
-        // Occasional roadside stone lanterns for atmospheric pools of light
-        if (roadDist >= 2.2 && roadDist < 3.1 && hash2D(wx, wy, this.seed + 404) > 0.968) {
+        // Occasional roadside lanterns for atmospheric pools of light
+        const lanternThresh = isHauntedRealm || isIndiaRealm ? 0.955 : 0.968;
+        if (roadDist >= 2.2 && roadDist < 3.1 && hash2D(wx, wy, this.seed + 404) > lanternThresh) {
           tiles[idx] = TileType.Lantern;
-          lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 8.5, r: 255, g: 194, b: 112, intensity: 0.95, flicker: 0.16 });
+          lights.push({
+            x: wx + 0.5,
+            y: wy + 0.5,
+            radius: 8.8,
+            r: lanternRgb[0],
+            g: lanternRgb[1],
+            b: lanternRgb[2],
+            intensity: 1.0,
+            flicker: 0.16,
+          });
           continue;
         }
 
@@ -863,6 +949,22 @@ export class ProceduralWorld {
           }
 
           const roadDist = this.distanceToRoad(wx, wy);
+          const visualTheme = REALMS[this.realmId].visualTheme;
+          if (visualTheme === 'sea' || visualTheme === 'wreck') {
+            if (roadDist < 2.4) {
+              terrain[rowOff + col] = AtlasTerrain.Bridge;
+            } else {
+              const shipNoise = fbm2D(wx * 0.055, wy * 0.055, this.seed + 313, 2);
+              terrain[rowOff + col] =
+                shipNoise > 0.72
+                  ? AtlasTerrain.CastleWall
+                  : shipNoise > 0.67
+                    ? AtlasTerrain.Bridge
+                    : AtlasTerrain.Water;
+            }
+            continue;
+          }
+
           const river =
             this.isRiverAt(wx, wy) ||
             this.isRiverAt(wx - 1, wy) ||

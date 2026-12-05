@@ -1,4 +1,12 @@
 import {
+  HIDDEN_QUESTS,
+  HiddenQuestId,
+  REALM_ORDER,
+  RealmId,
+  SWORD_ORDER,
+  SwordId,
+} from './realms';
+import {
   BIOME_NAMES,
   BiomeId,
   DEFAULT_SETTINGS,
@@ -70,8 +78,8 @@ export function validateSaveData(raw: unknown): SaveGameData | null {
       exploredChunks: Array.isArray(world.exploredChunks)
         ? world.exploredChunks.map(Number).filter(Number.isFinite)
         : [],
-      realmId: ['sakura-edo', 'frost-peaks', 'shadow-citadel'].includes(String(world.realmId))
-        ? (world.realmId as 'sakura-edo' | 'frost-peaks' | 'shadow-citadel')
+      realmId: REALM_ORDER.includes(String(world.realmId) as RealmId)
+        ? (world.realmId as RealmId)
         : 'sakura-edo',
       weather: ['clear', 'rain', 'snow', 'fog'].includes(String(world.weather))
         ? (world.weather as 'clear' | 'rain' | 'snow' | 'fog')
@@ -80,26 +88,17 @@ export function validateSaveData(raw: unknown): SaveGameData | null {
     armory: (() => {
       const a = obj.armory as Record<string, unknown> | undefined;
       if (!a || typeof a !== 'object') return undefined;
-      const validSwords = ['iron', 'flame', 'ice', 'mythic'];
-      const unlocked: Array<'iron' | 'flame' | 'ice' | 'mythic'> = Array.isArray(a.unlockedSwords)
-        ? a.unlockedSwords.filter((s): s is 'iron' | 'flame' | 'ice' | 'mythic' =>
-            validSwords.includes(String(s))
-          )
+      const unlocked: SwordId[] = Array.isArray(a.unlockedSwords)
+        ? a.unlockedSwords.filter((s): s is SwordId => SWORD_ORDER.includes(String(s) as SwordId))
         : ['iron'];
       if (!unlocked.includes('iron')) unlocked.unshift('iron');
-      const eq = validSwords.includes(String(a.equippedSword))
-        ? (a.equippedSword as 'iron' | 'flame' | 'ice' | 'mythic')
+      const eq: SwordId = SWORD_ORDER.includes(String(a.equippedSword) as SwordId)
+        ? (a.equippedSword as SwordId)
         : 'iron';
-      const validQuests = [
-        'quest-flame-sword',
-        'quest-ice-sword',
-        'quest-shogun-shield',
-        'quest-mythic-sword',
-      ];
-      const completed = Array.isArray(a.completedQuests)
-        ? a.completedQuests.filter(
-            (q): q is 'quest-flame-sword' | 'quest-ice-sword' | 'quest-shogun-shield' | 'quest-mythic-sword' =>
-              validQuests.includes(String(q))
+      const validQuestIds = HIDDEN_QUESTS.map((q) => q.id);
+      const completed: HiddenQuestId[] = Array.isArray(a.completedQuests)
+        ? a.completedQuests.filter((q): q is HiddenQuestId =>
+            validQuestIds.includes(String(q) as HiddenQuestId)
           )
         : [];
       return {
@@ -108,6 +107,38 @@ export function validateSaveData(raw: unknown): SaveGameData | null {
         shieldUnlocked: Boolean(a.shieldUnlocked),
         shieldActive: Boolean(a.shieldActive && a.shieldUnlocked),
         completedQuests: completed,
+      };
+    })(),
+    campaign: (() => {
+      const c = obj.campaign as Record<string, unknown> | undefined;
+      if (!c || typeof c !== 'object') return undefined;
+      const unlockedRealms: RealmId[] = Array.isArray(c.unlockedRealms)
+        ? c.unlockedRealms.filter((r): r is RealmId => REALM_ORDER.includes(String(r) as RealmId))
+        : ['sakura-edo'];
+      if (!unlockedRealms.includes('sakura-edo')) unlockedRealms.unshift('sakura-edo');
+      const completedRealms: RealmId[] = Array.isArray(c.completedRealms)
+        ? c.completedRealms.filter((r): r is RealmId => REALM_ORDER.includes(String(r) as RealmId))
+        : [];
+      const rawStats = (c.realmStats && typeof c.realmStats === 'object'
+        ? c.realmStats
+        : {}) as Record<string, unknown>;
+      const realmStats: Partial<
+        Record<RealmId, { shrinesPurified: number; kills: number; questClaimed: boolean }>
+      > = {};
+      for (const rId of REALM_ORDER) {
+        const entry = rawStats[rId] as Record<string, unknown> | undefined;
+        if (entry && typeof entry === 'object') {
+          realmStats[rId] = {
+            shrinesPurified: Math.max(0, Number(entry.shrinesPurified ?? 0)),
+            kills: Math.max(0, Number(entry.kills ?? 0)),
+            questClaimed: Boolean(entry.questClaimed),
+          };
+        }
+      }
+      return {
+        unlockedRealms,
+        completedRealms,
+        realmStats,
       };
     })(),
     stats: {

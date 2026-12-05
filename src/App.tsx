@@ -43,6 +43,14 @@ const INITIAL_HUD: HudSnapshot = {
   bestScore: loadBestScore(),
   realmId: 'sakura-edo',
   realmName: 'Sakura Edo Valley',
+  realmIndex: 1,
+  totalRealms: 10,
+  unlockedRealms: ['sakura-edo'],
+  completedRealms: [],
+  realmKills: 0,
+  realmRequiredKills: 4,
+  realmRequiredShrines: 1,
+  realmQuestClaimed: false,
   weather: 'clear',
   weatherLabel: 'Clear',
   equippedSword: 'iron',
@@ -51,6 +59,12 @@ const INITIAL_HUD: HudSnapshot = {
   shieldActive: false,
   completedQuests: [],
   armoryOpen: false,
+  parryCooldown: 0,
+  parryActive: false,
+  riposteReady: false,
+  cycloneCooldown: 0,
+  bladeWaveCooldown: 0,
+  plungeCooldown: 0,
   biome: 0,
   biomeName: 'Sakura Vale',
   timeOfDayLabel: 'Twilight',
@@ -206,6 +220,22 @@ export default function App() {
     engineRef.current?.warpToRealm(realmId);
   }, []);
 
+  const handleTriggerParry = useCallback(() => {
+    engineRef.current?.triggerPerfectParry();
+  }, []);
+
+  const handleTriggerCyclone = useCallback(() => {
+    engineRef.current?.triggerCycloneSlash();
+  }, []);
+
+  const handleTriggerBladeWave = useCallback(() => {
+    engineRef.current?.triggerBladeWave();
+  }, []);
+
+  const handleTriggerPlunge = useCallback(() => {
+    engineRef.current?.triggerSkyPlunge();
+  }, []);
+
   const handleTogglePause = useCallback(() => {
     refreshSlots();
     engineRef.current?.togglePause();
@@ -259,14 +289,22 @@ export default function App() {
           onCycleWeather={handleCycleWeather}
           onCycleSword={handleCycleSword}
           onToggleShield={handleToggleShield}
+          onTriggerParry={handleTriggerParry}
+          onTriggerCyclone={handleTriggerCyclone}
+          onTriggerBladeWave={handleTriggerBladeWave}
+          onTriggerPlunge={handleTriggerPlunge}
           onTogglePause={handleTogglePause}
         />
       )}
 
-      {/* Samurai Armory & Hidden Quests Modal */}
+      {/* Samurai Armory, 10 Realms Campaign & Hidden Quests Modal */}
       {hud.phase === 'playing' && hud.armoryOpen && (
         <ArmoryModal
           realmId={hud.realmId}
+          unlockedRealms={hud.unlockedRealms}
+          completedRealms={hud.completedRealms}
+          realmKills={hud.realmKills}
+          shrinesAttuned={hud.shrinesAttuned}
           equippedSword={hud.equippedSword}
           unlockedSwords={hud.unlockedSwords}
           shieldUnlocked={hud.shieldUnlocked}
