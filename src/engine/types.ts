@@ -252,6 +252,8 @@ export interface Projectile {
   g: number;
   b: number;
   piercing?: boolean;
+  sourceName?: string;
+  sourceArchetype?: EnemyArchetype;
 }
 
 export interface LightSource {
@@ -347,6 +349,13 @@ export interface SaveGameData {
   };
 }
 
+export interface DefeatCause {
+  kind: 'enemy' | 'hazard' | 'unknown';
+  name: string;
+  detail: string;
+  archetype?: EnemyArchetype;
+}
+
 export interface RunOutcomeSnapshot {
   victory: boolean;
   score: number;
@@ -359,6 +368,9 @@ export interface RunOutcomeSnapshot {
   playTime: number;
   seed: number;
   biomeName: string;
+  realmName: string;
+  realmIndex: number;
+  defeatCause: DefeatCause | null;
 }
 
 export interface HudSnapshot {

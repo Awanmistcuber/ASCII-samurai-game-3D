@@ -3,6 +3,7 @@ import {
   computeAttackDamage,
   computeFightingSkillDamage,
   createEnemy,
+  resolveDefeatCause,
   resolveElementalReaction,
   resolvePerfectParry,
   stepEnemyBehavior,
@@ -63,6 +64,7 @@ import { AsciiTerminalBuffer } from './terminalBuffer';
 import {
   BIOME_NAMES,
   BiomeId,
+  DefeatCause,
   ElementType,
   EnemyArchetype,
   EnemyEntity,
@@ -105,6 +107,7 @@ export class SamuraiGameEngine {
   private worldMapOpen = false;
   private armoryOpen = false;
   private outcome: RunOutcomeSnapshot | null = null;
+  private lastDamageSource: DefeatCause | null = null;
 
   // Dynamic Weather, 10-Realm Unlock Campaign, Armory & New Fighting Skills
   private weatherState: WeatherState = createWeatherState('clear');
@@ -387,6 +390,46 @@ export class SamuraiGameEngine {
       this.emitHud();
     }
 
+    if (params.get('gameover') === '1') {
+      if (this.phase === 'title') {
+        this.startNewGame(this.world.baseSeed, initialRealm);
+      }
+      const causeParam = params.get('cause');
+      this.enemiesDefeated = 14;
+      this.reactionsTriggered = 5;
+      this.playTime = 278;
+      this.playerLevel = 4;
+      this.score = 3420;
+      this.world.shrines.slice(0, 3).forEach((s) => this.world.markShrineAttuned(s.id));
+      if (causeParam === 'victory') {
+        this.world.shrines.forEach((s) => this.world.markShrineAttuned(s.id));
+        this.lastDamageSource = null;
+        this.finalizeOutcome(true);
+      } else if (causeParam === 'croc') {
+        this.lastDamageSource = {
+          kind: 'hazard',
+          name: 'Kamo River Crocodile',
+          detail: 'Leaping Ambush Jaws',
+        };
+        this.finalizeOutcome(false);
+      } else if (causeParam === 'lava') {
+        this.lastDamageSource = {
+          kind: 'hazard',
+          name: 'Volcanic Lava Rift',
+          detail: 'Molten Caldera Burn',
+        };
+        this.finalizeOutcome(false);
+      } else {
+        this.lastDamageSource = {
+          kind: 'enemy',
+          name: 'Royal Bengal Tiger',
+          detail: 'Lethal Strike',
+          archetype: 'bengal-tiger',
+        };
+        this.finalizeOutcome(false);
+      }
+    }
+
     this.lastTimestamp = performance.now();
     this.loop(this.lastTimestamp);
   }
@@ -532,6 +575,7 @@ export class SamuraiGameEngine {
     this.pendingDefeat = false;
     this.defeatDelayTimer = 0;
     this.outcome = null;
+    this.lastDamageSource = null;
 
     this.timeOfDay = REALMS[realmId].defaultTimeOfDay;
     this.score = 0;
@@ -644,6 +688,7 @@ export class SamuraiGameEngine {
 
     this.pendingDefeat = false;
     this.outcome = null;
+    this.lastDamageSource = null;
     this.clearPools();
     this.enemies = [];
     this.spawnInitialEncounters();
@@ -1401,7 +1446,11 @@ export class SamuraiGameEngine {
     }
 
     if (this.world.getTile(this.playerX, this.playerY) === TileType.LavaRift && this.invulnTimer <= 0) {
-      this.damagePlayer(10, 0, 0);
+      this.damagePlayer(10, 0, 0, {
+        kind: 'hazard',
+        name: 'Volcanic Lava Rift',
+        detail: 'Molten Caldera Burn',
+      });
     }
   }
 
@@ -1914,7 +1963,12 @@ export class SamuraiGameEngine {
     }
   }
 
-  private damagePlayer(amount: number, knockX: number, knockY: number): void {
+  private damagePlayer(
+    amount: number,
+    knockX: number,
+    knockY: number,
+    source?: DefeatCause
+  ): void {
     if (this.invulnTimer > 0 || this.pendingDefeat) return;
 
     // Perfect Parry Deflection: negates 100% damage, grants Ki/Stamina, staggers nearby foes & primes Riposte!
@@ -1940,6 +1994,10 @@ export class SamuraiGameEngine {
       }
       this.emitHud();
       return;
+    }
+
+    if (source) {
+      this.lastDamageSource = source;
     }
 
     const { finalDamage, blocked } = applyShieldMitigation(amount, this.armory);
@@ -2005,7 +2063,12 @@ export class SamuraiGameEngine {
         const dx = this.playerX - enemy.x;
         const dy = this.playerY - enemy.y;
         const d = Math.hypot(dx, dy) || 1;
-        this.damagePlayer(ev.meleeHitDamage, dx / d, dy / d);
+        this.damagePlayer(ev.meleeHitDamage, dx / d, dy / d, {
+          kind: 'enemy',
+          name: enemy.name,
+          detail: ev.slamAoeRadius > 0 ? 'Crushing Ground Slam' : 'Lethal Strike',
+          archetype: enemy.archetype,
+        });
       }
       if (ev.fireProjectile) {
         const dx = this.playerX - enemy.x;
@@ -2024,7 +2087,10 @@ export class SamuraiGameEngine {
           111,
           prgb[0],
           prgb[1],
-          prgb[2]
+          prgb[2],
+          false,
+          enemy.name,
+          enemy.archetype
         );
       }
 
@@ -2116,7 +2182,11 @@ export class SamuraiGameEngine {
           color: '#fb7185',
           timer: 1.35,
         };
-        this.damagePlayer(ev.biteDamage, ev.biteKnockX * 1.15, ev.biteKnockY * 1.15);
+        this.damagePlayer(ev.biteDamage, ev.biteKnockX * 1.15, ev.biteKnockY * 1.15, {
+          kind: 'hazard',
+          name: 'Kamo River Crocodile',
+          detail: 'Leaping Ambush Jaws',
+        });
       }
     }
   }
@@ -2313,6 +2383,7 @@ export class SamuraiGameEngine {
       this.bestScore = this.score;
       saveBestScore(this.bestScore);
     }
+    const realmDef = REALMS[this.world.realmId];
     this.outcome = {
       victory,
       score: this.score,
@@ -2325,6 +2396,9 @@ export class SamuraiGameEngine {
       playTime: Math.round(this.playTime),
       seed: this.world.seed,
       biomeName: this.world.getBiomeNameAt(this.playerX, this.playerY),
+      realmName: realmDef.name,
+      realmIndex: realmDef.index,
+      defeatCause: resolveDefeatCause(victory, this.lastDamageSource),
     };
     this.setPhase('gameover');
   }
@@ -2342,7 +2416,9 @@ export class SamuraiGameEngine {
     r: number,
     g: number,
     b: number,
-    piercing = false
+    piercing = false,
+    sourceName?: string,
+    sourceArchetype?: EnemyArchetype
   ): void {
     for (let i = 0; i < this.projectiles.length; i++) {
       const p = this.projectiles[i];
@@ -2362,6 +2438,8 @@ export class SamuraiGameEngine {
         p.g = g;
         p.b = b;
         p.piercing = piercing;
+        p.sourceName = sourceName;
+        p.sourceArchetype = sourceArchetype;
         return;
       }
     }
@@ -2412,7 +2490,12 @@ export class SamuraiGameEngine {
             continue;
           }
           const d = Math.hypot(p.vx, p.vy) || 1;
-          this.damagePlayer(p.damage, p.vx / d, p.vy / d);
+          this.damagePlayer(p.damage, p.vx / d, p.vy / d, {
+            kind: 'enemy',
+            name: p.sourceName ?? 'Spirit Projectile',
+            detail: 'Arcane Spirit Volley',
+            archetype: p.sourceArchetype,
+          });
           p.active = false;
         }
       }

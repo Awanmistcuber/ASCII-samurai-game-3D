@@ -24,6 +24,8 @@ import {
   computeAttackDamage,
   computeFightingSkillDamage,
   createEnemy,
+  formatRunDuration,
+  resolveDefeatCause,
   resolveElementalReaction,
   resolvePerfectParry,
   stepEnemyBehavior,
@@ -618,4 +620,47 @@ test('new samurai fighting skills compute damage scaling and Perfect Parry negat
   assert.equal(missed.finalDamage, 42);
   assert.equal(missed.kiGain, 0);
   assert.equal(missed.riposteDuration, 0);
+});
+
+test('Final Stats run duration formatting and defeat cause attribution work for enemies, hazards, and victories', () => {
+  assert.equal(formatRunDuration(0), '0:00');
+  assert.equal(formatRunDuration(65), '1:05');
+  assert.equal(formatRunDuration(278), '4:38');
+  assert.equal(formatRunDuration(3725), '1:02:05');
+  assert.equal(formatRunDuration(-12), '0:00');
+
+  const enemyCause = resolveDefeatCause(false, {
+    kind: 'enemy',
+    name: 'Royal Bengal Tiger',
+    detail: 'Lethal Strike',
+    archetype: 'bengal-tiger',
+  });
+  assert.deepEqual(enemyCause, {
+    kind: 'enemy',
+    name: 'Royal Bengal Tiger',
+    detail: 'Lethal Strike',
+    archetype: 'bengal-tiger',
+  });
+
+  const hazardCause = resolveDefeatCause(false, {
+    kind: 'hazard',
+    name: 'Kamo River Crocodile',
+    detail: 'Leaping Ambush Jaws',
+  });
+  assert.equal(hazardCause?.kind, 'hazard');
+  assert.equal(hazardCause?.name, 'Kamo River Crocodile');
+
+  const fallback = resolveDefeatCause(false, null);
+  assert.equal(fallback?.kind, 'unknown');
+  assert.equal(fallback?.name, 'Cursed Forces');
+
+  // Victory clears defeat cause
+  assert.equal(
+    resolveDefeatCause(true, {
+      kind: 'hazard',
+      name: 'Volcanic Lava Rift',
+      detail: 'Molten Caldera Burn',
+    }),
+    null
+  );
 });

@@ -1,4 +1,5 @@
 import {
+  DefeatCause,
   ElementType,
   EnemyArchetype,
   EnemyEntity,
@@ -127,6 +128,30 @@ export function resolvePerfectParry(
 
 export function xpRequiredForLevel(level: number): number {
   return Math.round(70 + (level - 1) * 45 + Math.pow(level - 1, 1.35) * 18);
+}
+
+export function formatRunDuration(totalSec: number): string {
+  const safe = Math.max(0, Math.floor(Number.isFinite(totalSec) ? totalSec : 0));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  if (hrs > 0) {
+    return `${hrs}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  }
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+export function resolveDefeatCause(
+  victory: boolean,
+  lastDamageSource: DefeatCause | null
+): DefeatCause | null {
+  if (victory) return null;
+  if (lastDamageSource) return { ...lastDamageSource };
+  return {
+    kind: 'unknown',
+    name: 'Cursed Forces',
+    detail: 'Overwhelmed in Combat',
+  };
 }
 
 export type EnemyPolicy = 'chaser' | 'charger' | 'kiter' | 'heavy';
