@@ -1,5 +1,7 @@
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
+export type CameraViewMode = 'first-person' | 'isometric';
+
 export type ElementType = 'kaze' | 'hi' | 'rai';
 
 export type BiomeId = 0 | 1 | 2 | 3 | 4;
@@ -421,7 +423,9 @@ export interface HudSnapshot {
   timeOfDayLabel: string;
   playerX: number;
   playerY: number;
+  playerZ: number;
   playerAngle: number;
+  viewMode: CameraViewMode;
   compassDegrees: number;
   compassCardinal: string;
   shrineBearings: Array<{

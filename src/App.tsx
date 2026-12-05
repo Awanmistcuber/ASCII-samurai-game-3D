@@ -70,7 +70,9 @@ const INITIAL_HUD: HudSnapshot = {
   timeOfDayLabel: 'Twilight',
   playerX: 128,
   playerY: 128,
+  playerZ: 0,
   playerAngle: -0.22,
+  viewMode: 'first-person',
   compassDegrees: 77,
   compassCardinal: 'E',
   shrineBearings: [],
@@ -236,6 +238,10 @@ export default function App() {
     engineRef.current?.triggerSkyPlunge();
   }, []);
 
+  const handleToggleViewMode = useCallback(() => {
+    engineRef.current?.toggleViewMode();
+  }, []);
+
   const handleTogglePause = useCallback(() => {
     refreshSlots();
     engineRef.current?.togglePause();
@@ -293,6 +299,7 @@ export default function App() {
           onTriggerCyclone={handleTriggerCyclone}
           onTriggerBladeWave={handleTriggerBladeWave}
           onTriggerPlunge={handleTriggerPlunge}
+          onToggleViewMode={handleToggleViewMode}
           onTogglePause={handleTogglePause}
         />
       )}

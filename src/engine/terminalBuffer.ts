@@ -219,6 +219,10 @@ export class AsciiTerminalBuffer {
     this.forceFullRedraw = true;
   }
 
+  public getOffscreenCanvas(): HTMLCanvasElement | null {
+    return this.offCanvas;
+  }
+
   private packThemeAbgr(r: number, g: number, b: number): number {
     const theme = TERMINAL_THEMES[this.themeId];
     let tr: number;

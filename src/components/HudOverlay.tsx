@@ -17,6 +17,7 @@ interface HudOverlayProps {
   onTriggerCyclone: () => void;
   onTriggerBladeWave: () => void;
   onTriggerPlunge: () => void;
+  onToggleViewMode: () => void;
   onTogglePause: () => void;
 }
 
@@ -35,6 +36,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onTriggerCyclone,
   onTriggerBladeWave,
   onTriggerPlunge,
+  onToggleViewMode,
   onTogglePause,
 }) => {
   const activeSword = SWORDS[hud.equippedSword];
@@ -60,27 +62,30 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         />
       )}
 
-      {/* First-person 3D Center Reticle */}
-      <div
-        aria-hidden="true"
-        className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none opacity-80"
-      >
-        <svg viewBox="0 0 24 24" className="w-5 h-5">
-          <line x1="12" y1="4" x2="12" y2="9" stroke={activeCfg.colorHex} strokeWidth="1.5" />
-          <line x1="12" y1="15" x2="12" y2="20" stroke={activeCfg.colorHex} strokeWidth="1.5" />
-          <line x1="4" y1="12" x2="9" y2="12" stroke={activeCfg.colorHex} strokeWidth="1.5" />
-          <line x1="15" y1="12" x2="20" y2="12" stroke={activeCfg.colorHex} strokeWidth="1.5" />
-          <circle cx="12" cy="12" r="1.2" fill="#f7efe0" />
-        </svg>
-      </div>
+      {/* First-person 3D Center Reticle (hidden in 2.5D Isometric so crisp hero is unobstructed) */}
+      {hud.viewMode === 'first-person' && (
+        <div
+          aria-hidden="true"
+          className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none opacity-80"
+        >
+          <svg viewBox="0 0 24 24" className="w-5 h-5">
+            <line x1="12" y1="4" x2="12" y2="9" stroke={activeCfg.colorHex} strokeWidth="1.5" />
+            <line x1="12" y1="15" x2="12" y2="20" stroke={activeCfg.colorHex} strokeWidth="1.5" />
+            <line x1="4" y1="12" x2="9" y2="12" stroke={activeCfg.colorHex} strokeWidth="1.5" />
+            <line x1="15" y1="12" x2="20" y2="12" stroke={activeCfg.colorHex} strokeWidth="1.5" />
+            <circle cx="12" cy="12" r="1.2" fill="#f7efe0" />
+          </svg>
+        </div>
+      )}
 
       {/* Top Perimeter Clusters */}
       <div className="flex items-start justify-between gap-4">
-        {/* Top-Left: Samurai Vitality, Stamina, Ki & Level */}
-        <div
-          className="px-3.5 py-2.5 border border-[#3d332d] min-w-[238px]"
-          style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
-        >
+        {/* Top-Left: Samurai Vitality, Stamina, Ki & Camera Perspective Mode Badge */}
+        <div className="flex flex-col items-start gap-1.5">
+          <div
+            className="px-3.5 py-2.5 border border-[#3d332d] min-w-[238px]"
+            style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
+          >
           <div className="flex items-baseline justify-between mb-1.5">
             <div className="flex items-center gap-2">
               <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
@@ -146,6 +151,44 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </div>
             </div>
           </div>
+          </div>
+
+          {/* Real-Time Perspective Mode Indicator & Clickable Toggle [T] */}
+          <button
+            type="button"
+            tabIndex={-1}
+            data-testid="camera-mode-badge"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleViewMode();
+            }}
+            title="Toggle First-Person 3D Raycast / Isometric 2.5D Hybrid [T]"
+            className="pointer-events-auto px-3 py-1 border font-terminal text-[11px] flex items-center gap-2 cursor-pointer transition-colors"
+            style={{
+              backgroundColor:
+                hud.viewMode === 'isometric'
+                  ? 'rgba(10, 24, 30, 0.90)'
+                  : 'rgba(13, 11, 15, 0.84)',
+              borderColor: hud.viewMode === 'isometric' ? '#38bdf8' : '#4a3d34',
+            }}
+          >
+            <span
+              className="font-bold tracking-wider"
+              style={{
+                color: hud.viewMode === 'isometric' ? '#5eead4' : '#e5c896',
+              }}
+            >
+              {hud.viewMode === 'isometric' ? '[2.5D ISOMETRIC]' : '[1P RAYCAST]'}
+            </span>
+            <span className="text-[#9e907d]">[T]</span>
+            {hud.viewMode === 'isometric' ? (
+              <span className="text-[#93c5fd] tabular-nums">
+                Z:{hud.playerZ.toFixed(1)} · Space Jump
+              </span>
+            ) : (
+              <span className="text-[#8e8070]">2.5D Hybrid</span>
+            )}
+          </button>
         </div>
 
         {/* Top-Center: Live Horizon Compass Bar & transient Elemental Reaction banner (true viewport center) */}

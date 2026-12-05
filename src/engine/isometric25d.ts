@@ -1,0 +1,338 @@
+import { AsciiTerminalBuffer } from './terminalBuffer';
+import { TileType } from './types';
+
+/**
+ * Dense 69-character luminance-mapped ASCII ramp ordered from empty dark shadow to dense bright highlight.
+ */
+export const LUMINANCE_ASCII_RAMP =
+  " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
+
+export interface IsoPoint {
+  x: number;
+  y: number;
+  depth: number;
+}
+
+export interface TileElevationInfo {
+  /** Walkable floor/ledge top Z height (or base height for solid walls) */
+  groundZ: number;
+  /** Visual top Z of extruded block (walls, pillars, trees rise higher than groundZ) */
+  topZ: number;
+  /** True when the tile is a stepped stair connecting lower ground to a raised terrace */
+  isStair: boolean;
+  /** True when the tile is a raised walkable terrace/ledge */
+  isRaisedLedge: boolean;
+  /** True when the tile is a solid tall architectural wall/obstacle */
+  isWall: boolean;
+}
+
+/**
+ * Standard orthographic/axonometric 2.5D isometric projection centered on the camera/player.
+ *   iso_x = (world_x - world_y) * tile_w
+ *   iso_y = (world_x + world_y) * tile_h - world_z * height_scale
+ */
+export function projectIsometric(
+  worldX: number,
+  worldY: number,
+  worldZ: number,
+  camX: number,
+  camY: number,
+  camZ: number,
+  tileW: number,
+  tileH: number,
+  heightScale: number,
+  centerX: number,
+  centerY: number
+): IsoPoint {
+  const dx = worldX - camX;
+  const dy = worldY - camY;
+  const dz = worldZ - camZ;
+  return {
+    x: (dx - dy) * tileW + centerX,
+    y: (dx + dy) * tileH - dz * heightScale + centerY,
+    depth: worldX + worldY,
+  };
+}
+
+/**
+ * Inverse isometric projection from screen coordinates onto the plane z = planeZ,
+ * enabling accurate mouse aiming and click-to-attack in Isometric 2.5D mode.
+ */
+export function unprojectIsometricToWorld(
+  screenX: number,
+  screenY: number,
+  planeZ: number,
+  camX: number,
+  camY: number,
+  camZ: number,
+  tileW: number,
+  tileH: number,
+  heightScale: number,
+  centerX: number,
+  centerY: number
+): { worldX: number; worldY: number } {
+  const sx = (screenX - centerX) / Math.max(0.0001, tileW);
+  const sy = (screenY - centerY + (planeZ - camZ) * heightScale) / Math.max(0.0001, tileH);
+  // sx = dx - dy, sy = dx + dy  =>  dx = (sx + sy)/2, dy = (sy - sx)/2
+  const dx = 0.5 * (sx + sy);
+  const dy = 0.5 * (sy - sx);
+  return {
+    worldX: camX + dx,
+    worldY: camY + dy,
+  };
+}
+
+/**
+ * Converts screen-aligned directional inputs (screenRight: -1..1, screenDown: -1..1)
+ * into normalized world-space movement aligned with the isometric camera axes.
+ */
+export function isometricDirectionalInput(
+  screenRight: number,
+  screenDown: number
+): { dx: number; dy: number } {
+  // Screen Right (+iso_x) => (+wx, -wy)
+  // Screen Down  (+iso_y) => (+wx, +wy)
+  const wx = screenRight + screenDown;
+  const wy = screenDown - screenRight;
+  const len = Math.hypot(wx, wy);
+  if (len < 0.0001) return { dx: 0, dy: 0 };
+  return { dx: wx / len, dy: wy / len };
+}
+
+/**
+ * Maps a normalized luminance value [0, 1] onto the 69-character luminance ASCII ramp.
+ */
+export function mapLuminanceToAscii(luminance: number): number {
+  const clamped = luminance <= 0 ? 0 : luminance >= 1 ? 1 : luminance;
+  const idx = Math.min(
+    LUMINANCE_ASCII_RAMP.length - 1,
+    Math.floor(clamped * LUMINANCE_ASCII_RAMP.length)
+  );
+  return LUMINANCE_ASCII_RAMP.charCodeAt(idx);
+}
+
+/**
+ * Evaluates multi-tiered 2.5D terrain elevation (depressed rivers/lava, ground plains,
+ * stone walkways, stepped stairs, raised shrine/temple terraces, and full-height walls).
+ */
+export function getTileElevationInfo(
+  tile: TileType,
+  wx: number,
+  wy: number,
+  getTile: (x: number, y: number) => TileType
+): TileElevationInfo {
+  switch (tile) {
+    case TileType.Water:
+    case TileType.LavaRift:
+      return { groundZ: -0.26, topZ: -0.26, isStair: false, isRaisedLedge: false, isWall: false };
+
+    case TileType.Bridge:
+      return { groundZ: 0.16, topZ: 0.16, isStair: false, isRaisedLedge: true, isWall: false };
+
+    case TileType.StoneRoad:
+      return { groundZ: 0.10, topZ: 0.10, isStair: false, isRaisedLedge: false, isWall: false };
+
+    case TileType.StoneFloor:
+    case TileType.ToriiCore:
+    case TileType.Portal:
+    case TileType.RelicAltar:
+    case TileType.Chest: {
+      // Perimeter StoneFloor tiles adjacent to lower ground become stepped stairs (0.28),
+      // while interior sanctuary plazas/courtyard ledges rise to a distinct elevated tier (0.56).
+      const ix = Math.floor(wx);
+      const iy = Math.floor(wy);
+      const isSpecialPedestal =
+        tile === TileType.ToriiCore ||
+        tile === TileType.Portal ||
+        tile === TileType.RelicAltar ||
+        tile === TileType.Chest;
+      if (isSpecialPedestal) {
+        return { groundZ: 0.56, topZ: 0.62, isStair: false, isRaisedLedge: true, isWall: false };
+      }
+      const n = getTile(ix, iy - 1);
+      const s = getTile(ix, iy + 1);
+      const e = getTile(ix + 1, iy);
+      const w = getTile(ix - 1, iy);
+      const isLow = (t: TileType) =>
+        t === TileType.Grass ||
+        t === TileType.TallGrass ||
+        t === TileType.AshGround ||
+        t === TileType.StoneRoad ||
+        t === TileType.Water ||
+        t === TileType.Reed;
+      const bordersLow = isLow(n) || isLow(s) || isLow(e) || isLow(w);
+      if (bordersLow) {
+        return { groundZ: 0.28, topZ: 0.28, isStair: true, isRaisedLedge: true, isWall: false };
+      }
+      return { groundZ: 0.52, topZ: 0.52, isStair: false, isRaisedLedge: true, isWall: false };
+    }
+
+    case TileType.ShrineWall:
+      return { groundZ: 0.52, topZ: 2.15, isStair: false, isRaisedLedge: false, isWall: true };
+
+    case TileType.RockWall:
+      return { groundZ: 0.0, topZ: 2.35, isStair: false, isRaisedLedge: false, isWall: true };
+
+    case TileType.ToriiPillar:
+      return { groundZ: 0.52, topZ: 2.55, isStair: false, isRaisedLedge: false, isWall: true };
+
+    case TileType.SakuraTree:
+      return { groundZ: 0.0, topZ: 2.0, isStair: false, isRaisedLedge: false, isWall: true };
+
+    case TileType.Bamboo:
+      return { groundZ: 0.0, topZ: 2.25, isStair: false, isRaisedLedge: false, isWall: true };
+
+    case TileType.Brazier:
+    case TileType.Lantern:
+      return { groundZ: 0.28, topZ: 1.05, isStair: false, isRaisedLedge: false, isWall: true };
+
+    default:
+      return { groundZ: 0.0, topZ: 0.0, isStair: false, isRaisedLedge: false, isWall: false };
+  }
+}
+
+/**
+ * Computes atmospheric color-preserving luminance shading:
+ * - Deep teal/cyan ambient shadows in dark/occluded pockets
+ * - Crisp ice-blue highlights on sunlit/elevated planes
+ * - Warm amber/gold light spill from point lights (braziers, shrines, portals, player aura)
+ */
+export function computeAtmosphericIsoColor(
+  baseR: number,
+  baseG: number,
+  baseB: number,
+  faceLight: number,
+  shadowFactor: number,
+  pointR: number,
+  pointG: number,
+  pointB: number,
+  distAtten: number
+): {
+  fr: number;
+  fg: number;
+  fb: number;
+  br: number;
+  bg: number;
+  bb: number;
+  luminance: number;
+} {
+  const shade = Math.max(0.08, Math.min(1.45, faceLight * shadowFactor));
+  // Preserve underlying material color while injecting atmospheric deep teal shadows & ice/amber lights
+  const ambTealR = 12 * (1 - Math.min(1, shade * 0.72));
+  const ambTealG = 52 * (1 - Math.min(1, shade * 0.62));
+  const ambTealB = 68 * (1 - Math.min(1, shade * 0.56));
+
+  // Cool ice-blue zenith highlight on strongly lit faces
+  const iceBoost = Math.max(0, shade - 0.72) * 58;
+
+  // Warm amber point-light energy
+  const litR = (baseR * shade + ambTealR + iceBoost * 0.45 + pointR * 175) * distAtten;
+  const litG = (baseG * shade + ambTealG + iceBoost * 0.85 + pointG * 145) * distAtten;
+  const litB = (baseB * shade + ambTealB + iceBoost * 1.15 + pointB * 102) * distAtten;
+
+  const fr = Math.max(8, Math.min(255, litR));
+  const fg = Math.max(18, Math.min(255, litG));
+  const fb = Math.max(24, Math.min(255, litB));
+
+  // Rich dark atmospheric teal background cell tint to maximize ASCII glyph contrast
+  const br = Math.max(4, Math.min(255, fr * 0.24 + 3));
+  const bg = Math.max(10, Math.min(255, fg * 0.28 + 9));
+  const bb = Math.max(14, Math.min(255, fb * 0.34 + 13));
+
+  const luminance = Math.max(
+    0,
+    Math.min(1, (0.299 * fr + 0.587 * fg + 0.114 * fb) / 255)
+  );
+
+  return { fr, fg, fb, br, bg, bb, luminance };
+}
+
+/**
+ * Selects a Sobel edge-aware architectural glyph from horizontal/vertical gradients (gx, gy).
+ * Returns printable ASCII code: '|' (124), '/' (47), '\\' (92), '_' (95), or '=' (61),
+ * or 0 if gradient magnitude is below the architectural edge threshold.
+ */
+export function selectSobelEdgeGlyph(gx: number, gy: number, threshold = 0.42): number {
+  const mag = Math.hypot(gx, gy);
+  if (mag < threshold) return 0;
+
+  // Tangent direction is perpendicular to gradient vector (gx, gy): (-gy, gx)
+  const angleDeg = (Math.atan2(gx, -gy) * 180) / Math.PI;
+  const norm = ((angleDeg % 180) + 180) % 180; // 0..180 deg
+
+  if (norm < 16 || norm >= 164) {
+    // Near-horizontal edge (stair tread or flat terrace lip)
+    return mag > threshold * 2.1 ? 61 : 95; // '=' or '_'
+  }
+  if (norm >= 72 && norm <= 108) {
+    // Near-vertical wall corner / column edge
+    return 124; // '|'
+  }
+  if (norm > 108 && norm < 164) {
+    // Rising-right isometric diagonal edge (NE/SW wall & stair rim)
+    return 47; // '/'
+  }
+  // Rising-left isometric diagonal edge (NW/SE wall & stair rim)
+  return 92; // '\'
+}
+
+/**
+ * Runs a 3x3 Sobel convolution pass over the rendered isometric elevation + face-ID field
+ * so wall corners, elevated ledges, and stair edges snap cleanly to directional ASCII glyphs
+ * ('|', '/', '\\', '_', '=') with luminous ice-blue / warm-amber edge highlights.
+ */
+export function applySobelEdgePass(
+  terminal: AsciiTerminalBuffer,
+  heightBuf: Float32Array,
+  faceBuf: Uint8Array,
+  cols: number,
+  rows: number
+): number {
+  let edgeCount = 0;
+  const b = terminal.back;
+
+  for (let row = 1; row < rows - 1; row++) {
+    const rowOff = row * cols;
+    const upOff = rowOff - cols;
+    const dnOff = rowOff + cols;
+
+    for (let col = 1; col < cols - 1; col++) {
+      const idx = rowOff + col;
+      const centerFace = faceBuf[idx];
+      if (centerFace === 0) continue; // Skip empty void/sky
+
+      // Composite signal: elevation Z + subtle face-ID discontinuity detects wall corners & stair treads
+      const s00 = heightBuf[upOff + col - 1] + faceBuf[upOff + col - 1] * 0.14;
+      const s01 = heightBuf[upOff + col] + faceBuf[upOff + col] * 0.14;
+      const s02 = heightBuf[upOff + col + 1] + faceBuf[upOff + col + 1] * 0.14;
+      const s10 = heightBuf[rowOff + col - 1] + faceBuf[rowOff + col - 1] * 0.14;
+      const s12 = heightBuf[rowOff + col + 1] + faceBuf[rowOff + col + 1] * 0.14;
+      const s20 = heightBuf[dnOff + col - 1] + faceBuf[dnOff + col - 1] * 0.14;
+      const s21 = heightBuf[dnOff + col] + faceBuf[dnOff + col] * 0.14;
+      const s22 = heightBuf[dnOff + col + 1] + faceBuf[dnOff + col + 1] * 0.14;
+
+      const gx = -s00 + s02 - 2 * s10 + 2 * s12 - s20 + s22;
+      const gy = -s00 - 2 * s01 - s02 + s20 + 2 * s21 + s22;
+
+      const glyph = selectSobelEdgeGlyph(gx, gy, 0.56);
+      if (glyph !== 0) {
+        // Highlight architectural edges with crisp ice-blue / warm-amber contrast while preserving hue
+        const curR = b.fgR[idx];
+        const curG = b.fgG[idx];
+        const curB = b.fgB[idx];
+        const isWarm = curR > curB + 32;
+        const boostR = Math.min(255, curR * 1.18 + (isWarm ? 44 : 26));
+        const boostG = Math.min(255, curG * 1.2 + (isWarm ? 34 : 52));
+        const boostB = Math.min(255, curB * 1.24 + (isWarm ? 14 : 68));
+        b.chars[idx] = glyph;
+        b.fgR[idx] = (boostR | 0) & 0xfc;
+        b.fgG[idx] = (boostG | 0) & 0xfc;
+        b.fgB[idx] = (boostB | 0) & 0xfc;
+        b.bold[idx] = 1;
+        edgeCount++;
+      }
+    }
+  }
+
+  return edgeCount;
+}

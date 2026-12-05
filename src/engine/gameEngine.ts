@@ -17,6 +17,11 @@ import {
   stepCrocodileBehavior,
 } from './crocodiles';
 import {
+  getTileElevationInfo,
+  isometricDirectionalInput,
+} from './isometric25d';
+import { IsometricHybridRenderer } from './isometricRenderer';
+import {
   angleToCompassDegrees,
   compassDegreesToCardinal,
   computeShrineBearings,
@@ -64,6 +69,7 @@ import { AsciiTerminalBuffer } from './terminalBuffer';
 import {
   BIOME_NAMES,
   BiomeId,
+  CameraViewMode,
   DefeatCause,
   ElementType,
   EnemyArchetype,
@@ -98,7 +104,11 @@ export class SamuraiGameEngine {
 
   private readonly terminal = new AsciiTerminalBuffer();
   private readonly raycaster = new WolfensteinAsciiRenderer();
+  private readonly isoRenderer = new IsometricHybridRenderer();
   private readonly audio = new SamuraiAudioSynth();
+
+  private viewMode: CameraViewMode = 'first-person';
+  private viewTransitionFlash = 0;
 
   public world: ProceduralWorld;
   public settings: GameSettings;
@@ -143,9 +153,12 @@ export class SamuraiGameEngine {
   private defeatDelayTimer = 0;
   private pendingDefeat = false;
 
-  // First-person 3D samurai camera & player state
+  // Shared world-space samurai state (used seamlessly by both 1P Raycast and 2.5D Isometric modes)
   private playerX = 128.5;
   private playerY = 128.5;
+  private playerZ = 0;
+  private playerVz = 0;
+  private isoCamZ = 0;
   private playerAngle = -0.22; // Facing ENE through Edo courtyard gate toward Torii Shrine & Mt. Fuji
   private playerHp = 120;
   private playerMaxHp = 120;
@@ -309,6 +322,15 @@ export class SamuraiGameEngine {
 
     canvas.addEventListener('pointerdown', (e) => {
       if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen) return;
+      if (this.viewMode === 'isometric') {
+        this.aimPlayerAtCanvasPoint(e.clientX, e.clientY);
+        if (e.button === 0) {
+          this.attackBufferTimer = 0.14;
+        } else if (e.button === 2) {
+          this.triggerPerfectParry();
+        }
+        return;
+      }
       if (e.button === 0) {
         this.isDraggingLook = true;
         this.lastPointerX = e.clientX;
@@ -337,6 +359,7 @@ export class SamuraiGameEngine {
     const unlockAllParam = params.get('unlockall');
     const swordParam = params.get('sword') as SwordId | null;
 
+    const viewParam = params.get('view');
     const initialRealm: RealmId =
       realmParam && REALMS[realmParam] ? realmParam : 'sakura-edo';
 
@@ -348,6 +371,12 @@ export class SamuraiGameEngine {
     } else {
       this.setPhase('title');
       this.seedTitleAmbientPetals();
+    }
+
+    if (viewParam === 'iso' || viewParam === 'isometric') {
+      this.viewMode = 'isometric';
+      this.terminal.invalidateAll();
+      this.emitHud();
     }
 
     if (
@@ -459,8 +488,35 @@ export class SamuraiGameEngine {
     this.ctx = null;
   }
 
+  private aimPlayerAtCanvasPoint(clientX: number, clientY: number): void {
+    if (!this.canvas) return;
+    const rect = this.canvas.getBoundingClientRect();
+    const cx = clientX - rect.left;
+    const cy = clientY - rect.top;
+    if (cx < 0 || cy < 0 || cx > rect.width || cy > rect.height) return;
+    const worldPt = this.isoRenderer.screenToWorld(
+      cx,
+      cy,
+      this.canvasW,
+      this.canvasH,
+      this.playerX,
+      this.playerY,
+      this.isoCamZ,
+      this.playerZ
+    );
+    const dx = worldPt.worldX - this.playerX;
+    const dy = worldPt.worldY - this.playerY;
+    if (dx * dx + dy * dy > 0.04) {
+      this.playerAngle = Math.atan2(dy, dx);
+    }
+  }
+
   private handleMouseMove(e: MouseEvent): void {
     if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen) return;
+    if (this.viewMode === 'isometric') {
+      this.aimPlayerAtCanvasPoint(e.clientX, e.clientY);
+      return;
+    }
     if (document.pointerLockElement === this.canvas) {
       this.playerAngle += e.movementX * 0.0032;
     } else if (this.isDraggingLook) {
@@ -543,6 +599,9 @@ export class SamuraiGameEngine {
 
     this.playerX = this.world.spawnX - 2.0;
     this.playerY = this.world.spawnY + 0.5;
+    this.playerZ = this.getGroundElevationAt(this.playerX, this.playerY);
+    this.playerVz = 0;
+    this.isoCamZ = this.playerZ * 0.45;
     const firstShrine = this.world.shrines[0];
     this.playerAngle = firstShrine
       ? Math.atan2(firstShrine.y - this.playerY, firstShrine.x - this.playerX)
@@ -660,6 +719,9 @@ export class SamuraiGameEngine {
       this.playerY = this.world.spawnY + 0.5;
     }
     this.playerAngle = -0.18;
+    this.playerZ = this.getGroundElevationAt(this.playerX, this.playerY);
+    this.playerVz = 0;
+    this.isoCamZ = this.playerZ * 0.45;
     this.crocodiles = [];
     this.crocLeapOverlayTimer = 0;
     this.wasPlayerInWater = this.world.isWaterAt(this.playerX, this.playerY);
@@ -806,6 +868,31 @@ export class SamuraiGameEngine {
     this.emitHud();
   }
 
+  public toggleViewMode(): void {
+    if (this.phase !== 'playing') return;
+    this.viewMode = this.viewMode === 'first-person' ? 'isometric' : 'first-person';
+    this.viewTransitionFlash = 1.0;
+    this.isDraggingLook = false;
+    if (this.viewMode === 'isometric' && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    this.terminal.invalidateAll();
+    this.reactionBanner = {
+      text:
+        this.viewMode === 'isometric'
+          ? '2.5D ISOMETRIC HYBRID MODE [T]'
+          : '1P RAYCAST 3D MODE [T]',
+      color: this.viewMode === 'isometric' ? '#5eead4' : '#e5c896',
+      timer: 1.5,
+    };
+    this.emitHud();
+  }
+
+  private getGroundElevationAt(wx: number, wy: number): number {
+    const tile = this.world.getTile(wx, wy);
+    return getTileElevationInfo(tile, wx, wy, (x, y) => this.world.getTile(x, y)).groundZ;
+  }
+
   public cycleWeather(): void {
     const next = cycleNextWeather(this.weatherState.current);
     this.weatherState.current = next;
@@ -890,6 +977,9 @@ export class SamuraiGameEngine {
     this.timeOfDay = REALMS[targetRealm].defaultTimeOfDay;
     this.playerX = this.world.spawnX - 2.0;
     this.playerY = this.world.spawnY + 0.5;
+    this.playerZ = this.getGroundElevationAt(this.playerX, this.playerY);
+    this.playerVz = 0;
+    this.isoCamZ = this.playerZ * 0.45;
     const firstShrine = this.world.shrines[0];
     this.playerAngle = firstShrine
       ? Math.atan2(firstShrine.y - this.playerY, firstShrine.x - this.playerX)
@@ -1115,6 +1205,11 @@ export class SamuraiGameEngine {
 
     if (this.worldMapOpen || this.armoryOpen) return;
 
+    if (code === 'KeyT') {
+      e.preventDefault();
+      this.toggleViewMode();
+      return;
+    }
     if (code === 'KeyV') {
       e.preventDefault();
       this.cycleWeather();
@@ -1221,6 +1316,9 @@ export class SamuraiGameEngine {
     if (this.portalWarpFlash > 0) {
       this.portalWarpFlash = Math.max(0, this.portalWarpFlash - dt * 1.9);
     }
+    if (this.viewTransitionFlash > 0) {
+      this.viewTransitionFlash = Math.max(0, this.viewTransitionFlash - dt * 4.2);
+    }
     if (this.hitSparkTimer > 0) {
       this.hitSparkTimer = Math.max(0, this.hitSparkTimer - dt);
     }
@@ -1316,12 +1414,26 @@ export class SamuraiGameEngine {
     if (this.justPressedKeys.has('KeyJ') || this.justPressedKeys.has('KeyZ')) {
       this.attackBufferTimer = 0.13;
     }
-    if (
-      this.justPressedKeys.has('Space') ||
-      this.justPressedKeys.has('ShiftLeft') ||
-      this.justPressedKeys.has('ShiftRight')
-    ) {
-      this.dashBufferTimer = 0.12;
+    const groundZNow = this.getGroundElevationAt(this.playerX, this.playerY);
+    if (this.viewMode === 'isometric') {
+      // In Isometric 2.5D mode, Space performs a crisp Z-axis jump onto steps/ledges, while Shift dashes
+      if (this.justPressedKeys.has('Space')) {
+        if (this.playerZ <= groundZNow + 0.08 && this.plungeAirTimer <= 0) {
+          this.playerVz = 7.4;
+          this.audio.playDash();
+        }
+      }
+      if (this.justPressedKeys.has('ShiftLeft') || this.justPressedKeys.has('ShiftRight')) {
+        this.dashBufferTimer = 0.12;
+      }
+    } else {
+      if (
+        this.justPressedKeys.has('Space') ||
+        this.justPressedKeys.has('ShiftLeft') ||
+        this.justPressedKeys.has('ShiftRight')
+      ) {
+        this.dashBufferTimer = 0.12;
+      }
     }
     if (this.justPressedKeys.has('KeyE') || this.justPressedKeys.has('KeyK')) {
       this.skillBufferTimer = 0.13;
@@ -1358,30 +1470,60 @@ export class SamuraiGameEngine {
       if (this.comboResetTimer <= 0) this.comboStep = 0;
     }
 
-    // First-person Wolfenstein 3D Yaw Rotation (ArrowLeft / ArrowRight)
-    const turnSpeed = 2.45;
-    if (this.heldKeys.has('ArrowLeft')) this.playerAngle -= turnSpeed * dt;
-    if (this.heldKeys.has('ArrowRight')) this.playerAngle += turnSpeed * dt;
+    let ix = 0;
+    let iy = 0;
+    let iLen = 0;
+    let fwdX = Math.cos(this.playerAngle);
+    let fwdY = Math.sin(this.playerAngle);
 
-    const fwdX = Math.cos(this.playerAngle);
-    const fwdY = Math.sin(this.playerAngle);
-    const rightX = -fwdY;
-    const rightY = fwdX;
+    if (this.viewMode === 'isometric') {
+      // Screen-aligned isometric WASD / Arrow movement mapped onto orthogonal world axes
+      let screenRight = 0;
+      let screenDown = 0;
+      if (this.heldKeys.has('KeyD') || this.heldKeys.has('ArrowRight')) screenRight += 1;
+      if (this.heldKeys.has('KeyA') || this.heldKeys.has('ArrowLeft')) screenRight -= 1;
+      if (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown')) screenDown += 1;
+      if (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp')) screenDown -= 1;
 
-    // First-person movement (W/S or Up/Down forward-back, A/D strafe left-right)
-    let moveFwd = 0;
-    let moveStrafe = 0;
-    if (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp')) moveFwd += 1;
-    if (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown')) moveFwd -= 1;
-    if (this.heldKeys.has('KeyD')) moveStrafe += 1;
-    if (this.heldKeys.has('KeyA')) moveStrafe -= 1;
+      const isoDir = isometricDirectionalInput(screenRight, screenDown);
+      ix = isoDir.dx;
+      iy = isoDir.dy;
+      iLen = Math.hypot(ix, iy);
+      if (iLen > 0.001) {
+        const targetAng = Math.atan2(iy, ix);
+        let diff = targetAng - this.playerAngle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.playerAngle += diff * Math.min(1, dt * 14);
+        fwdX = Math.cos(this.playerAngle);
+        fwdY = Math.sin(this.playerAngle);
+      }
+    } else {
+      // First-person Wolfenstein 3D Yaw Rotation (ArrowLeft / ArrowRight)
+      const turnSpeed = 2.45;
+      if (this.heldKeys.has('ArrowLeft')) this.playerAngle -= turnSpeed * dt;
+      if (this.heldKeys.has('ArrowRight')) this.playerAngle += turnSpeed * dt;
 
-    let ix = fwdX * moveFwd + rightX * moveStrafe;
-    let iy = fwdY * moveFwd + rightY * moveStrafe;
-    const iLen = Math.hypot(ix, iy);
-    if (iLen > 0.001) {
-      ix /= iLen;
-      iy /= iLen;
+      fwdX = Math.cos(this.playerAngle);
+      fwdY = Math.sin(this.playerAngle);
+      const rightX = -fwdY;
+      const rightY = fwdX;
+
+      // First-person movement (W/S or Up/Down forward-back, A/D strafe left-right)
+      let moveFwd = 0;
+      let moveStrafe = 0;
+      if (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp')) moveFwd += 1;
+      if (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown')) moveFwd -= 1;
+      if (this.heldKeys.has('KeyD')) moveStrafe += 1;
+      if (this.heldKeys.has('KeyA')) moveStrafe -= 1;
+
+      ix = fwdX * moveFwd + rightX * moveStrafe;
+      iy = fwdY * moveFwd + rightY * moveStrafe;
+      iLen = Math.hypot(ix, iy);
+      if (iLen > 0.001) {
+        ix /= iLen;
+        iy /= iLen;
+      }
     }
 
     // Dash burst along movement direction (or straight ahead)
@@ -1445,7 +1587,26 @@ export class SamuraiGameEngine {
       }
     }
 
-    if (this.world.getTile(this.playerX, this.playerY) === TileType.LavaRift && this.invulnTimer <= 0) {
+    // Vertical Z-axis elevation & step/ledge physics (supports jumping onto stairs & Sky Plunge leap)
+    const targetGroundZ = this.getGroundElevationAt(this.playerX, this.playerY);
+    if (this.plungeAirTimer > 0) {
+      this.playerZ = targetGroundZ + Math.sin((this.plungeAirTimer / 0.3) * Math.PI) * 1.95;
+      this.playerVz = 0;
+    } else {
+      this.playerVz -= 22.0 * dt;
+      this.playerZ += this.playerVz * dt;
+      if (this.playerZ <= targetGroundZ) {
+        this.playerZ = targetGroundZ;
+        this.playerVz = 0;
+      }
+    }
+    this.isoCamZ += (targetGroundZ * 0.45 - this.isoCamZ) * Math.min(1, dt * 8);
+
+    if (
+      this.world.getTile(this.playerX, this.playerY) === TileType.LavaRift &&
+      this.invulnTimer <= 0 &&
+      this.playerZ <= targetGroundZ + 0.26
+    ) {
       this.damagePlayer(10, 0, 0, {
         kind: 'hazard',
         name: 'Volcanic Lava Rift',
@@ -2631,59 +2792,6 @@ export class SamuraiGameEngine {
         ? 1 - this.crocLeapOverlayTimer / this.crocLeapOverlayDuration
         : 0;
 
-    this.raycaster.render(
-      this.terminal,
-      this.world,
-      {
-        camX,
-        camY,
-        camAngle,
-        headBobOffset: headBob,
-        timeOfDay: this.timeOfDay,
-        elapsedSec: this.elapsedSec,
-        stance: this.stance,
-        slashProgress: slashProg,
-        slashComboStep: this.comboStep,
-        skillFlash: this.skillFlash,
-        burstFlash: this.burstFlash,
-        playerHitFlash: this.playerHitFlash,
-        showKatana: this.phase !== 'title',
-        lightingFast: this.settings.lightingQuality === 'fast',
-        inWater,
-        crocLeapOverlayProgress: crocOverlayProg,
-        weather: this.settings.weatherEffects ? this.weatherState.current : 'clear',
-        weatherIntensity: this.settings.weatherEffects ? this.weatherState.intensity : 0,
-        lightningFlash: this.settings.weatherEffects ? this.weatherState.lightningFlash : 0,
-        equippedSword: this.armory.equippedSword,
-        shieldActive: this.armory.shieldUnlocked && this.armory.shieldActive,
-        shieldBlockFlash: this.shieldBlockFlash,
-        portalWarpFlash: this.portalWarpFlash,
-        hitSparkTimer: this.hitSparkTimer,
-        parryActive: this.parryActiveTimer > 0,
-        parryFlash: this.parryFlash,
-        riposteReady: this.riposteTimer > 0,
-        cycloneFlash: this.cycloneFlash,
-        plungeFlash: this.plungeFlash,
-        verticalLiftOffset:
-          this.plungeAirTimer > 0 ? Math.sin((this.plungeAirTimer / 0.30) * Math.PI) * 0.14 : 0,
-        unlockedRealms: this.campaign.unlockedRealms,
-      },
-      this.visibleLightsScratch,
-      this.phase === 'title' ? [] : this.enemies,
-      this.projectiles,
-      this.pActive,
-      this.pX,
-      this.pY,
-      this.pAge,
-      this.pLife,
-      this.pChar,
-      this.pR,
-      this.pG,
-      this.pB,
-      MAX_PARTICLES,
-      this.phase === 'title' ? [] : this.crocodiles
-    );
-
     // GPU-composited decaying camera shake
     const shakeMag = this.cameraTrauma * this.cameraTrauma * 9;
     if (this.canvas) {
@@ -2696,14 +2804,144 @@ export class SamuraiGameEngine {
       }
     }
 
-    this.terminal.flushToCanvas(
-      this.ctx,
-      this.canvasW,
-      this.canvasH,
-      0,
-      0,
-      this.dirtyScratch
-    );
+    const playerGroundZ = this.getGroundElevationAt(this.playerX, this.playerY);
+
+    if (this.viewMode === 'isometric' && this.phase !== 'title') {
+      const isoView = {
+        camX: this.playerX,
+        camY: this.playerY,
+        camZ: this.isoCamZ,
+        playerX: this.playerX,
+        playerY: this.playerY,
+        playerZ: this.playerZ,
+        playerGroundZ,
+        playerAngle: this.playerAngle,
+        walkDistance: this.walkDistance,
+        timeOfDay: this.timeOfDay,
+        elapsedSec: this.elapsedSec,
+        stance: this.stance,
+        slashProgress: slashProg,
+        slashComboStep: this.comboStep,
+        skillFlash: this.skillFlash,
+        burstFlash: this.burstFlash,
+        playerHitFlash: this.playerHitFlash,
+        showHero: true,
+        equippedSword: this.armory.equippedSword,
+        shieldActive: this.armory.shieldUnlocked && this.armory.shieldActive,
+        shieldBlockFlash: this.shieldBlockFlash,
+        parryActive: this.parryActiveTimer > 0,
+        parryFlash: this.parryFlash,
+        riposteReady: this.riposteTimer > 0,
+        cycloneFlash: this.cycloneFlash,
+        plungeFlash: this.plungeFlash,
+        dashTimer: this.dashTimer,
+        weather: this.settings.weatherEffects ? this.weatherState.current : ('clear' as WeatherType),
+        weatherIntensity: this.settings.weatherEffects ? this.weatherState.intensity : 0,
+        lightningFlash: this.settings.weatherEffects ? this.weatherState.lightningFlash : 0,
+        viewTransitionFlash: this.viewTransitionFlash,
+      };
+
+      // Pass 1: Luminance-mapped Sobel ASCII isometric environment sorted back-to-front
+      this.isoRenderer.renderAsciiEnvironment(
+        this.terminal,
+        this.world,
+        isoView,
+        this.visibleLightsScratch
+      );
+      this.terminal.flushToCanvas(
+        this.ctx,
+        this.canvasW,
+        this.canvasH,
+        0,
+        0,
+        this.dirtyScratch
+      );
+
+      // Pass 2: Selective crisp high-detail Canvas2D foreground hero, weapons, projectiles & wall occlusion
+      this.isoRenderer.renderCrispForegroundHybrid(
+        this.ctx,
+        this.canvasW,
+        this.canvasH,
+        this.terminal,
+        this.world,
+        isoView,
+        this.enemies,
+        this.projectiles,
+        this.crocodiles
+      );
+    } else {
+      const zLift = Math.max(0, this.playerZ - playerGroundZ) * 0.085;
+      const plungeLift =
+        this.plungeAirTimer > 0 ? Math.sin((this.plungeAirTimer / 0.30) * Math.PI) * 0.14 : 0;
+
+      this.raycaster.render(
+        this.terminal,
+        this.world,
+        {
+          camX,
+          camY,
+          camAngle,
+          headBobOffset: headBob,
+          timeOfDay: this.timeOfDay,
+          elapsedSec: this.elapsedSec,
+          stance: this.stance,
+          slashProgress: slashProg,
+          slashComboStep: this.comboStep,
+          skillFlash: this.skillFlash,
+          burstFlash: this.burstFlash,
+          playerHitFlash: this.playerHitFlash,
+          showKatana: this.phase !== 'title',
+          lightingFast: this.settings.lightingQuality === 'fast',
+          inWater,
+          crocLeapOverlayProgress: crocOverlayProg,
+          weather: this.settings.weatherEffects ? this.weatherState.current : 'clear',
+          weatherIntensity: this.settings.weatherEffects ? this.weatherState.intensity : 0,
+          lightningFlash: this.settings.weatherEffects ? this.weatherState.lightningFlash : 0,
+          equippedSword: this.armory.equippedSword,
+          shieldActive: this.armory.shieldUnlocked && this.armory.shieldActive,
+          shieldBlockFlash: this.shieldBlockFlash,
+          portalWarpFlash: this.portalWarpFlash,
+          hitSparkTimer: this.hitSparkTimer,
+          parryActive: this.parryActiveTimer > 0,
+          parryFlash: this.parryFlash,
+          riposteReady: this.riposteTimer > 0,
+          cycloneFlash: this.cycloneFlash,
+          plungeFlash: this.plungeFlash,
+          verticalLiftOffset: Math.max(plungeLift, zLift),
+          unlockedRealms: this.campaign.unlockedRealms,
+        },
+        this.visibleLightsScratch,
+        this.phase === 'title' ? [] : this.enemies,
+        this.projectiles,
+        this.pActive,
+        this.pX,
+        this.pY,
+        this.pAge,
+        this.pLife,
+        this.pChar,
+        this.pR,
+        this.pG,
+        this.pB,
+        MAX_PARTICLES,
+        this.phase === 'title' ? [] : this.crocodiles
+      );
+
+      this.terminal.flushToCanvas(
+        this.ctx,
+        this.canvasW,
+        this.canvasH,
+        0,
+        0,
+        this.dirtyScratch
+      );
+
+      if (this.viewTransitionFlash > 0.01) {
+        this.ctx.save();
+        this.ctx.fillStyle = `rgba(229, 200, 150, ${(this.viewTransitionFlash * 0.14).toFixed(3)})`;
+        this.ctx.fillRect(0, 0, this.canvasW, this.canvasH);
+        this.ctx.restore();
+      }
+    }
   }
 
   public getHudSnapshot(): HudSnapshot {
@@ -2799,7 +3037,9 @@ export class SamuraiGameEngine {
       timeOfDayLabel,
       playerX: Math.floor(this.playerX),
       playerY: Math.floor(this.playerY),
+      playerZ: Number(this.playerZ.toFixed(2)),
       playerAngle: this.playerAngle,
+      viewMode: this.viewMode,
       compassDegrees: Math.round(compassDeg),
       compassCardinal: compassCard,
       shrineBearings,

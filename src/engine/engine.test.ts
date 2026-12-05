@@ -72,6 +72,17 @@ import {
   getWeatherModifiers,
   stepWeatherState,
 } from './weather';
+import {
+  LUMINANCE_ASCII_RAMP,
+  applySobelEdgePass,
+  computeAtmosphericIsoColor,
+  getTileElevationInfo,
+  isometricDirectionalInput,
+  mapLuminanceToAscii,
+  projectIsometric,
+  selectSobelEdgeGlyph,
+  unprojectIsometricToWorld,
+} from './isometric25d';
 import { DEFAULT_SETTINGS, EnemyArchetype, SaveGameData, TileType } from './types';
 
 function createMemoryStore(): KeyValueStore {
@@ -664,3 +675,87 @@ test('Final Stats run duration formatting and defeat cause attribution work for 
     null
   );
 });
+
+test('isometric 2.5D projection, inverse unprojection, and screen-aligned directional input are exact', () => {
+  // Exact axonometric projection: iso_x = (dx - dy) * tileW + cx, iso_y = (dx + dy) * tileH - dz * hScale + cy
+  const proj = projectIsometric(13, 9, 1.5, 10, 10, 0.5, 32, 16, 24, 640, 360);
+  // dx = 3, dy = -1, dz = 1.0 -> iso_x = 4 * 32 + 640 = 768, iso_y = 2 * 16 - 1 * 24 + 360 = 368
+  assert.equal(proj.x, 768);
+  assert.equal(proj.y, 368);
+  assert.equal(proj.depth, 22);
+
+  // Round-trip unprojection recovers exact world (x, y) at given elevation planeZ
+  const unproj = unprojectIsometricToWorld(proj.x, proj.y, 1.5, 10, 10, 0.5, 32, 16, 24, 640, 360);
+  assert.ok(Math.abs(unproj.worldX - 13) < 1e-6);
+  assert.ok(Math.abs(unproj.worldY - 9) < 1e-6);
+
+  // Screen-aligned directional movement maps Up -> (-1,-1), Down -> (+1,+1), Right -> (+1,-1), Left -> (-1,+1)
+  const up = isometricDirectionalInput(0, -1);
+  assert.ok(up.dx < -0.7 && up.dy < -0.7, 'screen Up should move along (-x, -y) diagonal');
+  const right = isometricDirectionalInput(1, 0);
+  assert.ok(right.dx > 0.7 && right.dy < -0.7, 'screen Right should move along (+x, -y) diagonal');
+  const idle = isometricDirectionalInput(0, 0);
+  assert.deepEqual(idle, { dx: 0, dy: 0 });
+});
+
+test('isometric multi-tiered elevation, luminance ASCII ramp, atmospheric shading, and 3x3 Sobel edge pass work accurately', () => {
+  // Multi-tiered elevation hierarchy: Water < Grass < StoneRoad < Stairs (perimeter StoneFloor) < Interior StoneFloor < ShrineWall
+  const courtyardTile = (x: number, y: number) =>
+    x >= 10 && x <= 14 && y >= 10 && y <= 14 ? TileType.StoneFloor : TileType.Grass;
+
+  const waterE = getTileElevationInfo(TileType.Water, 5, 5, courtyardTile);
+  const grassE = getTileElevationInfo(TileType.Grass, 5, 5, courtyardTile);
+  const roadE = getTileElevationInfo(TileType.StoneRoad, 5, 5, courtyardTile);
+  const stairE = getTileElevationInfo(TileType.StoneFloor, 10, 12, courtyardTile);
+  const ledgeE = getTileElevationInfo(TileType.StoneFloor, 12, 12, courtyardTile);
+  const wallE = getTileElevationInfo(TileType.ShrineWall, 5, 5, courtyardTile);
+
+  assert.ok(waterE.groundZ < grassE.groundZ, 'water should be recessed below ground');
+  assert.ok(roadE.groundZ > grassE.groundZ, 'stone road should be slightly raised above grass');
+  assert.equal(stairE.isStair, true, 'perimeter StoneFloor adjacent to lower ground should form steps');
+  assert.ok(stairE.groundZ > roadE.groundZ && stairE.groundZ < ledgeE.groundZ, 'stairs sit between ground and raised ledge');
+  assert.ok(wallE.topZ > ledgeE.topZ + 1.0 && wallE.isWall, 'full-height walls rise well above raised ledges');
+
+  // 70-char luminance ramp maps 0 -> ' ' and 1 -> '$'
+  assert.equal(LUMINANCE_ASCII_RAMP.length, 70);
+  assert.equal(mapLuminanceToAscii(0), 32); // ' '
+  assert.equal(mapLuminanceToAscii(1), 36); // '$'
+  const mid = mapLuminanceToAscii(0.5);
+  assert.ok(mid >= 33 && mid <= 126, 'mid luminance should map to printable ASCII');
+
+  // Atmospheric deep teal shadows vs ice-blue/amber highlights
+  const shadowCol = computeAtmosphericIsoColor(140, 150, 160, 0.25, 0.35, 0, 0, 0, 0.75);
+  const litCol = computeAtmosphericIsoColor(140, 150, 160, 1.1, 1.0, 0.65, 0.48, 0.18, 1.0);
+  assert.ok(shadowCol.fb >= shadowCol.fr, 'deep shadow should retain cool teal/cyan cast');
+  assert.ok(litCol.fr + litCol.fg + litCol.fb > shadowCol.fr + shadowCol.fg + shadowCol.fb + 120);
+
+  // Sobel edge glyph classifier selects architectural line glyphs (|, /, \, _, =)
+  assert.equal(selectSobelEdgeGlyph(0.8, 0.0, 0.25), 124); // '|'
+  assert.equal(selectSobelEdgeGlyph(0.0, 0.4, 0.25), 95); // '_'
+  assert.equal(selectSobelEdgeGlyph(0.0, 0.8, 0.25), 61); // '='
+  assert.equal(selectSobelEdgeGlyph(0.6, 0.6, 0.25), 47); // '/'
+  assert.equal(selectSobelEdgeGlyph(0.6, -0.6, 0.25), 92); // '\'
+  assert.equal(selectSobelEdgeGlyph(0.05, 0.05, 0.25), 0);
+
+  // Full 3x3 Sobel pass detects wall edge discontinuity inside AsciiTerminalBuffer
+  const term = new AsciiTerminalBuffer();
+  term.resizeForViewport(320, 240, 'standard');
+  const cols = term.cols;
+  const rows = term.rows;
+  const hBuf = new Float32Array(cols * rows);
+  const fBuf = new Uint8Array(cols * rows);
+  term.clearBack(8, 18, 24);
+  for (let r = 4; r < 14; r++) {
+    for (let c = 4; c < 14; c++) {
+      term.setCell(c, r, 46, 90, 140, 160, 8, 18, 24, 0);
+      if (c >= 9) {
+        hBuf[r * cols + c] = 2.0;
+        fBuf[r * cols + c] = 2;
+      }
+    }
+  }
+  applySobelEdgePass(term, hBuf, fBuf, cols, rows);
+  const boundaryChar = term.back.chars[9 * cols + 9];
+  assert.equal(boundaryChar, 124, 'vertical height step should receive "|" architectural edge glyph');
+});
+
