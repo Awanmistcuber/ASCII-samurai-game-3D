@@ -17,6 +17,10 @@ export class SamuraiAudioSynth {
     this.volume = Math.max(0, Math.min(1, volume));
   }
 
+  public getContext(): AudioContext | null {
+    return this.ctx;
+  }
+
   private ensureContext(): AudioContext | null {
     if (this.muted || this.volume <= 0.001) return null;
     if (typeof window === 'undefined') return null;

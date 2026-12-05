@@ -83,6 +83,11 @@ import {
   selectSobelEdgeGlyph,
   unprojectIsometricToWorld,
 } from './isometric25d';
+import {
+  ZERO_AMBIENT_MIX,
+  computeTargetAmbientMix,
+  stepAmbientCrossfade,
+} from './ambientAudio';
 import { DEFAULT_SETTINGS, EnemyArchetype, SaveGameData, TileType } from './types';
 
 function createMemoryStore(): KeyValueStore {
@@ -758,4 +763,55 @@ test('isometric multi-tiered elevation, luminance ASCII ramp, atmospheric shadin
   const boundaryChar = term.back.chars[9 * cols + 9];
   assert.equal(boundaryChar, 124, 'vertical height step should receive "|" architectural edge glyph');
 });
+
+test('dynamic ambient audio computes weather & biome soundscape mixes and cross-fades smoothly on transitions', () => {
+  // Clear twilight in Bamboo Highlands: rich forest crickets, gentle mountain breeze, zero rain
+  const clearBamboo = computeTargetAmbientMix('clear', 0, 1, 0.78, false);
+  assert.equal(clearBamboo.rain, 0);
+  assert.ok(clearBamboo.crickets >= 0.65, 'twilight bamboo forest should have active cricket chorus');
+  assert.ok(clearBamboo.wind >= 0.3, 'highlands should have noticeable breeze');
+
+  // Volcanic Ash Oni Caldera: zero crickets, stronger wind
+  const ashCaldera = computeTargetAmbientMix('clear', 0, 4, 0.78, false);
+  assert.equal(ashCaldera.crickets, 0, 'volcanic caldera should have no forest crickets');
+  assert.ok(ashCaldera.wind > clearBamboo.wind, 'volcanic caldera should have stronger wind');
+
+  // Heavy rain storm: high rain channel, boosted wind, strongly dampened crickets
+  const rainStorm = computeTargetAmbientMix('rain', 1.0, 1, 0.78, false);
+  assert.ok(rainStorm.rain >= 0.9, 'full rain intensity should drive rain channel near max');
+  assert.ok(rainStorm.wind > clearBamboo.wind + 0.25, 'rain storm should strengthen wind');
+  assert.ok(rainStorm.crickets < clearBamboo.crickets * 0.25, 'rain should dampen forest crickets');
+
+  // Blizzard snow: zero rain, strongest howling wind, crickets silenced
+  const snowStorm = computeTargetAmbientMix('snow', 1.0, 1, 0.78, false);
+  assert.equal(snowStorm.rain, 0);
+  assert.ok(snowStorm.wind > rainStorm.wind, 'blizzard should have stronger wind than rain');
+  assert.ok(snowStorm.crickets < 0.08, 'blizzard should silence crickets');
+
+  // Cross-fade transitions smoothly over multiple steps without sudden jumps
+  let mix = { ...ZERO_AMBIENT_MIX };
+  mix = stepAmbientCrossfade(mix, clearBamboo, 0.25, 2.0);
+  assert.ok(mix.crickets > 0 && mix.crickets < clearBamboo.crickets, 'first cross-fade step should move partway');
+
+  // Transition from clearBamboo -> rainStorm
+  let transitioning = { ...clearBamboo };
+  const mid = stepAmbientCrossfade(transitioning, rainStorm, 0.5, 2.0);
+  assert.ok(mid.rain > 0.25 && mid.rain < 0.85, 'rain should fade in smoothly during transition');
+  assert.ok(mid.crickets < clearBamboo.crickets && mid.crickets > rainStorm.crickets, 'crickets should fade out smoothly');
+
+  // After sufficient duration, cross-fade converges cleanly to target
+  for (let i = 0; i < 40; i++) {
+    transitioning = stepAmbientCrossfade(transitioning, rainStorm, 0.2, 2.0);
+  }
+  assert.equal(transitioning.rain, rainStorm.rain);
+  assert.equal(transitioning.wind, rainStorm.wind);
+  assert.equal(transitioning.crickets, rainStorm.crickets);
+
+  // Bloom setting defaults to true and round-trips through settings storage
+  const store = createMemoryStore();
+  assert.equal(loadSettings(store).bloom, true);
+  saveSettings({ ...DEFAULT_SETTINGS, bloom: false }, store);
+  assert.equal(loadSettings(store).bloom, false);
+});
+
 

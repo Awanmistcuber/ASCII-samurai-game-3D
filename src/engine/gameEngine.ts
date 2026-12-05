@@ -1,3 +1,4 @@
+import { DynamicAmbientAudioManager } from './ambientAudio';
 import { SamuraiAudioSynth } from './audio';
 import {
   computeAttackDamage,
@@ -106,6 +107,7 @@ export class SamuraiGameEngine {
   private readonly raycaster = new WolfensteinAsciiRenderer();
   private readonly isoRenderer = new IsometricHybridRenderer();
   private readonly audio = new SamuraiAudioSynth();
+  private readonly ambientAudio = new DynamicAmbientAudioManager();
 
   private viewMode: CameraViewMode = 'first-person';
   private viewTransitionFlash = 0;
@@ -263,6 +265,7 @@ export class SamuraiGameEngine {
     this.settings = loadSettings();
     this.bestScore = loadBestScore();
     this.audio.configure(this.settings.muted, this.settings.volume);
+    this.ambientAudio.configure(this.settings.muted, this.settings.volume);
 
     const initialSeed = 20260417;
     this.world = new ProceduralWorld(initialSeed);
@@ -321,6 +324,7 @@ export class SamuraiGameEngine {
     this.resizeObserver.observe(hostEl);
 
     canvas.addEventListener('pointerdown', (e) => {
+      this.ambientAudio.unlock(this.audio.getContext());
       if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen) return;
       if (this.viewMode === 'isometric') {
         this.aimPlayerAtCanvasPoint(e.clientX, e.clientY);
@@ -484,6 +488,7 @@ export class SamuraiGameEngine {
     if (this.hostEl) {
       this.hostEl.innerHTML = '';
     }
+    this.ambientAudio.dispose();
     this.canvas = null;
     this.ctx = null;
   }
@@ -556,12 +561,14 @@ export class SamuraiGameEngine {
     this.phase = next;
     document.body.dataset.state = next;
     if (next === 'playing') {
+      this.ambientAudio.setDuckScale(1.0);
       this.clearAllInputs();
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
       this.canvas?.focus();
     } else {
+      this.ambientAudio.setDuckScale(next === 'title' ? 0.48 : 0.24);
       this.worldMapOpen = false;
       this.armoryOpen = false;
       this.clearAllInputs();
@@ -825,6 +832,7 @@ export class SamuraiGameEngine {
     this.settings = { ...this.settings, ...partial };
     saveSettings(this.settings);
     this.audio.configure(this.settings.muted, this.settings.volume);
+    this.ambientAudio.configure(this.settings.muted, this.settings.volume);
     this.terminal.setConfig(this.settings.theme, this.settings.scanlines);
     if (fontChanged) {
       this.handleResize();
@@ -1151,6 +1159,7 @@ export class SamuraiGameEngine {
       return;
     }
 
+    this.ambientAudio.unlock(this.audio.getContext());
     const code = e.code;
 
     if (this.phase === 'title') {
@@ -1292,6 +1301,15 @@ export class SamuraiGameEngine {
     this.timeOfDay = 0.72 + Math.sin(this.elapsedSec * 0.06) * 0.03;
     this.updateParticles(dt);
     this.spawnAmbientWeather(dt, 0, this.titleCamX, this.titleCamY);
+    this.ambientAudio.update(
+      dt,
+      this.settings.weatherEffects ? this.weatherState.current : 'clear',
+      this.settings.weatherEffects ? this.weatherState.intensity : 0,
+      0,
+      this.timeOfDay,
+      false,
+      0
+    );
   }
 
   private stepGame(dt: number): void {
@@ -1402,6 +1420,15 @@ export class SamuraiGameEngine {
 
     const { biome } = this.world.getBiomeAndVariant(this.playerX, this.playerY);
     this.spawnAmbientWeather(dt, biome, this.playerX, this.playerY);
+    this.ambientAudio.update(
+      dt,
+      this.settings.weatherEffects ? this.weatherState.current : 'clear',
+      this.settings.weatherEffects ? this.weatherState.intensity : 0,
+      biome,
+      this.timeOfDay,
+      this.wasPlayerInWater,
+      this.settings.weatherEffects ? this.weatherState.lightningFlash : 0
+    );
   }
 
   private processPlayerInput(dt: number): void {

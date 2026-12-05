@@ -163,6 +163,7 @@ export function loadSettings(store: KeyValueStore | null = getDefaultStore()): G
         : DEFAULT_SETTINGS.theme,
       lightingQuality: parsed.lightingQuality === 'fast' ? 'fast' : 'raycast',
       scanlines: typeof parsed.scanlines === 'boolean' ? parsed.scanlines : DEFAULT_SETTINGS.scanlines,
+      bloom: typeof parsed.bloom === 'boolean' ? parsed.bloom : DEFAULT_SETTINGS.bloom,
       weatherEffects:
         typeof parsed.weatherEffects === 'boolean' ? parsed.weatherEffects : DEFAULT_SETTINGS.weatherEffects,
       fontScale:

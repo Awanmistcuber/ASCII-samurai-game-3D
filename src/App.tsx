@@ -254,8 +254,58 @@ export default function App() {
 
   return (
     <main className="relative w-screen h-screen overflow-hidden bg-[#0b0a0d]">
+      {/* Post-processing SVG Bloom Filter: extracts bright highlights via gamma threshold & screens dual-radius atmospheric halo over crisp ASCII */}
+      <svg
+        aria-hidden="true"
+        className="fixed w-0 h-0 pointer-events-none overflow-hidden"
+        focusable="false"
+      >
+        <defs>
+          <filter
+            id="ascii-bloom-filter"
+            colorInterpolationFilters="sRGB"
+            x="-6%"
+            y="-6%"
+            width="112%"
+            height="112%"
+          >
+            {/* Isolate bright luminous highlights while keeping dark Edo ink shadows clean */}
+            <feComponentTransfer in="SourceGraphic" result="highlights">
+              <feFuncR type="gamma" amplitude="1.38" exponent="2.55" offset="0" />
+              <feFuncG type="gamma" amplitude="1.38" exponent="2.55" offset="0" />
+              <feFuncB type="gamma" amplitude="1.38" exponent="2.55" offset="0" />
+            </feComponentTransfer>
+            {/* Tight luminous core glow */}
+            <feGaussianBlur in="highlights" stdDeviation="2.1" result="bloomTightRaw" />
+            <feComponentTransfer in="bloomTightRaw" result="bloomTight">
+              <feFuncR type="linear" slope="0.34" intercept="0" />
+              <feFuncG type="linear" slope="0.34" intercept="0" />
+              <feFuncB type="linear" slope="0.34" intercept="0" />
+            </feComponentTransfer>
+            {/* Wide dreamy atmospheric halo */}
+            <feGaussianBlur in="highlights" stdDeviation="6.8" result="bloomWideRaw" />
+            <feComponentTransfer in="bloomWideRaw" result="bloomWide">
+              <feFuncR type="linear" slope="0.24" intercept="0" />
+              <feFuncG type="linear" slope="0.24" intercept="0" />
+              <feFuncB type="linear" slope="0.24" intercept="0" />
+            </feComponentTransfer>
+            {/* Combine tight + wide glow halos and screen onto crisp untouched ASCII source */}
+            <feBlend in="bloomTight" in2="bloomWide" mode="screen" result="bloomCombined" />
+            <feBlend in="SourceGraphic" in2="bloomCombined" mode="screen" />
+          </filter>
+        </defs>
+      </svg>
+
       {/* Isolated full-viewport ASCII terminal surface (never torn down on React HUD updates) */}
-      <div ref={canvasHostRef} className="fixed inset-0 w-full h-full" />
+      <div
+        ref={canvasHostRef}
+        data-bloom={settings.bloom ? 'on' : 'off'}
+        className="fixed inset-0 w-full h-full"
+        style={{
+          filter: settings.bloom ? 'url(#ascii-bloom-filter)' : undefined,
+          willChange: settings.bloom ? 'filter' : undefined,
+        }}
+      />
 
       {/* Optional CRT Scanline Overlay (zero per-cell Canvas2D draw cost) */}
       {settings.scanlines && (

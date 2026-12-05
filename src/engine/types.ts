@@ -158,6 +158,7 @@ export interface GameSettings {
   theme: TerminalThemeId;
   lightingQuality: LightingQuality;
   scanlines: boolean;
+  bloom: boolean;
   weatherEffects: boolean;
   fontScale: FontScale;
   muted: boolean;
@@ -168,6 +169,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   theme: 'edo-ink',
   lightingQuality: 'raycast',
   scanlines: true,
+  bloom: true,
   weatherEffects: true,
   fontScale: 'standard',
   muted: false,

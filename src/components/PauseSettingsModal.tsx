@@ -314,7 +314,18 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
             </div>
 
             {/* Toggles & Audio Volume */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ bloom: !settings.bloom })}
+                className="px-3 py-2.5 bg-[#18151b] border border-[#312a27] flex items-center justify-between text-xs cursor-pointer"
+              >
+                <span>Bloom Halo</span>
+                <span className="font-terminal text-[#e5c896]">
+                  {settings.bloom ? 'ON' : 'OFF'}
+                </span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => onUpdateSettings({ scanlines: !settings.scanlines })}
@@ -331,7 +342,7 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
                 onClick={() => onUpdateSettings({ weatherEffects: !settings.weatherEffects })}
                 className="px-3 py-2.5 bg-[#18151b] border border-[#312a27] flex items-center justify-between text-xs cursor-pointer"
               >
-                <span>Ambient Petals</span>
+                <span>Weather & SFX</span>
                 <span className="font-terminal text-[#e5c896]">
                   {settings.weatherEffects ? 'ON' : 'OFF'}
                 </span>
