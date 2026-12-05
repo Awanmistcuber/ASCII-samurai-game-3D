@@ -25,6 +25,7 @@ import {
   computeFightingSkillDamage,
   createEnemy,
   formatRunDuration,
+  hasLineOfSight,
   resolveDefeatCause,
   resolveElementalReaction,
   resolvePerfectParry,
@@ -67,9 +68,18 @@ import {
   unlockQuestReward,
 } from './realms';
 import {
+  SAKURA_BLOSSOM_RADIUS,
+  computeMovementSpeedMultiplier,
+  computeSakuraTreeProximity,
+  createSeasonState,
   createWeatherState,
+  cycleNextSeason,
   cycleNextWeather,
+  findNearbySakuraTrees,
+  getSeasonConfig,
   getWeatherModifiers,
+  hasNearbySakuraTree,
+  stepSeasonState,
   stepWeatherState,
 } from './weather';
 import {
@@ -813,5 +823,206 @@ test('dynamic ambient audio computes weather & biome soundscape mixes and cross-
   saveSettings({ ...DEFAULT_SETTINGS, bloom: false }, store);
   assert.equal(loadSettings(store).bloom, false);
 });
+
+test('enemies cannot start or land melee, AoE slam, charge, or ranged attacks through walls even when player hugs the wall', () => {
+  // Solid vertical wall along tile column x = 10
+  const wallAt10 = (tx: number) => tx === 10;
+  const walkableOutside10 = (wx: number) => Math.floor(wx) !== 10;
+
+  // Player pressed right against east face of wall (x = 11.01), enemy pressed against west face (x = 9.99)
+  assert.equal(hasLineOfSight(9.99, 10.5, 11.01, 10.5, wallAt10), false);
+  assert.equal(hasLineOfSight(9.5, 10.5, 9.9, 10.5, wallAt10), true);
+
+  // Diagonal corner pinch between two adjacent walls at (10, 9) and (9, 10) must also block LoS
+  const cornerWalls = (tx: number, ty: number) => (tx === 10 && ty === 9) || (tx === 9 && ty === 10);
+  assert.equal(hasLineOfSight(9.5, 9.5, 10.5, 10.5, cornerWalls), false);
+
+  // 1. Melee chaser cannot initiate windup through wall even at 1.02 tile distance
+  const spearman = createEnemy(1, 'ashigaru', 9.75, 10.5, 1);
+  spearman.attackCooldown = 0;
+  const evMeleeBlocked = stepEnemyBehavior(spearman, 11.01, 10.5, 0.05, 0, 3, walkableOutside10, wallAt10);
+  assert.equal(evMeleeBlocked.windupStarted, false);
+  assert.equal(evMeleeBlocked.meleeHitDamage, 0);
+
+  // 2. Heavy brute (Crimson Oni, slamRadius 3.3) cannot hit player hugging opposite wall even if already mid-windup
+  const oni = createEnemy(2, 'oni', 9.7, 10.5, 1);
+  oni.state = 'windup';
+  oni.stateTimer = 0.02;
+  const evSlamBlocked = stepEnemyBehavior(oni, 11.02, 10.5, 0.05, 0, 3, walkableOutside10, wallAt10);
+  assert.equal(evSlamBlocked.meleeHitDamage, 0, 'Heavy AoE slam must not damage player behind a wall');
+
+  // 3. Dash-charger (Royal Bengal Tiger) cannot deal contact damage through wall
+  const tiger = createEnemy(3, 'bengal-tiger', 9.75, 10.5, 1);
+  tiger.state = 'attack';
+  tiger.stateTimer = 0.2;
+  tiger.vx = 20;
+  tiger.vy = 0;
+  const evChargeBlocked = stepEnemyBehavior(tiger, 11.02, 10.5, 0.05, 0, 3, walkableOutside10, wallAt10);
+  assert.equal(evChargeBlocked.meleeHitDamage, 0, 'Charger dash must not hit player across a wall');
+
+  // 4. Ranged kiter (Dark Onmyoji) cannot start windup or fire projectile through wall
+  const onmyoji = createEnemy(4, 'onmyoji', 6.5, 10.5, 1);
+  onmyoji.attackCooldown = 0;
+  const evKiterBlocked = stepEnemyBehavior(onmyoji, 11.3, 10.5, 0.05, 0, 3, walkableOutside10, wallAt10);
+  assert.equal(evKiterBlocked.windupStarted, false);
+  onmyoji.state = 'windup';
+  onmyoji.stateTimer = 0.02;
+  const evKiterFireBlocked = stepEnemyBehavior(onmyoji, 11.3, 10.5, 0.05, 0, 3, walkableOutside10, wallAt10);
+  assert.equal(evKiterFireBlocked.fireProjectile, false, 'Kiter must cancel projectile when target ducks behind wall');
+
+  // 5. Same enemies attack normally when line of sight is unobstructed (same side of wall)
+  const openSpearman = createEnemy(5, 'ashigaru', 12.2, 10.5, 1);
+  openSpearman.attackCooldown = 0;
+  const evOpenStart = stepEnemyBehavior(openSpearman, 11.3, 10.5, 0.05, 0, 3, walkableOutside10, wallAt10);
+  assert.equal(evOpenStart.windupStarted, true);
+  openSpearman.stateTimer = 0.02;
+  const evOpenHit = stepEnemyBehavior(openSpearman, 11.3, 10.5, 0.05, 0, 3, walkableOutside10, wallAt10);
+  assert.ok(evOpenHit.meleeHitDamage > 0, 'Unobstructed melee attack should land normally');
+});
+
+test('seasonal weather cycle updates seasons, snow buildup, movement speed, and ambient audio mix', () => {
+  // Cycle order spring -> summer -> autumn -> winter -> spring
+  assert.equal(cycleNextSeason('spring'), 'summer');
+  assert.equal(cycleNextSeason('summer'), 'autumn');
+  assert.equal(cycleNextSeason('autumn'), 'winter');
+  assert.equal(cycleNextSeason('winter'), 'spring');
+
+  // Auto-progression transitions cleanly and accumulates snow in winter
+  const season = createSeasonState('autumn', 10, 0);
+  const weather = createWeatherState('clear');
+  const changed = stepSeasonState(season, weather, 10.2, () => 0.1);
+  assert.equal(changed, true, 'advancing full season duration should trigger season shift');
+  assert.equal(season.current, 'winter', 'autumn should advance into winter');
+
+  const snowBefore = season.snowBuildup;
+  weather.current = 'snow';
+  weather.intensity = 1.0;
+  stepSeasonState(season, weather, 5.0, () => 0.5);
+  assert.ok(season.snowBuildup > snowBefore + 0.3, 'winter snowfall should build up snow blanket');
+
+  // Movement speed impact: spring tailwind faster than deep winter snow
+  const springMove = computeMovementSpeedMultiplier('spring', 'clear', 0, 0);
+  const winterDeepSnowMove = computeMovementSpeedMultiplier('winter', 'snow', 1.0, 0.9);
+  assert.ok(springMove.multiplier > 1.0, 'spring clear weather should give subtle tailwind boost');
+  assert.ok(
+    winterDeepSnowMove.multiplier < 0.82,
+    'winter snowfall + deep snow buildup should noticeably slow movement speed'
+  );
+  assert.ok(winterDeepSnowMove.label.includes('Deep Snow'));
+
+  // Snow melts smoothly when spring arrives and snowfall clears
+  season.current = 'spring';
+  weather.current = 'clear';
+  weather.intensity = 0;
+  const peakSnow = season.snowBuildup;
+  stepSeasonState(season, weather, 4.0, () => 0.5);
+  assert.ok(season.snowBuildup < peakSnow, 'snow buildup should thaw during clear spring');
+
+  // Ambient audio reflects seasons: summer amplifies cicada/crickets, winter boosts wind & silences crickets
+  const summerMix = computeTargetAmbientMix('clear', 0, 0, 0.78, false, 'summer', 0);
+  const winterMix = computeTargetAmbientMix('clear', 0, 0, 0.78, false, 'winter', 0.85);
+  assert.ok(summerMix.crickets > winterMix.crickets + 0.5, 'summer should have rich crickets vs hushed winter');
+  assert.ok(winterMix.wind > summerMix.wind + 0.25, 'winter with snow buildup should carry stronger wind');
+
+  // Ambient light shifts color temperature by season (autumn warmer red, winter cooler blue)
+  const autumnLight = getAmbientLight(0.5, 'clear', 0, 0, 'autumn');
+  const winterLight = getAmbientLight(0.5, 'clear', 0, 0, 'winter');
+  assert.ok(autumnLight.r > winterLight.r);
+  assert.ok(winterLight.b > autumnLight.b);
+  assert.equal(getSeasonConfig('spring').shortLabel, 'Spring');
+});
+
+test('river crocodiles cannot detect, stalk, telegraph, or leap at a player separated by a wall', () => {
+  // Wall runs vertically along x = 10; river water on both sides (or player standing right beside wall)
+  const wallAt10 = (tx: number) => tx === 10;
+  const isWaterEverywhereExceptWall = (wx: number) => Math.floor(wx) !== 10;
+
+  // Crocodile in river at x = 8.5, player wading in water just behind the wall at x = 11.2 (dist = 2.7 <= leapRange 5.2!)
+  const croc = createCrocodile(1, 8.5, 10.5, 0);
+  croc.cooldown = 0;
+
+  for (let i = 0; i < 20; i++) {
+    const ev = stepCrocodileBehavior(
+      croc,
+      11.2,
+      10.5,
+      true,
+      false,
+      0.05,
+      isWaterEverywhereExceptWall,
+      wallAt10
+    );
+    assert.equal(ev.telegraphStarted, false, 'crocodile must not telegraph through a wall');
+    assert.equal(ev.leapLaunched, false, 'crocodile must not launch leap through a wall');
+    assert.equal(ev.biteDamage, 0, 'crocodile must not bite through a wall');
+    assert.equal(croc.state, 'patrol', 'crocodile must remain unaware in patrol behind a wall');
+  }
+
+  // If a crocodile was mid-telegraph and player ducks behind wall, telegraph aborts back to patrol
+  croc.x = 8.5;
+  croc.y = 10.5;
+  croc.state = 'submerge_telegraph';
+  croc.stateTimer = 0.05;
+  const evAbort = stepCrocodileBehavior(
+    croc,
+    11.2,
+    10.5,
+    true,
+    false,
+    0.05,
+    isWaterEverywhereExceptWall,
+    wallAt10
+  );
+  assert.equal(evAbort.leapLaunched, false);
+  assert.equal(croc.state, 'patrol');
+
+  // Unobstructed player on the same side of the wall (x = 6.0) IS immediately detected and stalked/telegraphed!
+  const openCroc = createCrocodile(2, 8.5, 10.5, 0);
+  openCroc.cooldown = 0;
+  const evOpen = stepCrocodileBehavior(
+    openCroc,
+    6.0,
+    10.5,
+    true,
+    false,
+    0.05,
+    isWaterEverywhereExceptWall,
+    wallAt10
+  );
+  assert.equal(evOpen.telegraphStarted, true, 'unobstructed close player should be detected and trigger leap telegraph');
+  assert.equal(openCroc.state, 'submerge_telegraph');
+});
+
+test('cherry blossoms only appear within cherry blossom tree radius and stop completely outside it', () => {
+  // Single SakuraTree at tile (20, 20) (center 20.5, 20.5) and a Bamboo tile at (40, 20)
+  const getTile = (tx: number, ty: number): TileType => {
+    if (tx === 20 && ty === 20) return TileType.SakuraTree;
+    if (tx === 40 && ty === 20) return TileType.Bamboo;
+    return TileType.Grass;
+  };
+
+  // Standing right next to the Sakura tree: strong proximity > 0.8
+  const rightBeside = computeSakuraTreeProximity(21.5, 20.5, getTile, SAKURA_BLOSSOM_RADIUS);
+  assert.ok(rightBeside > 0.8, 'standing beside a cherry blossom tree should yield strong blossom intensity');
+
+  // Standing near edge of radius (5.5 tiles away): weaker but still active
+  const nearEdge = computeSakuraTreeProximity(26.0, 20.5, getTile, SAKURA_BLOSSOM_RADIUS);
+  assert.ok(nearEdge > 0 && nearEdge < rightBeside, 'blossom intensity should taper smoothly near tree radius edge');
+
+  // Stepping outside SAKURA_BLOSSOM_RADIUS (e.g. 8 tiles away): blossoms stop completely (0)
+  const outside = computeSakuraTreeProximity(28.6, 20.5, getTile, SAKURA_BLOSSOM_RADIUS);
+  assert.equal(outside, 0, 'cherry blossoms must stop completely outside cherry blossom tree radius');
+  assert.equal(findNearbySakuraTrees(28.6, 20.5, getTile, SAKURA_BLOSSOM_RADIUS).length, 0);
+
+  // Standing beside a Bamboo tree (non-cherry blossom tree): zero cherry blossoms
+  assert.equal(computeSakuraTreeProximity(40.5, 21.0, getTile, SAKURA_BLOSSOM_RADIUS), 0);
+
+  // Fallen ground petals only appear within 2 tiles of a SakuraTree, not across distant grass
+  assert.equal(hasNearbySakuraTree(21, 20, getTile, 2), true);
+  assert.equal(hasNearbySakuraTree(25, 20, getTile, 2), false);
+});
+
+
+
 
 

@@ -53,6 +53,12 @@ const INITIAL_HUD: HudSnapshot = {
   realmQuestClaimed: false,
   weather: 'clear',
   weatherLabel: 'Clear',
+  season: 'spring',
+  seasonLabel: 'Spring',
+  seasonAccentHex: '#f9a8d4',
+  snowBuildup: 0,
+  moveSpeedMultiplier: 1.06,
+  footingLabel: 'Spring Breeze (+6%)',
   equippedSword: 'iron',
   unlockedSwords: ['iron'],
   shieldUnlocked: false,
@@ -206,6 +212,10 @@ export default function App() {
     engineRef.current?.cycleWeather();
   }, []);
 
+  const handleCycleSeason = useCallback(() => {
+    engineRef.current?.cycleSeason();
+  }, []);
+
   const handleSelectSword = useCallback((swordId: SwordId) => {
     engineRef.current?.selectSword(swordId);
   }, []);
@@ -343,6 +353,7 @@ export default function App() {
           onToggleMap={handleToggleMap}
           onToggleArmory={handleToggleArmory}
           onCycleWeather={handleCycleWeather}
+          onCycleSeason={handleCycleSeason}
           onCycleSword={handleCycleSword}
           onToggleShield={handleToggleShield}
           onTriggerParry={handleTriggerParry}

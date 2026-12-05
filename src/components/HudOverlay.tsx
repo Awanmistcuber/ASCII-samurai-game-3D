@@ -11,6 +11,7 @@ interface HudOverlayProps {
   onToggleMap: () => void;
   onToggleArmory: () => void;
   onCycleWeather: () => void;
+  onCycleSeason: () => void;
   onCycleSword: () => void;
   onToggleShield: () => void;
   onTriggerParry: () => void;
@@ -30,6 +31,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onToggleMap,
   onToggleArmory,
   onCycleWeather,
+  onCycleSeason,
   onCycleSword,
   onToggleShield,
   onTriggerParry,
@@ -230,10 +232,22 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 {hud.realmName}
               </span>
             </div>
-            <div className="flex items-center justify-end gap-1.5 text-[10px] font-terminal text-[#b8aa96] tabular-nums mt-0.5">
-              <span className="text-[#f3eadc] truncate max-w-[140px]">{hud.biomeName}</span>
+            <div className="flex items-center justify-end gap-1.5 text-[10px] font-terminal text-[#b8aa96] tabular-nums mt-0.5 flex-wrap">
+              <span className="text-[#f3eadc] truncate max-w-[125px]">{hud.biomeName}</span>
               <span className="text-[#5a4e44]">·</span>
-              <span>{hud.timeOfDayLabel}</span>
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onCycleSeason();
+                }}
+                title="Cycle Season [N] (Spring / Summer / Autumn / Winter)"
+                className="hover:text-[#ffffff] underline decoration-dotted underline-offset-2 cursor-pointer shrink-0 font-semibold"
+                style={{ color: hud.seasonAccentHex }}
+              >
+                {hud.seasonLabel} [N]
+              </button>
               <span className="text-[#5a4e44]">·</span>
               <button
                 type="button"
@@ -248,6 +262,24 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 {hud.weatherLabel} [V]
               </button>
             </div>
+            {(hud.footingLabel !== 'Normal' || hud.snowBuildup >= 0.15) && (
+              <div className="flex items-center justify-end gap-2 text-[10px] font-terminal tabular-nums mt-0.5">
+                {hud.snowBuildup >= 0.15 && (
+                  <span className="text-[#bae6fd]">
+                    Snow {Math.round(hud.snowBuildup * 100)}%
+                  </span>
+                )}
+                {hud.footingLabel !== 'Normal' && (
+                  <span
+                    style={{
+                      color: hud.moveSpeedMultiplier >= 1 ? '#86efac' : '#fca5a5',
+                    }}
+                  >
+                    {hud.footingLabel}
+                  </span>
+                )}
+              </div>
+            )}
             <div className="flex items-center justify-end gap-3 mt-1 text-[11px] font-terminal tabular-nums">
               {hud.completedRealms.includes(hud.realmId) ? (
                 <span className="text-[#5eead4]">REALM MASTERED · NEXT OPEN [I]</span>

@@ -18,7 +18,14 @@ import {
   STANCES,
   TileType,
 } from './types';
-import { WeatherType, getWeatherModifiers } from './weather';
+import {
+  SAKURA_BLOSSOM_RADIUS,
+  SeasonType,
+  WeatherType,
+  findNearbySakuraTrees,
+  getWeatherModifiers,
+  hasNearbySakuraTree,
+} from './weather';
 import { ProceduralWorld } from './world';
 
 export interface IsometricViewParams {
@@ -52,6 +59,9 @@ export interface IsometricViewParams {
   weather: WeatherType;
   weatherIntensity: number;
   lightningFlash: number;
+  season?: SeasonType;
+  snowBuildup?: number;
+  sakuraProximity?: number;
   viewTransitionFlash: number;
 }
 
@@ -303,11 +313,15 @@ export class IsometricHybridRenderer {
 
     const realm = REALMS[world.realmId];
     const theme = realm.visualTheme;
+    const season: SeasonType = view.season ?? 'spring';
+    const snowBuildup = Math.max(0, Math.min(1, view.snowBuildup ?? 0));
+    const sakuraProximity = Math.max(0, Math.min(1, view.sakuraProximity ?? 0));
     const ambient = getAmbientLight(
       view.timeOfDay,
       view.weather,
       view.weatherIntensity,
-      view.lightningFlash
+      view.lightningFlash,
+      season
     );
     const weatherMods = getWeatherModifiers(
       view.weather,
@@ -416,7 +430,85 @@ export class IsometricHybridRenderer {
         const visRange = 17.5 * weatherMods.visibilityScale;
         const distAtten = Math.max(0.24, Math.min(1.06, 1.08 - (distFromCam / visRange) * 0.68));
 
-        const palette = getIsoTilePalette(tile, theme, view.elapsedSec, tx, ty);
+        const basePalette = getIsoTilePalette(tile, theme, view.elapsedSec, tx, ty);
+        let topR = basePalette.topRgb[0];
+        let topG = basePalette.topRgb[1];
+        let topB = basePalette.topRgb[2];
+        let sideR = basePalette.sideRgb[0];
+        let sideG = basePalette.sideRgb[1];
+        let sideB = basePalette.sideRgb[2];
+
+        // Seasonal world tinting & progressive snow buildup on ground and roofs
+        if (!basePalette.emissive && tile !== TileType.Water && tile !== TileType.LavaRift) {
+          if (season === 'spring') {
+            if (tile === TileType.SakuraTree) {
+              topR = Math.min(255, topR + 18);
+              topG = Math.min(255, topG + 14);
+              topB = Math.min(255, topB + 22);
+            } else if (
+              tile === TileType.Grass &&
+              ((tx * 17 + ty * 31) & 7) === 0 &&
+              theme !== 'frost' &&
+              theme !== 'haunted' &&
+              theme !== 'india-temple' &&
+              theme !== 'india-divine' &&
+              theme !== 'sea' &&
+              theme !== 'wreck' &&
+              hasNearbySakuraTree(tx, ty, getTile, 2)
+            ) {
+              // Fallen sakura petal patches ONLY underneath/around cherry blossom trees
+              topR = topR * 0.58 + 244 * 0.42;
+              topG = topG * 0.58 + 168 * 0.42;
+              topB = topB * 0.58 + 202 * 0.42;
+            }
+          } else if (season === 'autumn') {
+            if (
+              tile === TileType.Grass ||
+              tile === TileType.TallGrass ||
+              tile === TileType.Reed ||
+              tile === TileType.SakuraTree ||
+              tile === TileType.Bamboo
+            ) {
+              topR = Math.min(255, topR * 1.45 + 58);
+              topG = topG * 0.78 + 22;
+              topB = topB * 0.52;
+              sideR = Math.min(255, sideR * 1.3 + 28);
+              sideG = sideG * 0.76;
+              sideB = sideB * 0.58;
+            }
+          } else if (season === 'summer') {
+            if (tile === TileType.Grass || tile === TileType.TallGrass || tile === TileType.Bamboo) {
+              topG = Math.min(255, topG * 1.14);
+              topR = Math.min(255, topR * 1.06);
+            }
+          }
+
+          if (snowBuildup > 0.04) {
+            const tileJitter = (((tx * 73856093) ^ (ty * 19349663)) >>> 0) % 100;
+            const snowWeight =
+              tile === TileType.StoneRoad || tile === TileType.StoneFloor || tile === TileType.Bridge
+                ? snowBuildup * 0.72
+                : elev.isWall
+                  ? snowBuildup * 0.82
+                  : snowBuildup;
+            const cover = Math.max(0, Math.min(0.92, snowWeight * 1.15 - (tileJitter / 240)));
+            if (cover > 0.05) {
+              topR = topR * (1 - cover) + 216 * cover;
+              topG = topG * (1 - cover) + 236 * cover;
+              topB = topB * (1 - cover) + 252 * cover;
+              const sideCover = cover * 0.36;
+              sideR = sideR * (1 - sideCover) + 148 * sideCover;
+              sideG = sideG * (1 - sideCover) + 178 * sideCover;
+              sideB = sideB * (1 - sideCover) + 210 * sideCover;
+            }
+          }
+        }
+
+        const palette: IsoTilePalette = {
+          topRgb: [topR, topG, topB],
+          sideRgb: [sideR, sideG, sideB],
+          emissive: basePalette.emissive,
+        };
         const depth = tx + ty;
 
         // Determine extruded vertical span (from base floor below to topZ)
@@ -591,9 +683,159 @@ export class IsometricHybridRenderer {
     // 3. Sobel / Edge-Aware Architectural Glyph Pass (sharpens corners, ledges & stairs with | / \ _ =)
     applySobelEdgePass(terminal, this.heightBuf, this.faceBuf, cols, rows);
 
-    // 4. Subtle atmospheric ASCII weather overlay (rain streaks / falling snow / drifting fog)
+    // 4. Subtle atmospheric ASCII seasonal & weather overlays
+    this.drawIsoSeasonalAscii(
+      terminal,
+      world,
+      view,
+      season,
+      snowBuildup,
+      sakuraProximity,
+      tileW,
+      tileH,
+      hScale,
+      centerX,
+      centerY,
+      view.elapsedSec
+    );
     if (view.weather !== 'clear' && view.weatherIntensity > 0.05) {
       this.drawIsoWeatherAscii(terminal, view.weather, view.weatherIntensity, view.elapsedSec);
+    }
+  }
+
+  private drawIsoSeasonalAscii(
+    terminal: AsciiTerminalBuffer,
+    world: ProceduralWorld,
+    view: IsometricViewParams,
+    season: SeasonType,
+    snowBuildup: number,
+    sakuraProximity: number,
+    tileW: number,
+    tileH: number,
+    hScale: number,
+    centerX: number,
+    centerY: number,
+    tSec: number
+  ): void {
+    const cols = terminal.cols;
+    const rows = terminal.rows;
+    if (season === 'spring') {
+      // Only render falling cherry blossoms while player is inside a Sakura tree's radius,
+      // and emit petals locally around those Sakura trees instead of across the whole map.
+      if (sakuraProximity <= 0.01) return;
+      const nearbyTrees = findNearbySakuraTrees(
+        view.playerX,
+        view.playerY,
+        (wx, wy) => world.getTile(wx, wy),
+        SAKURA_BLOSSOM_RADIUS
+      );
+      if (nearbyTrees.length === 0) return;
+
+      const petalsPerTree = Math.max(4, Math.round(14 * sakuraProximity));
+      for (let ti = 0; ti < nearbyTrees.length; ti++) {
+        const tree = nearbyTrees[ti];
+        const treePt = projectIsometric(
+          tree.x,
+          tree.y,
+          1.45,
+          view.camX,
+          view.camY,
+          view.camZ,
+          tileW,
+          tileH,
+          hScale,
+          centerX,
+          centerY
+        );
+        const spreadX = tileW * 2.3;
+        const spreadY = tileH * 2.8;
+        for (let i = 0; i < petalsPerTree; i++) {
+          const seed = ((ti * 97 + i + 19) * 2654435761) >>> 0;
+          const phase = ((tSec * (0.42 + (seed % 5) * 0.08) + ((seed >>> 6) % 100) * 0.01) % 1 + 1) % 1;
+          const startOffX = ((((seed >>> 12) % 100) / 100) * 2 - 1) * spreadX * 0.72;
+          const sway = Math.sin(tSec * 2.2 + i + ti) * (tileW * 0.35);
+          const col = Math.round(treePt.x + startOffX + phase * spreadX * 0.55 + sway);
+          const row = Math.round(treePt.y - tileH * 0.8 + phase * spreadY);
+          if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
+          const idx = row * cols + col;
+          terminal.setCell(
+            col,
+            row,
+            i % 3 === 0 ? 42 : 44, // '*' or ','
+            255,
+            i % 2 === 0 ? 186 : 154,
+            212,
+            terminal.back.bgR[idx],
+            terminal.back.bgG[idx],
+            terminal.back.bgB[idx],
+            i % 3 === 0 ? 1 : 0
+          );
+        }
+      }
+    } else if (season === 'summer') {
+      const count = 34;
+      for (let i = 0; i < count; i++) {
+        const pulse = Math.sin(tSec * 2.8 + i * 1.7) * 0.5 + 0.5;
+        if (pulse < 0.4) continue;
+        const seed = (i + 53) * 1597334677;
+        const col = (((seed >>> 7) + Math.floor(Math.sin(tSec + i) * 3)) % cols + cols) % cols;
+        const row = (((seed >>> 15) + Math.floor(Math.cos(tSec * 0.8 + i) * 2)) % rows + rows) % rows;
+        const idx = row * cols + col;
+        terminal.setCell(
+          col,
+          row,
+          pulse > 0.78 ? 42 : 46,
+          252,
+          230,
+          126,
+          terminal.back.bgR[idx],
+          terminal.back.bgG[idx],
+          terminal.back.bgB[idx],
+          pulse > 0.78 ? 1 : 0
+        );
+      }
+    } else if (season === 'autumn') {
+      const count = 58;
+      for (let i = 0; i < count; i++) {
+        const seed = (i + 89) * 2246822519;
+        const drift = Math.floor(Math.sin(tSec * 1.9 + i) * 4 - tSec * 9);
+        const col = (((seed >>> 8) + drift) % cols + cols) % cols;
+        const row = (((seed >>> 16) + Math.floor(tSec * 14 + i * 6)) % rows + rows) % rows;
+        const idx = row * cols + col;
+        const crimson = i % 2 === 0;
+        terminal.setCell(
+          col,
+          row,
+          i % 3 === 0 ? 126 : 44, // '~' or ','
+          crimson ? 246 : 252,
+          crimson ? 92 : 168,
+          44,
+          terminal.back.bgR[idx],
+          terminal.back.bgG[idx],
+          terminal.back.bgB[idx],
+          i % 3 === 0 ? 1 : 0
+        );
+      }
+    } else if (season === 'winter') {
+      const count = Math.floor(42 + snowBuildup * 46);
+      for (let i = 0; i < count; i++) {
+        const seed = (i + 107) * 3266489917;
+        const col = (((seed >>> 7) - Math.floor(tSec * 11)) % cols + cols) % cols;
+        const row = (((seed >>> 15) + Math.floor(tSec * 15 + i * 5)) % rows + rows) % rows;
+        const idx = row * cols + col;
+        terminal.setCell(
+          col,
+          row,
+          i % 3 === 0 ? 42 : 46,
+          232,
+          246,
+          255,
+          terminal.back.bgR[idx],
+          terminal.back.bgG[idx],
+          terminal.back.bgB[idx],
+          i % 3 === 0 ? 1 : 0
+        );
+      }
     }
   }
 

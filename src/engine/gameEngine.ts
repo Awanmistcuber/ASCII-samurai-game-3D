@@ -4,6 +4,7 @@ import {
   computeAttackDamage,
   computeFightingSkillDamage,
   createEnemy,
+  hasLineOfSight,
   resolveDefeatCause,
   resolveElementalReaction,
   resolvePerfectParry,
@@ -50,11 +51,21 @@ import {
 } from './realms';
 import { hash2D } from './rng';
 import {
+  SAKURA_BLOSSOM_RADIUS,
+  SeasonState,
+  SeasonType,
   WeatherState,
   WeatherType,
+  computeMovementSpeedMultiplier,
+  computeSakuraTreeProximity,
+  createSeasonState,
   createWeatherState,
+  cycleNextSeason,
   cycleNextWeather,
+  findNearbySakuraTrees,
+  getSeasonConfig,
   getWeatherModifiers,
+  stepSeasonState,
   stepWeatherState,
 } from './weather';
 import {
@@ -121,8 +132,9 @@ export class SamuraiGameEngine {
   private outcome: RunOutcomeSnapshot | null = null;
   private lastDamageSource: DefeatCause | null = null;
 
-  // Dynamic Weather, 10-Realm Unlock Campaign, Armory & New Fighting Skills
+  // Dynamic Seasonal Weather Cycle, 10-Realm Unlock Campaign, Armory & New Fighting Skills
   private weatherState: WeatherState = createWeatherState('clear');
+  private seasonState: SeasonState = createSeasonState('spring');
   private armory: ArmoryState = createInitialArmory();
   private campaign: CampaignState = createInitialCampaign();
   private shieldBlockFlash = 0;
@@ -359,6 +371,7 @@ export class SamuraiGameEngine {
     const riverParam = params.get('river');
     const realmParam = params.get('realm') as RealmId | null;
     const weatherParam = params.get('weather') as WeatherType | null;
+    const seasonParam = params.get('season') as SeasonType | null;
     const showcaseParam = params.get('showcase');
     const unlockAllParam = params.get('unlockall');
     const swordParam = params.get('sword') as SwordId | null;
@@ -380,6 +393,21 @@ export class SamuraiGameEngine {
     if (viewParam === 'iso' || viewParam === 'isometric') {
       this.viewMode = 'isometric';
       this.terminal.invalidateAll();
+      this.emitHud();
+    }
+
+    if (
+      seasonParam &&
+      (seasonParam === 'spring' ||
+        seasonParam === 'summer' ||
+        seasonParam === 'autumn' ||
+        seasonParam === 'winter')
+    ) {
+      this.seasonState = createSeasonState(seasonParam);
+      if (seasonParam === 'winter' && !weatherParam) {
+        this.weatherState = createWeatherState('snow');
+        this.weatherState.intensity = 0.92;
+      }
       this.emitHud();
     }
 
@@ -584,6 +612,9 @@ export class SamuraiGameEngine {
       seed !== undefined ? seed >>> 0 : ((Date.now() ^ (Math.random() * 0xffffffff)) >>> 0);
     this.world = new ProceduralWorld(chosenSeed, realmId);
     this.weatherState = createWeatherState(REALMS[realmId].defaultWeather);
+    this.seasonState = createSeasonState(
+      REALMS[realmId].visualTheme === 'frost' ? 'winter' : 'spring'
+    );
     this.armory = createInitialArmory();
     this.campaign = createInitialCampaign();
     if (!this.campaign.unlockedRealms.includes(realmId)) {
@@ -679,6 +710,11 @@ export class SamuraiGameEngine {
 
     this.weatherState = createWeatherState(
       data.world.weather ?? REALMS[realmId].defaultWeather
+    );
+    this.seasonState = createSeasonState(
+      data.world.season ?? (REALMS[realmId].visualTheme === 'frost' ? 'winter' : 'spring'),
+      90,
+      data.world.snowBuildup
     );
     this.armory = data.armory
       ? {
@@ -787,6 +823,8 @@ export class SamuraiGameEngine {
       world: {
         realmId: this.world.realmId,
         weather: this.weatherState.current,
+        season: this.seasonState.current,
+        snowBuildup: Number(this.seasonState.snowBuildup.toFixed(3)),
         timeOfDay: this.timeOfDay,
         attunedShrineIds: this.world.shrines.filter((s) => s.attuned).map((s) => s.id),
         openedChestIds: this.world.chests.filter((c) => c.opened).map((c) => c.id),
@@ -915,6 +953,41 @@ export class SamuraiGameEngine {
     this.emitHud();
   }
 
+  public cycleSeason(): void {
+    const next = cycleNextSeason(this.seasonState.current);
+    this.seasonState.current = next;
+    this.seasonState.progress = 0;
+    if (next === 'winter') {
+      this.seasonState.snowBuildup = Math.max(this.seasonState.snowBuildup, 0.68);
+      this.weatherState.current = 'snow';
+      this.weatherState.intensity = 0.92;
+      this.weatherState.timer = 45;
+    } else if (next === 'spring') {
+      this.seasonState.snowBuildup = Math.min(this.seasonState.snowBuildup, 0.08);
+      this.weatherState.current = 'clear';
+      this.weatherState.intensity = 0;
+      this.weatherState.timer = 45;
+    } else if (next === 'summer') {
+      this.seasonState.snowBuildup = 0;
+      this.weatherState.current = 'clear';
+      this.weatherState.intensity = 0;
+      this.weatherState.timer = 45;
+    } else if (next === 'autumn') {
+      this.seasonState.snowBuildup = 0;
+      this.weatherState.current = 'fog';
+      this.weatherState.intensity = 0.65;
+      this.weatherState.timer = 45;
+    }
+    const sc = getSeasonConfig(next);
+    this.reactionBanner = {
+      text: `SEASON: ${sc.label.toUpperCase()}`,
+      color: sc.accentHex,
+      timer: 1.8,
+    };
+    this.terminal.invalidateAll();
+    this.emitHud();
+  }
+
   public selectSword(swordId: SwordId): void {
     if (!this.armory.unlockedSwords.includes(swordId)) return;
     this.armory.equippedSword = swordId;
@@ -982,6 +1055,11 @@ export class SamuraiGameEngine {
       this.world.markRelicClaimed(qid);
     }
     this.weatherState = createWeatherState(REALMS[targetRealm].defaultWeather);
+    if (REALMS[targetRealm].visualTheme === 'frost') {
+      this.seasonState = createSeasonState('winter');
+    } else if (this.seasonState.current === 'winter' && REALMS[targetRealm].defaultWeather !== 'snow') {
+      this.seasonState = createSeasonState('spring');
+    }
     this.timeOfDay = REALMS[targetRealm].defaultTimeOfDay;
     this.playerX = this.world.spawnX - 2.0;
     this.playerY = this.world.spawnY + 0.5;
@@ -1095,14 +1173,45 @@ export class SamuraiGameEngine {
     for (const p of this.projectiles) p.active = false;
   }
 
+  private isCherryBlossomRealm(): boolean {
+    const theme = REALMS[this.world.realmId].visualTheme;
+    return (
+      theme !== 'frost' &&
+      theme !== 'haunted' &&
+      theme !== 'india-temple' &&
+      theme !== 'india-divine' &&
+      theme !== 'sea' &&
+      theme !== 'wreck'
+    );
+  }
+
+  private getSakuraProximityAt(cx: number, cy: number): number {
+    if (!this.isCherryBlossomRealm()) return 0;
+    return computeSakuraTreeProximity(
+      cx,
+      cy,
+      (wx, wy) => this.world.getTile(wx, wy),
+      SAKURA_BLOSSOM_RADIUS
+    );
+  }
+
   private seedTitleAmbientPetals(): void {
-    for (let i = 0; i < 48; i++) {
+    if (!this.isCherryBlossomRealm()) return;
+    const trees = findNearbySakuraTrees(
+      this.world.spawnX,
+      this.world.spawnY,
+      (wx, wy) => this.world.getTile(wx, wy),
+      SAKURA_BLOSSOM_RADIUS + 4
+    );
+    if (trees.length === 0) return;
+    for (let i = 0; i < 24; i++) {
+      const tree = trees[i % trees.length];
       this.spawnParticle(
-        this.world.spawnX + (Math.random() - 0.3) * 26,
-        this.world.spawnY + (Math.random() - 0.5) * 20,
-        -0.6 - Math.random() * 0.8,
-        0.3 + Math.random() * 0.5,
-        3.5 + Math.random() * 3.5,
+        tree.x + (Math.random() - 0.5) * 3.2,
+        tree.y + (Math.random() - 0.5) * 3.2,
+        -0.5 - Math.random() * 0.5,
+        0.25 + Math.random() * 0.4,
+        2.5 + Math.random() * 2.5,
         Math.random() > 0.5 ? 44 : 42,
         248,
         166,
@@ -1222,6 +1331,11 @@ export class SamuraiGameEngine {
     if (code === 'KeyV') {
       e.preventDefault();
       this.cycleWeather();
+      return;
+    }
+    if (code === 'KeyN') {
+      e.preventDefault();
+      this.cycleSeason();
       return;
     }
     if (code === 'KeyC' || code === 'Digit4') {
@@ -1403,7 +1517,22 @@ export class SamuraiGameEngine {
 
     this.playTime += dt;
     this.timeOfDay = (this.timeOfDay + dt / 240) % 1;
-    stepWeatherState(this.weatherState, dt, REALMS[this.world.realmId].weatherPool);
+    stepWeatherState(
+      this.weatherState,
+      dt,
+      REALMS[this.world.realmId].weatherPool,
+      Math.random,
+      this.seasonState.current
+    );
+    const seasonAdvanced = stepSeasonState(this.seasonState, this.weatherState, dt);
+    if (seasonAdvanced) {
+      const sc = getSeasonConfig(this.seasonState.current);
+      this.reactionBanner = {
+        text: `SEASON SHIFT: ${sc.label.toUpperCase()}`,
+        color: sc.accentHex,
+        timer: 2.2,
+      };
+    }
 
     if (this.crocLeapOverlayTimer > 0) {
       this.crocLeapOverlayTimer = Math.max(0, this.crocLeapOverlayTimer - dt);
@@ -1427,7 +1556,9 @@ export class SamuraiGameEngine {
       biome,
       this.timeOfDay,
       this.wasPlayerInWater,
-      this.settings.weatherEffects ? this.weatherState.lightningFlash : 0
+      this.settings.weatherEffects ? this.weatherState.lightningFlash : 0,
+      this.seasonState.current,
+      this.settings.weatherEffects ? this.seasonState.snowBuildup : 0
     );
   }
 
@@ -1586,9 +1717,17 @@ export class SamuraiGameEngine {
     this.wasPlayerInWater = inWater;
 
     const stanceCfg = STANCES[this.stance];
+    const seasonalSpeed = computeMovementSpeedMultiplier(
+      this.seasonState.current,
+      this.settings.weatherEffects ? this.weatherState.current : 'clear',
+      this.settings.weatherEffects ? this.weatherState.intensity : 0,
+      this.settings.weatherEffects ? this.seasonState.snowBuildup : 0
+    ).multiplier;
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
-      const dashSpeed = inWater ? 15.2 : 19.5;
+      // Snow buildup & seasonal weather gently affect dash lunge reach as well
+      const dashSeasonScale = 0.55 + seasonalSpeed * 0.45;
+      const dashSpeed = (inWater ? 15.2 : 19.5) * dashSeasonScale;
       this.movePlayerWithCollision(this.dashDirX * dashSpeed * dt, this.dashDirY * dashSpeed * dt);
       if (inWater) {
         this.spawnWaterSplash(this.playerX, this.playerY, 2);
@@ -1596,9 +1735,9 @@ export class SamuraiGameEngine {
     } else {
       this.playerStamina = Math.min(this.playerMaxStamina, this.playerStamina + dt * 26);
       if (iLen > 0.001) {
-        // Wading through waist-deep river current slows walking, forcing smart dodges around crocs
+        // Wading through waist-deep river current + seasonal snowdrifts/weather affect movement speed
         const waterDrag = inWater ? 0.56 : 1.0;
-        const moveSpeed = 6.8 * stanceCfg.speedBonus * waterDrag;
+        const moveSpeed = 6.8 * stanceCfg.speedBonus * waterDrag * seasonalSpeed;
         const moved = this.movePlayerWithCollision(ix * moveSpeed * dt, iy * moveSpeed * dt);
         this.walkDistance += moved;
         this.footstepAccum += moved;
@@ -2221,6 +2360,17 @@ export class SamuraiGameEngine {
       if (this.enemies[i].hasAttackToken) activeTokens++;
     }
 
+    const isWallBlocked = (tx: number, ty: number) => this.world.isOpaque(tx, ty);
+    const isEnemyWalkable = (wx: number, wy: number) => {
+      const r = 0.22;
+      return (
+        this.world.isWalkable(wx - r, wy - r) &&
+        this.world.isWalkable(wx + r, wy - r) &&
+        this.world.isWalkable(wx - r, wy + r) &&
+        this.world.isWalkable(wx + r, wy + r)
+      );
+    };
+
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const enemy = this.enemies[i];
       if (Math.hypot(enemy.x - this.playerX, enemy.y - this.playerY) > 46) {
@@ -2236,7 +2386,8 @@ export class SamuraiGameEngine {
         dt,
         activeTokens,
         MAX_ATTACK_TOKENS,
-        (wx, wy) => this.world.isWalkable(wx, wy)
+        isEnemyWalkable,
+        isWallBlocked
       );
       if (!wasToken && enemy.hasAttackToken) activeTokens++;
       if (wasToken && !enemy.hasAttackToken) activeTokens = Math.max(0, activeTokens - 1);
@@ -2247,7 +2398,10 @@ export class SamuraiGameEngine {
       if (ev.slamAoeRadius > 0) {
         this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.35);
       }
-      if (ev.meleeHitDamage > 0) {
+      if (
+        ev.meleeHitDamage > 0 &&
+        hasLineOfSight(enemy.x, enemy.y, this.playerX, this.playerY, isWallBlocked)
+      ) {
         const dx = this.playerX - enemy.x;
         const dy = this.playerY - enemy.y;
         const d = Math.hypot(dx, dy) || 1;
@@ -2258,7 +2412,10 @@ export class SamuraiGameEngine {
           archetype: enemy.archetype,
         });
       }
-      if (ev.fireProjectile) {
+      if (
+        ev.fireProjectile &&
+        hasLineOfSight(enemy.x, enemy.y, this.playerX, this.playerY, isWallBlocked)
+      ) {
         const dx = this.playerX - enemy.x;
         const dy = this.playerY - enemy.y;
         const d = Math.hypot(dx, dy) || 1;
@@ -2341,6 +2498,7 @@ export class SamuraiGameEngine {
         continue;
       }
 
+      const isWallBlocked = (tx: number, ty: number) => this.world.isOpaque(tx, ty);
       const ev = stepCrocodileBehavior(
         croc,
         this.playerX,
@@ -2348,7 +2506,8 @@ export class SamuraiGameEngine {
         playerInWater,
         this.invulnTimer > 0,
         dt,
-        isWaterFn
+        isWaterFn,
+        isWallBlocked
       );
 
       if (ev.splashAt) {
@@ -2360,7 +2519,12 @@ export class SamuraiGameEngine {
       if (ev.leapLaunched) {
         this.audio.playCrocLeapRoar();
       }
-      if (ev.biteDamage > 0) {
+      if (
+        ev.biteDamage > 0 &&
+        hasLineOfSight(croc.x, croc.y, this.playerX, this.playerY, (tx, ty) =>
+          this.world.isOpaque(tx, ty)
+        )
+      ) {
         // Trigger the dramatic full-screen open-jaw crocodile vaulting over the user!
         this.crocLeapOverlayTimer = this.crocLeapOverlayDuration;
         this.audio.playCrocBite();
@@ -2634,21 +2798,36 @@ export class SamuraiGameEngine {
   }
 
   private updateProjectiles(dt: number): void {
+    const isWallBlocked = (tx: number, ty: number) => this.world.isOpaque(tx, ty);
+
     for (let i = 0; i < this.projectiles.length; i++) {
       const p = this.projectiles[i];
       if (!p.active) continue;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
+
+      const prevX = p.x;
+      const prevY = p.y;
+      const nextX = prevX + p.vx * dt;
+      const nextY = prevY + p.vy * dt;
       p.life -= dt;
-      if (p.life <= 0 || this.world.isOpaque(Math.floor(p.x), Math.floor(p.y))) {
+
+      // Exact segment wall check so fast projectiles never tunnel through wall corners
+      if (
+        p.life <= 0 ||
+        !hasLineOfSight(prevX, prevY, nextX, nextY, isWallBlocked)
+      ) {
         p.active = false;
         continue;
       }
+      p.x = nextX;
+      p.y = nextY;
 
       if (p.fromPlayer) {
         for (const enemy of this.enemies) {
           if (enemy.state === 'dying') continue;
-          if (Math.hypot(enemy.x - p.x, enemy.y - p.y) <= (p.piercing ? 1.65 : 1.3)) {
+          if (
+            Math.hypot(enemy.x - p.x, enemy.y - p.y) <= (p.piercing ? 1.65 : 1.3) &&
+            hasLineOfSight(p.x, p.y, enemy.x, enemy.y, isWallBlocked)
+          ) {
             const d = Math.hypot(p.vx, p.vy) || 1;
             this.applyDamageToEnemy(enemy, p.damage, p.element, p.vx / d, p.vy / d, 4.5, Boolean(p.piercing));
             if (!p.piercing) {
@@ -2658,7 +2837,11 @@ export class SamuraiGameEngine {
           }
         }
       } else {
-        if (Math.hypot(this.playerX - p.x, this.playerY - p.y) <= 1.15) {
+        // Enemy projectiles can never bleed damage through a wall even if the player hugs the opposite wall face
+        if (
+          Math.hypot(this.playerX - p.x, this.playerY - p.y) <= 1.15 &&
+          hasLineOfSight(p.x, p.y, this.playerX, this.playerY, isWallBlocked)
+        ) {
           if (this.parryActiveTimer > 0) {
             // Perfect Parry reflects enemy projectile straight back at high speed!
             p.fromPlayer = true;
@@ -2717,6 +2900,10 @@ export class SamuraiGameEngine {
   }
 
   private updateParticles(dt: number): void {
+    const refX = this.phase === 'title' ? this.titleCamX : this.playerX;
+    const refY = this.phase === 'title' ? this.titleCamY : this.playerY;
+    const inSakuraRange = this.getSakuraProximityAt(refX, refY) > 0.01;
+
     for (let i = 0; i < MAX_PARTICLES; i++) {
       if (!this.pActive[i]) continue;
       this.pAge[i] += dt;
@@ -2726,6 +2913,11 @@ export class SamuraiGameEngine {
       }
       this.pX[i] += this.pVx[i] * dt;
       this.pY[i] += this.pVy[i] * dt;
+
+      // Immediately clear lingering cherry blossom petals when player steps outside sakura tree radius
+      if (!inSakuraRange && this.pR[i] === 248 && this.pG[i] === 166 && this.pB[i] === 198) {
+        this.pActive[i] = 0;
+      }
     }
   }
 
@@ -2735,22 +2927,35 @@ export class SamuraiGameEngine {
     if (this.ambientPetalTimer < 0.08) return;
     this.ambientPetalTimer = 0;
 
+    // Cherry blossoms ONLY spawn when player is inside a cherry blossom tree's radius
+    if (this.isCherryBlossomRealm() && this.seasonState.current !== 'winter') {
+      const nearbySakura = findNearbySakuraTrees(
+        centerX,
+        centerY,
+        (wx, wy) => this.world.getTile(wx, wy),
+        SAKURA_BLOSSOM_RADIUS
+      );
+      if (nearbySakura.length > 0) {
+        const tree = nearbySakura[Math.floor(Math.random() * nearbySakura.length)];
+        this.spawnParticle(
+          tree.x + (Math.random() - 0.5) * 2.8,
+          tree.y + (Math.random() - 0.5) * 2.8,
+          -0.6 - Math.random() * 0.5,
+          0.25 + Math.random() * 0.35,
+          2.2 + Math.random() * 1.4,
+          Math.random() > 0.5 ? 44 : 42,
+          248,
+          166,
+          198
+        );
+        return;
+      }
+    }
+
     const wx = centerX + (Math.random() - 0.5) * 24;
     const wy = centerY + (Math.random() - 0.5) * 24;
 
-    if (biome === 0 || biome === 3) {
-      this.spawnParticle(
-        wx,
-        wy,
-        -0.7 - Math.random() * 0.6,
-        0.3 + Math.random() * 0.4,
-        3.2 + Math.random() * 2.0,
-        Math.random() > 0.5 ? 44 : 42,
-        248,
-        166,
-        198
-      );
-    } else if (biome === 1) {
+    if (biome === 1) {
       this.spawnParticle(
         wx,
         wy,
@@ -2774,7 +2979,7 @@ export class SamuraiGameEngine {
         128,
         74
       );
-    } else {
+    } else if (biome === 2) {
       this.spawnParticle(wx, wy, -0.5, 0.2, 2.6, 46, 162, 218, 240);
     }
   }
@@ -2832,6 +3037,9 @@ export class SamuraiGameEngine {
     }
 
     const playerGroundZ = this.getGroundElevationAt(this.playerX, this.playerY);
+    const sakuraProximity = this.settings.weatherEffects
+      ? this.getSakuraProximityAt(camX, camY)
+      : 0;
 
     if (this.viewMode === 'isometric' && this.phase !== 'title') {
       const isoView = {
@@ -2865,6 +3073,9 @@ export class SamuraiGameEngine {
         weather: this.settings.weatherEffects ? this.weatherState.current : ('clear' as WeatherType),
         weatherIntensity: this.settings.weatherEffects ? this.weatherState.intensity : 0,
         lightningFlash: this.settings.weatherEffects ? this.weatherState.lightningFlash : 0,
+        season: this.seasonState.current,
+        snowBuildup: this.settings.weatherEffects ? this.seasonState.snowBuildup : 0,
+        sakuraProximity,
         viewTransitionFlash: this.viewTransitionFlash,
       };
 
@@ -2924,6 +3135,9 @@ export class SamuraiGameEngine {
           weather: this.settings.weatherEffects ? this.weatherState.current : 'clear',
           weatherIntensity: this.settings.weatherEffects ? this.weatherState.intensity : 0,
           lightningFlash: this.settings.weatherEffects ? this.weatherState.lightningFlash : 0,
+          season: this.seasonState.current,
+          snowBuildup: this.settings.weatherEffects ? this.seasonState.snowBuildup : 0,
+          sakuraProximity,
           equippedSword: this.armory.equippedSword,
           shieldActive: this.armory.shieldUnlocked && this.armory.shieldActive,
           shieldBlockFlash: this.shieldBlockFlash,
@@ -3008,6 +3222,13 @@ export class SamuraiGameEngine {
       this.weatherState.intensity,
       this.weatherState.lightningFlash
     );
+    const seasonCfg = getSeasonConfig(this.seasonState.current);
+    const speedImpact = computeMovementSpeedMultiplier(
+      this.seasonState.current,
+      this.settings.weatherEffects ? this.weatherState.current : 'clear',
+      this.settings.weatherEffects ? this.weatherState.intensity : 0,
+      this.settings.weatherEffects ? this.seasonState.snowBuildup : 0
+    );
     const realmDef = REALMS[this.world.realmId];
     const realmStats = this.campaign.realmStats[this.world.realmId] ?? {
       shrines: 0,
@@ -3047,6 +3268,12 @@ export class SamuraiGameEngine {
       realmQuestClaimed,
       weather: this.weatherState.current,
       weatherLabel: weatherMods.label,
+      season: this.seasonState.current,
+      seasonLabel: seasonCfg.shortLabel,
+      seasonAccentHex: seasonCfg.accentHex,
+      snowBuildup: Number(this.seasonState.snowBuildup.toFixed(2)),
+      moveSpeedMultiplier: speedImpact.multiplier,
+      footingLabel: speedImpact.label,
       equippedSword: this.armory.equippedSword,
       unlockedSwords: [...this.armory.unlockedSwords],
       shieldUnlocked: this.armory.shieldUnlocked,

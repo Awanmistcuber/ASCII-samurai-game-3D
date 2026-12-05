@@ -1,3 +1,4 @@
+import { hasLineOfSight } from './combat';
 import { TileType } from './types';
 
 export type CrocodileState =
@@ -110,7 +111,7 @@ export function collectRiverSpawnCandidates(
 /**
  * Pure per-tick simulation for a single river crocodile:
  * - Patrols water channels swiftly
- * - Aggressively stalks players wading in the river or standing on the bank
+ * - Aggressively stalks players wading in the river or standing on the bank ONLY when line-of-sight is unobstructed by walls
  * - Telegraphs briefly with jaws cracking open before leaping high out of the water
  * - Launches a parabolic open-mouth lunge over the player's position that must be dodged!
  */
@@ -121,7 +122,8 @@ export function stepCrocodileBehavior(
   playerInWater: boolean,
   playerInvuln: boolean,
   dt: number,
-  isWater: (wx: number, wy: number) => boolean
+  isWater: (wx: number, wy: number) => boolean,
+  isWallBlocked?: (tileX: number, tileY: number) => boolean
 ): CrocodileStepEvent {
   const ev: CrocodileStepEvent = {
     telegraphStarted: false,
@@ -140,18 +142,39 @@ export function stepCrocodileBehavior(
   const dy = playerY - croc.y;
   const dist = Math.hypot(dx, dy);
   const toPlayerAngle = Math.atan2(dy, dx);
+  const clearSight = isWallBlocked
+    ? hasLineOfSight(croc.x, croc.y, playerX, playerY, isWallBlocked)
+    : true;
 
   // 1. AIRBORNE PARABOLIC LEAP (jumps high over/onto the player with mouth wide open!)
   if (croc.state === 'leap') {
     const leapDuration = 0.54;
+    const prevX = croc.x;
+    const prevY = croc.y;
     croc.leapProgress = Math.min(1, croc.leapProgress + dt / leapDuration);
     const t = croc.leapProgress;
 
-    croc.x = croc.leapStartX + (croc.leapTargetX - croc.leapStartX) * t;
-    croc.y = croc.leapStartY + (croc.leapTargetY - croc.leapStartY) * t;
+    const nextX = croc.leapStartX + (croc.leapTargetX - croc.leapStartX) * t;
+    const nextY = croc.leapStartY + (croc.leapTargetY - croc.leapStartY) * t;
+
+    // Never allow a crocodile leap to pass through a solid wall
+    if (isWallBlocked && !hasLineOfSight(prevX, prevY, nextX, nextY, isWallBlocked)) {
+      croc.state = 'recover';
+      croc.stateTimer = 0.65;
+      croc.cooldown = 1.05;
+      croc.leapProgress = 0;
+      ev.splashAt = { x: croc.x, y: croc.y };
+      return ev;
+    }
+
+    croc.x = nextX;
+    croc.y = nextY;
 
     // Strike window during the crest & downward pounce over the player
-    if (!croc.hitDealt && !playerInvuln && t >= 0.34 && t <= 0.88) {
+    const postLeapSight = isWallBlocked
+      ? hasLineOfSight(croc.x, croc.y, playerX, playerY, isWallBlocked)
+      : true;
+    if (!croc.hitDealt && !playerInvuln && postLeapSight && t >= 0.34 && t <= 0.88) {
       const hitDist = Math.hypot(playerX - croc.x, playerY - croc.y);
       if (hitDist <= 1.38) {
         croc.hitDealt = true;
@@ -174,6 +197,12 @@ export function stepCrocodileBehavior(
 
   // 2. TELEGRAPH COIL (0.40s brief hiss & jaws cracking open before vaulting!)
   if (croc.state === 'submerge_telegraph') {
+    if (!clearSight) {
+      // Lost visual behind a wall — abort leap and resume patrol
+      croc.state = 'patrol';
+      croc.stateTimer = 0.65;
+      return ev;
+    }
     croc.angle = toPlayerAngle;
     croc.stateTimer -= dt;
     // Slight recoil backward in water as it coils
@@ -230,8 +259,8 @@ export function stepCrocodileBehavior(
 
   const aggroRange = playerInWater ? 19.5 : 11.5;
 
-  // 4. STALK & INTERCEPT
-  if (dist <= aggroRange && nearWaterBank) {
+  // 4. STALK & INTERCEPT (never detects player if a wall sits between them)
+  if (clearSight && dist <= aggroRange && nearWaterBank) {
     croc.state = 'stalk';
     croc.angle = toPlayerAngle;
 

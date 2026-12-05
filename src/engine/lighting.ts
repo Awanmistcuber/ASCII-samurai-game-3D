@@ -1,5 +1,5 @@
 import { LightSource, LightingQuality } from './types';
-import { WeatherType, getWeatherModifiers } from './weather';
+import { SeasonType, WeatherType, getSeasonConfig, getWeatherModifiers } from './weather';
 
 export interface AmbientLight {
   r: number;
@@ -17,7 +17,8 @@ export function getAmbientLight(
   timeOfDay: number,
   weather: WeatherType = 'clear',
   weatherIntensity = 1.0,
-  lightningFlash = 0
+  lightningFlash = 0,
+  season?: SeasonType
 ): AmbientLight {
   const t = ((timeOfDay % 1) + 1) % 1;
 
@@ -48,9 +49,10 @@ export function getAmbientLight(
   }
 
   const wm = getWeatherModifiers(weather, weatherIntensity, lightningFlash);
-  r = Math.min(1.5, r * wm.ambientMultR);
-  g = Math.min(1.5, g * wm.ambientMultG);
-  b = Math.min(1.5, b * wm.ambientMultB);
+  const sc = season ? getSeasonConfig(season) : null;
+  r = Math.min(1.5, r * wm.ambientMultR * (sc ? sc.ambientMultR : 1));
+  g = Math.min(1.5, g * wm.ambientMultG * (sc ? sc.ambientMultG : 1));
+  b = Math.min(1.5, b * wm.ambientMultB * (sc ? sc.ambientMultB : 1));
 
   let label = 'Midnight';
   if (t >= 0.23 && t < 0.38) label = 'Dawn';
@@ -93,9 +95,10 @@ export class DynamicLightingEngine {
     viewportOpaqueMask?: Uint8Array,
     weather: WeatherType = 'clear',
     weatherIntensity = 1.0,
-    lightningFlash = 0
+    lightningFlash = 0,
+    season?: SeasonType
   ): AmbientLight {
-    const ambient = getAmbientLight(timeOfDay, weather, weatherIntensity, lightningFlash);
+    const ambient = getAmbientLight(timeOfDay, weather, weatherIntensity, lightningFlash, season);
     const len = this.cols * this.rows;
     this.lightR.fill(ambient.r, 0, len);
     this.lightG.fill(ambient.g, 0, len);

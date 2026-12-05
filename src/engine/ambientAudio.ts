@@ -1,5 +1,5 @@
 import { BiomeId } from './types';
-import { WeatherType } from './weather';
+import { getSeasonConfig, SeasonType, WeatherType } from './weather';
 
 export interface AmbientChannelMix {
   /** Swirling wind & high-altitude gusts (0..1) */
@@ -22,16 +22,20 @@ function clamp01(v: number): number {
 
 /**
  * Computes target normalized volumes (0..1) for wind, rain, and forest crickets
- * from the active weather type, weather intensity, biome, and time of day.
+ * from the active weather type, weather intensity, biome, time of day, season, and snow buildup.
  */
 export function computeTargetAmbientMix(
   weather: WeatherType,
   weatherIntensity: number,
   biome: BiomeId,
   timeOfDay: number,
-  inWater = false
+  inWater = false,
+  season: SeasonType = 'spring',
+  snowBuildup = 0
 ): AmbientChannelMix {
   const intensity = clamp01(weatherIntensity);
+  const snow = clamp01(snowBuildup);
+  const seasonCfg = getSeasonConfig(season);
   const t = ((timeOfDay % 1) + 1) % 1;
   // Crickets sing loudest during dusk, twilight, and moonlight; softer at bright noon
   const isNightOrTwilight = t < 0.34 || t >= 0.64;
@@ -66,9 +70,9 @@ export function computeTargetAmbientMix(
       break;
   }
 
-  let wind = baseWind;
+  let wind = baseWind + seasonCfg.windDelta + snow * 0.14;
   let rain = 0;
-  let crickets = baseCrickets * twilightFactor;
+  let crickets = baseCrickets * twilightFactor * seasonCfg.cricketsMult * (1 - snow * 0.85);
 
   if (inWater) {
     wind = Math.min(1, wind + 0.08);
@@ -77,18 +81,18 @@ export function computeTargetAmbientMix(
 
   switch (weather) {
     case 'rain':
-      rain = 0.12 + 0.88 * intensity;
-      wind = baseWind + 0.36 * intensity;
+      rain = (0.12 + 0.88 * intensity) * seasonCfg.rainMult;
+      wind += 0.36 * intensity;
       crickets *= Math.max(0.05, 1 - 0.88 * intensity);
       break;
     case 'snow':
       rain = 0;
-      wind = baseWind + 0.54 * intensity;
+      wind += 0.54 * intensity;
       crickets *= Math.max(0, 1 - 0.96 * intensity);
       break;
     case 'fog':
       rain = 0;
-      wind = baseWind + 0.22 * intensity;
+      wind += 0.22 * intensity;
       crickets *= Math.max(0.18, 1 - 0.35 * intensity);
       break;
     case 'clear':
@@ -215,7 +219,7 @@ export class DynamicAmbientAudioManager {
   }
 
   /**
-   * Updates target weather/biome levels and advances smooth volume cross-fading.
+   * Updates target weather/biome/season levels and advances smooth volume cross-fading.
    */
   public update(
     dt: number,
@@ -224,14 +228,18 @@ export class DynamicAmbientAudioManager {
     biome: BiomeId,
     timeOfDay: number,
     inWater = false,
-    lightningFlash = 0
+    lightningFlash = 0,
+    season: SeasonType = 'spring',
+    snowBuildup = 0
   ): void {
     this.targetMix = computeTargetAmbientMix(
       weather,
       weatherIntensity,
       biome,
       timeOfDay,
-      inWater
+      inWater,
+      season,
+      snowBuildup
     );
     this.currentMix = stepAmbientCrossfade(this.currentMix, this.targetMix, dt, 2.0);
 
@@ -239,18 +247,20 @@ export class DynamicAmbientAudioManager {
 
     this.applyGains(0.22);
 
-    // Subtly shift wind timbre higher during blizzards & storms
+    // Subtly shift wind timbre higher during blizzards, winter gales, & autumn gusts
     if (this.windFilter) {
       const now = this.ctx.currentTime;
+      const seasonCutoffBoost =
+        season === 'winter' ? 140 : season === 'autumn' ? 75 : season === 'spring' ? 20 : -20;
       const targetCutoff =
-        weather === 'snow'
+        (weather === 'snow'
           ? 520 + weatherIntensity * 220
           : weather === 'rain'
             ? 410 + weatherIntensity * 160
             : biome === 4
               ? 290
-              : 340;
-      this.windFilter.frequency.setTargetAtTime(targetCutoff, now, 0.55);
+              : 340) + seasonCutoffBoost;
+      this.windFilter.frequency.setTargetAtTime(Math.max(180, targetCutoff), now, 0.55);
     }
     if (this.rainFilter) {
       const now = this.ctx.currentTime;

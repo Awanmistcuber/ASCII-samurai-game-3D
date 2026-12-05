@@ -154,6 +154,79 @@ export function resolveDefeatCause(
   };
 }
 
+/**
+ * Exact Amanatides-Woo grid DDA ray traversal between (x0, y0) and (x1, y1).
+ * Returns true ONLY if the straight segment crosses zero solid wall tiles,
+ * including diagonal corner-pinch checks. Guarantees enemies cannot initiate
+ * or land melee, AoE slam, charge, or projectile hits through walls regardless
+ * of how close the player stands to the wall face.
+ */
+export function hasLineOfSight(
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  isWallBlocked: (tileX: number, tileY: number) => boolean
+): boolean {
+  let cx = Math.floor(x0);
+  let cy = Math.floor(y0);
+  const tx = Math.floor(x1);
+  const ty = Math.floor(y1);
+
+  if (isWallBlocked(cx, cy) || isWallBlocked(tx, ty)) {
+    return false;
+  }
+  if (cx === tx && cy === ty) {
+    return true;
+  }
+
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const stepX = dx >= 0 ? 1 : -1;
+  const stepY = dy >= 0 ? 1 : -1;
+  const tDeltaX = Math.abs(dx) < 1e-9 ? Infinity : Math.abs(1 / dx);
+  const tDeltaY = Math.abs(dy) < 1e-9 ? Infinity : Math.abs(1 / dy);
+
+  let tMaxX =
+    Math.abs(dx) < 1e-9
+      ? Infinity
+      : (dx > 0 ? cx + 1 - x0 : x0 - cx) * tDeltaX;
+  let tMaxY =
+    Math.abs(dy) < 1e-9
+      ? Infinity
+      : (dy > 0 ? cy + 1 - y0 : y0 - cy) * tDeltaY;
+
+  const maxSteps = Math.abs(tx - cx) + Math.abs(ty - cy) + 4;
+  for (let i = 0; i < maxSteps; i++) {
+    if (cx === tx && cy === ty) {
+      return true;
+    }
+
+    if (Math.abs(tMaxX - tMaxY) < 1e-7) {
+      // Exact corner traversal: block if either orthogonal neighbor is a solid wall
+      if (isWallBlocked(cx + stepX, cy) || isWallBlocked(cx, cy + stepY)) {
+        return false;
+      }
+      cx += stepX;
+      cy += stepY;
+      tMaxX += tDeltaX;
+      tMaxY += tDeltaY;
+    } else if (tMaxX < tMaxY) {
+      cx += stepX;
+      tMaxX += tDeltaX;
+    } else {
+      cy += stepY;
+      tMaxY += tDeltaY;
+    }
+
+    if (isWallBlocked(cx, cy)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 export type EnemyPolicy = 'chaser' | 'charger' | 'kiter' | 'heavy';
 
 export interface EnemyArchetypeSpec {
@@ -475,7 +548,8 @@ export function stepEnemyBehavior(
   dt: number,
   activeTokenCount: number,
   maxTokens: number,
-  isWalkable: (wx: number, wy: number) => boolean
+  isWalkable: (wx: number, wy: number) => boolean,
+  isWallBlocked?: (tileX: number, tileY: number) => boolean
 ): EnemyStepEvents {
   const spec = ENEMY_SPECS[enemy.archetype];
   const policy = spec.policy;
@@ -519,12 +593,22 @@ export function stepEnemyBehavior(
   const dist = Math.hypot(dx, dy);
   const dirX = dist > 0.001 ? dx / dist : 0;
   const dirY = dist > 0.001 ? dy / dist : 1;
+  const clearSight = isWallBlocked
+    ? hasLineOfSight(enemy.x, enemy.y, playerX, playerY, isWallBlocked)
+    : true;
 
   if (enemy.state === 'windup') {
     enemy.stateTimer -= dt;
     if (enemy.stateTimer <= 0) {
       enemy.state = 'attack';
       if (policy === 'charger') {
+        if (!clearSight) {
+          enemy.state = 'recover';
+          enemy.stateTimer = 0.45;
+          enemy.attackCooldown = 1.2;
+          enemy.hasAttackToken = false;
+          return events;
+        }
         const tdx = enemy.targetX - enemy.x;
         const tdy = enemy.targetY - enemy.y;
         const td = Math.hypot(tdx, tdy) || 1;
@@ -533,7 +617,9 @@ export function stepEnemyBehavior(
         enemy.vy = (tdy / td) * dashSpd;
         enemy.stateTimer = 0.25;
       } else if (policy === 'kiter') {
-        events.fireProjectile = true;
+        if (clearSight) {
+          events.fireProjectile = true;
+        }
         enemy.state = 'recover';
         enemy.stateTimer = 0.55;
         enemy.attackCooldown = 2.05;
@@ -541,13 +627,13 @@ export function stepEnemyBehavior(
       } else if (policy === 'heavy') {
         const slamR = spec.slamRadius ?? 3.3;
         events.slamAoeRadius = slamR;
-        if (dist <= slamR) events.meleeHitDamage = enemy.attackDamage;
+        if (dist <= slamR && clearSight) events.meleeHitDamage = enemy.attackDamage;
         enemy.state = 'recover';
         enemy.stateTimer = 0.78;
         enemy.attackCooldown = 2.3;
         enemy.hasAttackToken = false;
       } else {
-        if (dist <= enemy.attackRange + 0.75) {
+        if (dist <= enemy.attackRange + 0.75 && clearSight) {
           events.meleeHitDamage = enemy.attackDamage;
         }
         enemy.state = 'recover';
@@ -561,11 +647,19 @@ export function stepEnemyBehavior(
 
   if (enemy.state === 'attack') {
     enemy.stateTimer -= dt;
+    const prevX = enemy.x;
+    const prevY = enemy.y;
     const nx = enemy.x + enemy.vx * dt;
     const ny = enemy.y + enemy.vy * dt;
-    if (isWalkable(nx, enemy.y)) enemy.x = nx;
-    if (isWalkable(enemy.x, ny)) enemy.y = ny;
-    if (Math.hypot(playerX - enemy.x, playerY - enemy.y) <= 1.6) {
+    const canMoveX = isWalkable(nx, enemy.y);
+    const canMoveY = isWalkable(canMoveX ? nx : enemy.x, ny);
+    if (canMoveX) enemy.x = nx;
+    if (canMoveY) enemy.y = ny;
+
+    const postDashSight = isWallBlocked
+      ? hasLineOfSight(enemy.x, enemy.y, playerX, playerY, isWallBlocked)
+      : true;
+    if (Math.hypot(playerX - enemy.x, playerY - enemy.y) <= 1.6 && postDashSight) {
       events.meleeHitDamage = enemy.attackDamage;
       enemy.state = 'recover';
       enemy.stateTimer = 0.55;
@@ -573,7 +667,9 @@ export function stepEnemyBehavior(
       enemy.hasAttackToken = false;
       return events;
     }
-    if (enemy.stateTimer <= 0) {
+    // Stop charge cleanly if slammed directly into a solid wall
+    const movedDist = Math.hypot(enemy.x - prevX, enemy.y - prevY);
+    if (enemy.stateTimer <= 0 || movedDist < 0.005) {
       enemy.state = 'recover';
       enemy.stateTimer = 0.55;
       enemy.attackCooldown = 1.95;
@@ -611,7 +707,7 @@ export function stepEnemyBehavior(
   enemy.facingY = dirY;
 
   const canClaimToken = enemy.hasAttackToken || activeTokenCount < maxTokens;
-  if (enemy.attackCooldown <= 0 && canClaimToken) {
+  if (clearSight && enemy.attackCooldown <= 0 && canClaimToken) {
     if (
       (policy === 'chaser' && dist <= enemy.attackRange) ||
       (policy === 'heavy' && dist <= enemy.attackRange) ||

@@ -84,6 +84,13 @@ export function validateSaveData(raw: unknown): SaveGameData | null {
       weather: ['clear', 'rain', 'snow', 'fog'].includes(String(world.weather))
         ? (world.weather as 'clear' | 'rain' | 'snow' | 'fog')
         : 'clear',
+      season: ['spring', 'summer', 'autumn', 'winter'].includes(String(world.season))
+        ? (world.season as 'spring' | 'summer' | 'autumn' | 'winter')
+        : 'spring',
+      snowBuildup:
+        typeof world.snowBuildup === 'number' && Number.isFinite(world.snowBuildup)
+          ? Math.max(0, Math.min(1, world.snowBuildup))
+          : 0,
     },
     armory: (() => {
       const a = obj.armory as Record<string, unknown> | undefined;

@@ -326,6 +326,8 @@ export interface SaveGameData {
     exploredChunks: number[];
     realmId?: import('./realms').RealmId;
     weather?: 'clear' | 'rain' | 'snow' | 'fog';
+    season?: 'spring' | 'summer' | 'autumn' | 'winter';
+    snowBuildup?: number;
   };
   armory?: {
     unlockedSwords: Array<import('./realms').SwordId>;
@@ -416,6 +418,12 @@ export interface HudSnapshot {
   realmQuestClaimed: boolean;
   weather: 'clear' | 'rain' | 'snow' | 'fog';
   weatherLabel: string;
+  season: 'spring' | 'summer' | 'autumn' | 'winter';
+  seasonLabel: string;
+  seasonAccentHex: string;
+  snowBuildup: number;
+  moveSpeedMultiplier: number;
+  footingLabel: string;
   equippedSword: import('./realms').SwordId;
   unlockedSwords: Array<import('./realms').SwordId>;
   shieldUnlocked: boolean;

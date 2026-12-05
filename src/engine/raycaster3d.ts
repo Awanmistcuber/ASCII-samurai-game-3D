@@ -12,7 +12,7 @@ import {
   TileType,
 } from './types';
 import { sampleThemedWallTexture } from './wallTextures3d';
-import { WeatherType, getWeatherModifiers } from './weather';
+import { SeasonType, WeatherType, getWeatherModifiers, hasNearbySakuraTree } from './weather';
 import { ProceduralWorld } from './world';
 
 export const RAY_MAX_DIST = 26;
@@ -183,10 +183,14 @@ export interface FirstPersonViewState {
   inWater?: boolean;
   /** 0 = inactive, (0..1] = full-screen open-mouth crocodile vaulting over player */
   crocLeapOverlayProgress?: number;
-  /** Dynamic weather system state */
+  /** Dynamic weather & seasonal cycle state */
   weather?: WeatherType;
   weatherIntensity?: number;
   lightningFlash?: number;
+  season?: SeasonType;
+  snowBuildup?: number;
+  /** [0..1] proximity intensity to nearby cherry blossom trees (0 = outside radius, no blossoms) */
+  sakuraProximity?: number;
   /** Armory gear visuals */
   equippedSword?: SwordId;
   shieldActive?: boolean;
@@ -256,8 +260,11 @@ export class WolfensteinAsciiRenderer {
     const weather: WeatherType = view.weather ?? 'clear';
     const weatherIntensity = view.weatherIntensity ?? 0;
     const lightningFlash = view.lightningFlash ?? 0;
+    const season: SeasonType = view.season ?? 'spring';
+    const snowBuildup = Math.max(0, Math.min(1, view.snowBuildup ?? 0));
+    const sakuraProximity = Math.max(0, Math.min(1, view.sakuraProximity ?? 0));
     const wm = getWeatherModifiers(weather, weatherIntensity, lightningFlash);
-    const ambient = getAmbientLight(view.timeOfDay, weather, weatherIntensity, lightningFlash);
+    const ambient = getAmbientLight(view.timeOfDay, weather, weatherIntensity, lightningFlash, season);
     const effectiveMaxDist = Math.max(9.5, RAY_MAX_DIST * wm.visibilityScale);
     const realmId = world.realmId;
     const realmDef = REALMS[realmId];
@@ -710,8 +717,9 @@ export class WolfensteinAsciiRenderer {
           br = 28; bg = 20; bb = 34;
         } else {
           const checker = ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0;
-          const petal = biome === 0 && ((Math.floor(fx * 5) * 11 + Math.floor(fy * 5) * 17 + wx + wy) % 19 === 0);
-          if (petal) {
+          const petalCandidate =
+            biome === 0 && ((Math.floor(fx * 5) * 11 + Math.floor(fy * 5) * 17 + wx + wy) % 19 === 0);
+          if (petalCandidate && hasNearbySakuraTree(wx, wy, (tx, ty) => world.getTile(tx, ty), 2)) {
             ch = 44;
             fr = 246; fg = 166; fb = 198; br = 36; bg = 52; bb = 34;
           } else if (biome === 1) {
@@ -723,6 +731,74 @@ export class WolfensteinAsciiRenderer {
           } else {
             ch = checker ? 39 : 46;
             fr = 102; fg = 154; fb = 92; br = 28; bg = 48; bb = 28;
+          }
+        }
+
+        // Seasonal ground updates: fallen spring blossoms (only near Sakura trees), autumn maple leaves, & winter snow buildup
+        if (tile !== TileType.Water && tile !== TileType.LavaRift) {
+          const cellHash =
+            (((wx * 73856093) ^ (wy * 19349663) ^ (Math.floor(fx * 5) * 83492791) ^ (Math.floor(fy * 5) * 2971215073)) >>> 0) %
+            100;
+          if (snowBuildup > 0.04) {
+            // Snowdrifts accumulate smoothly across grass, roads, and bridges as snowBuildup rises
+            const isWalkStone = tile === TileType.StoneRoad || tile === TileType.StoneFloor || tile === TileType.Bridge;
+            const effectiveSnow = isWalkStone ? snowBuildup * 0.78 : snowBuildup;
+            const threshold = effectiveSnow * 100;
+            if (cellHash < threshold) {
+              const driftBlend = Math.min(0.95, 0.45 + effectiveSnow * 0.55);
+              ch = cellHash % 7 === 0 ? 42 : cellHash % 3 === 0 ? 126 : 46; // '*' '~' '.'
+              fr = fr * (1 - driftBlend) + 236 * driftBlend;
+              fg = fg * (1 - driftBlend) + 246 * driftBlend;
+              fb = fb * (1 - driftBlend) + 255 * driftBlend;
+              br = br * (1 - driftBlend) + 124 * driftBlend;
+              bg = bg * (1 - driftBlend) + 148 * driftBlend;
+              bb = bb * (1 - driftBlend) + 178 * driftBlend;
+            } else if (effectiveSnow > 0.25) {
+              // Frost-dusted rim on remaining exposed patches
+              const frost = effectiveSnow * 0.35;
+              fr = fr * (1 - frost) + 195 * frost;
+              fg = fg * (1 - frost) + 216 * frost;
+              fb = fb * (1 - frost) + 236 * frost;
+            }
+          } else if (season === 'spring') {
+            if (
+              cellHash < 11 &&
+              visualTheme !== 'frost' &&
+              visualTheme !== 'haunted' &&
+              visualTheme !== 'india-temple' &&
+              visualTheme !== 'india-divine' &&
+              visualTheme !== 'sea' &&
+              visualTheme !== 'wreck' &&
+              hasNearbySakuraTree(wx, wy, (tx, ty) => world.getTile(tx, ty), 2)
+            ) {
+              // Scattered fallen cherry blossom petals ONLY beneath/around actual Sakura trees
+              ch = cellHash < 4 ? 42 : 44; // '*' or ','
+              fr = 252;
+              fg = 176;
+              fb = 208;
+            }
+          } else if (season === 'autumn') {
+            if (tile === TileType.Grass || tile === TileType.TallGrass || tile === TileType.Reed) {
+              // Golden-russet autumn meadow shift
+              fr = Math.min(255, fr * 1.28 + 26);
+              fg = fg * 0.84 + 10;
+              fb = fb * 0.68;
+              br = Math.min(255, br * 1.25 + 14);
+              bg = bg * 0.82;
+              bb = bb * 0.7;
+            }
+            if (cellHash < 12) {
+              // Fallen crimson & amber momiji maple leaves
+              ch = cellHash < 5 ? 42 : 44;
+              fr = cellHash % 2 === 0 ? 242 : 252;
+              fg = cellHash % 2 === 0 ? 96 : 168;
+              fb = 44;
+            }
+          } else if (season === 'summer') {
+            if (tile === TileType.Grass || tile === TileType.TallGrass) {
+              fg = Math.min(255, fg * 1.12);
+              fr = Math.min(255, fr * 1.04);
+            }
           }
         }
 
@@ -1072,8 +1148,9 @@ export class WolfensteinAsciiRenderer {
     }
 
     // ------------------------------------------------------------------
-    // PASS 5.5: Dynamic Pure-ASCII Weather Overlays (Rain / Snow / Fog)
+    // PASS 5.5: Dynamic Pure-ASCII Seasonal & Weather Overlays
     // ------------------------------------------------------------------
+    this.drawSeasonalOverlay(terminal, season, snowBuildup, sakuraProximity, cols, rows, tSec);
     if (weather !== 'clear' && weatherIntensity > 0.04) {
       this.drawWeatherOverlay(terminal, weather, weatherIntensity, lightningFlash, cols, rows, tSec);
     }
@@ -1891,6 +1968,126 @@ export class WolfensteinAsciiRenderer {
             0
           );
         }
+      }
+    }
+  }
+
+  /**
+   * Seasonal Atmospheric ASCII Overlay:
+   * - Spring: drifting cherry blossom petals ('*', ',', '\'', 'o' in sakura pinks)
+   * - Summer: warm floating golden sun-motes / fireflies
+   * - Autumn: swirling crimson & amber momiji maple leaves
+   * - Winter: crisp wind-blown ice spindrift crystals
+   */
+  private drawSeasonalOverlay(
+    terminal: AsciiTerminalBuffer,
+    season: SeasonType,
+    snowBuildup: number,
+    sakuraProximity: number,
+    cols: number,
+    rows: number,
+    tSec: number
+  ): void {
+    if (season === 'spring') {
+      // Only show falling cherry blossoms when inside a cherry blossom tree's radius
+      if (sakuraProximity <= 0.01) return;
+      const petalCount = Math.floor(cols * rows * 0.0095 * sakuraProximity);
+      for (let i = 0; i < petalCount; i++) {
+        const seed = ((i + 37) * 2654435761) >>> 0;
+        const near = (seed & 3) === 0;
+        const fallSpeed = near ? 8.5 + (seed % 5) : 4.5 + (seed % 4);
+        const sway = Math.sin(tSec * (near ? 2.4 : 1.5) + (seed & 255)) * (near ? 5.2 : 2.8);
+        const row = Math.floor(((seed % rows) + tSec * fallSpeed) % rows);
+        const col = Math.floor((((seed >>> 8) % cols) + sway + tSec * (near ? 6.2 : 3.1) + cols * 64) % cols);
+        const idx = row * cols + col;
+        const ch = near ? ((seed & 4) ? 42 : 111) : ((seed & 4) ? 44 : 39); // '*' 'o' ',' '\''
+        const bright = (seed & 8) !== 0;
+        terminal.setCell(
+          col,
+          row,
+          ch,
+          255,
+          bright ? 206 : 162,
+          bright ? 226 : 196,
+          terminal.back.bgR[idx] * 0.9 + 14,
+          terminal.back.bgG[idx] * 0.9 + 7,
+          terminal.back.bgB[idx] * 0.9 + 11,
+          near ? 1 : 0
+        );
+      }
+    } else if (season === 'summer') {
+      const moteCount = Math.floor(cols * rows * 0.0048);
+      for (let i = 0; i < moteCount; i++) {
+        const seed = ((i + 131) * 1597334677) >>> 0;
+        const pulse = Math.sin(tSec * (2.6 + (seed % 5) * 0.4) + (seed & 127)) * 0.5 + 0.5;
+        if (pulse < 0.35) continue;
+        const driftX = Math.sin(tSec * 0.9 + (seed & 63)) * 3.8;
+        const driftY = Math.cos(tSec * 0.75 + (seed & 31)) * 2.2;
+        const row = Math.floor((((seed % rows) + driftY) % rows + rows) % rows);
+        const col = Math.floor(((((seed >>> 8) % cols) + driftX) % cols + cols) % cols);
+        const idx = row * cols + col;
+        const ch = pulse > 0.78 ? 42 : 46; // '*' or '.'
+        terminal.setCell(
+          col,
+          row,
+          ch,
+          252,
+          224 + pulse * 28,
+          118 + pulse * 62,
+          terminal.back.bgR[idx],
+          terminal.back.bgG[idx],
+          terminal.back.bgB[idx],
+          pulse > 0.75 ? 1 : 0
+        );
+      }
+    } else if (season === 'autumn') {
+      const leafCount = Math.floor(cols * rows * 0.0085);
+      for (let i = 0; i < leafCount; i++) {
+        const seed = ((i + 71) * 2246822519) >>> 0;
+        const near = (seed & 3) === 0;
+        const fallSpeed = near ? 10.5 + (seed % 5) : 5.5 + (seed % 4);
+        const gust = Math.sin(tSec * 1.9 + (seed & 255)) * 4.5;
+        const row = Math.floor(((seed % rows) + tSec * fallSpeed) % rows);
+        const col = Math.floor((((seed >>> 8) % cols) + gust - tSec * (near ? 8.4 : 4.2) + cols * 64) % cols);
+        const idx = row * cols + col;
+        const ch = near ? ((seed & 4) ? 126 : 42) : ((seed & 4) ? 44 : 39); // '~' '*' ',' '\''
+        const crimson = (seed & 8) !== 0;
+        terminal.setCell(
+          col,
+          row,
+          ch,
+          crimson ? 245 : 252,
+          crimson ? 88 : 168,
+          crimson ? 54 : 42,
+          terminal.back.bgR[idx] * 0.92 + 12,
+          terminal.back.bgG[idx] * 0.92 + 5,
+          terminal.back.bgB[idx] * 0.92 + 2,
+          near ? 1 : 0
+        );
+      }
+    } else if (season === 'winter') {
+      // Crisp blowing winter spindrift crystals (scales up with snow buildup)
+      const driftCount = Math.floor(cols * rows * (0.0055 + snowBuildup * 0.0065));
+      for (let i = 0; i < driftCount; i++) {
+        const seed = ((i + 211) * 3266489917) >>> 0;
+        const near = (seed & 3) === 0;
+        const fallSpeed = near ? 11 + (seed % 6) : 6 + (seed % 5);
+        const row = Math.floor(((seed % rows) + tSec * fallSpeed) % rows);
+        const col = Math.floor((((seed >>> 8) % cols) - tSec * (near ? 9.5 : 5.2) + cols * 64) % cols);
+        const idx = row * cols + col;
+        const ch = near ? 42 : 46; // '*' '.'
+        terminal.setCell(
+          col,
+          row,
+          ch,
+          232,
+          246,
+          255,
+          terminal.back.bgR[idx] * 0.9 + 10,
+          terminal.back.bgG[idx] * 0.9 + 14,
+          terminal.back.bgB[idx] * 0.9 + 20,
+          near ? 1 : 0
+        );
       }
     }
   }
