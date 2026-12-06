@@ -1,4 +1,11 @@
 import {
+  MonumentPoint,
+  createRealmMonuments,
+  findMonumentContaining,
+  isPointInMonumentSanctuary,
+  sampleMonumentCompoundTile,
+} from './monuments';
+import {
   HIDDEN_QUESTS,
   PortalPoint,
   REALMS,
@@ -56,6 +63,9 @@ export function isTileWalkable(tile: TileType): boolean {
     case TileType.Chest:
     case TileType.Portal:
     case TileType.RelicAltar:
+    case TileType.MonumentCore:
+    case TileType.MonumentArch:
+    case TileType.MonumentFloor:
       return true;
     default:
       return false;
@@ -74,6 +84,7 @@ export function isTileOpaque(tile: TileType): boolean {
   switch (tile) {
     case TileType.RockWall:
     case TileType.ShrineWall:
+    case TileType.MonumentWall:
     case TileType.SakuraTree:
     case TileType.Bamboo:
     case TileType.ToriiPillar:
@@ -102,6 +113,7 @@ export class ProceduralWorld {
   public readonly chests: ChestPoint[];
   public readonly portals: PortalPoint[];
   public readonly relicAltars: RelicAltarPoint[];
+  public readonly monuments: MonumentPoint[];
   public readonly exploredChunks: Set<number> = new Set();
 
   private readonly chunkCache: Map<number, WorldChunk> = new Map();
@@ -123,6 +135,13 @@ export class ProceduralWorld {
     this.chests = this.generateChestLocations();
     this.portals = this.generatePortalLocations();
     this.relicAltars = this.generateRelicAltars();
+    this.monuments = createRealmMonuments(
+      this.realmId,
+      this.spawnX,
+      this.spawnY,
+      WORLD_WIDTH,
+      WORLD_HEIGHT
+    );
 
     for (const shrine of this.shrines) {
       this.shrineLookup.set(shrine.y * WORLD_WIDTH + shrine.x, shrine);
@@ -131,6 +150,14 @@ export class ProceduralWorld {
         y1: this.spawnY,
         x2: shrine.x,
         y2: shrine.y,
+      });
+    }
+    for (const mon of this.monuments) {
+      this.roadSegments.push({
+        x1: this.spawnX,
+        y1: this.spawnY,
+        x2: mon.x,
+        y2: mon.y,
       });
     }
     for (const chest of this.chests) {
@@ -492,6 +519,31 @@ export class ProceduralWorld {
         }
         if (nearShrine) continue;
 
+        // Huge iconic country-matched tourist monument compounds (17x17 to 21x21 explorable landmarks)
+        let inMonument = false;
+        for (let m = 0; m < this.monuments.length; m++) {
+          const mon = this.monuments[m];
+          const sample = sampleMonumentCompoundTile(mon, wx, wy);
+          if (sample) {
+            tiles[idx] = sample.tile;
+            if (sample.light) {
+              lights.push({
+                x: wx + 0.5,
+                y: wy + 0.5,
+                radius: sample.light.radius,
+                r: sample.light.r,
+                g: sample.light.g,
+                b: sample.light.b,
+                intensity: sample.light.intensity,
+                flicker: 0.14,
+              });
+            }
+            inMonument = true;
+            break;
+          }
+        }
+        if (inMonument) continue;
+
         // Spirit Chest clearing
         const chest = this.chestLookup.get(wy * WORLD_WIDTH + wx);
         if (chest) {
@@ -821,6 +873,21 @@ export class ProceduralWorld {
     return altar;
   }
 
+  public markMonumentDiscovered(monumentId: string): MonumentPoint | null {
+    const mon = this.monuments.find((m) => m.id === monumentId);
+    if (!mon) return null;
+    mon.discovered = true;
+    return mon;
+  }
+
+  public getMonumentAt(wx: number, wy: number): MonumentPoint | null {
+    return findMonumentContaining(wx, wy, this.monuments, 0.5);
+  }
+
+  public isInMonumentSanctuary(wx: number, wy: number, buffer = 3.5): boolean {
+    return isPointInMonumentSanctuary(wx, wy, this.monuments, buffer);
+  }
+
   /**
    * Produces a compact ASCII overview grid (64x32) of the 256x256 world
    * for the regional World Map modal.
@@ -948,6 +1015,33 @@ export class ProceduralWorld {
             continue;
           }
 
+          // Huge tourist monuments on atlas
+          let monumentCell: AtlasTerrain | null = null;
+          for (let m = 0; m < this.monuments.length; m++) {
+            const mon = this.monuments[m];
+            const sample = sampleMonumentCompoundTile(mon, wx, wy);
+            if (sample) {
+              if (sample.tile === TileType.Water) {
+                monumentCell = AtlasTerrain.Water;
+              } else if (sample.tile === TileType.Bridge) {
+                monumentCell = AtlasTerrain.Bridge;
+              } else if (
+                sample.tile === TileType.ShrineWall ||
+                sample.tile === TileType.MonumentWall ||
+                sample.tile === TileType.ToriiPillar
+              ) {
+                monumentCell = AtlasTerrain.CastleWall;
+              } else {
+                monumentCell = AtlasTerrain.StoneRoad;
+              }
+              break;
+            }
+          }
+          if (monumentCell !== null) {
+            terrain[rowOff + col] = monumentCell;
+            continue;
+          }
+
           const roadDist = this.distanceToRoad(wx, wy);
           const visualTheme = REALMS[this.realmId].visualTheme;
           if (visualTheme === 'sea' || visualTheme === 'wreck') {
@@ -1022,6 +1116,7 @@ export class ProceduralWorld {
       realmId: this.realmId,
       portals: this.portals,
       relicAltars: this.relicAltars,
+      monuments: this.monuments,
     };
   }
 }
@@ -1055,4 +1150,5 @@ export interface WorldAtlasData {
   realmId: RealmId;
   portals: PortalPoint[];
   relicAltars: RelicAltarPoint[];
+  monuments: MonumentPoint[];
 }

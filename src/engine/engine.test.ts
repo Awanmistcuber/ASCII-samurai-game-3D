@@ -8,6 +8,19 @@ import {
   getDeathBurstStyle,
 } from './battleEffects';
 import {
+  MONUMENT_CATALOG,
+  MonumentArchitecture,
+  getRealmCountry,
+  isPointInMonumentSanctuary,
+  isPointInsideMonumentInterior,
+  sample3DMonumentCell,
+  sample3DMonumentInteriorCenterpiece,
+  sampleMonumentCeilingCell,
+  sampleMonumentCompoundTile,
+  sampleMonumentFloorCell,
+  sampleMonumentWallTexture,
+} from './monuments';
+import {
   ATLAS_SIZE,
   AtlasTerrain,
   MAX_CACHED_CHUNKS,
@@ -47,7 +60,7 @@ import {
   saveToSlot,
   serializeSaveExport,
 } from './storage';
-import { castWallRayDDA, sampleWallTexture } from './raycaster3d';
+import { castWallRayDDA, is3DPropTile, isRaycastWallTile, sampleWallTexture } from './raycaster3d';
 import { getEnemySpriteScale, sampleEnemySpriteCell } from './enemySprites3d';
 import { GLYPH_H, GLYPH_TABLE } from './asciiFont';
 import {
@@ -1139,6 +1152,241 @@ test('all 18 enemy archetypes have distinct look-and-color matched burst particl
   assert.equal(getDeathBurstStyle('sacred-peacock').pattern, 'feather-scatter');
   assert.equal(getDeathBurstStyle('sacred-elephant').pattern, 'divine-radiance');
 });
+
+test('all 10 realms include huge country-matched iconic tourist monuments with walkable explorable compounds', () => {
+  assert.equal(REALM_ORDER.length, 10);
+
+  for (const realmId of REALM_ORDER) {
+    const expectedCountry = getRealmCountry(realmId);
+    const specs = MONUMENT_CATALOG[realmId];
+    assert.equal(specs.length, 2, `${realmId} must have 2 iconic tourist monuments`);
+
+    const world = new ProceduralWorld(77777, realmId);
+    assert.equal(world.monuments.length, 2);
+
+    for (const mon of world.monuments) {
+      assert.equal(mon.country, expectedCountry, `${mon.name} must match ${realmId} country (${expectedCountry})`);
+      assert.ok(mon.footprintRadius >= 8, `${mon.name} compound must be huge (>= 17x17 tiles)`);
+      assert.ok(mon.heightScale3D >= 3.0, `${mon.name} 3D height scale must be towering`);
+      assert.ok(mon.touristFact.length > 40, `${mon.name} must include a rich tourist fact`);
+
+      // Monument center must be a walkable MonumentCore tile and surrounded by walkable floor
+      const centerTile = world.getTile(mon.x, mon.y);
+      assert.equal(centerTile, TileType.MonumentCore, `${mon.name} center must stamp MonumentCore`);
+      assert.equal(isTileWalkable(centerTile), true, 'MonumentCore must be walkable');
+
+      // Cardinal southern entrance (approach) must remain walkable so player can enter and explore freely
+      const southInner = world.getTile(mon.x, mon.y + 1);
+      const southMid = world.getTile(mon.x + (mon.architecture === 'taj-mahal' ? 1 : 0), mon.y + 6);
+      assert.equal(isTileWalkable(southInner), true, `${mon.name} inner sanctuary must be walkable`);
+      assert.equal(isTileWalkable(southMid), true, `${mon.name} southern approach must be walkable`);
+
+      // Direct compound sampler agrees with world grid
+      const direct = sampleMonumentCompoundTile(mon, mon.x, mon.y);
+      assert.ok(direct && direct.tile === TileType.MonumentCore);
+    }
+
+    // Atlas and discovery integration
+    const atlas = world.buildWorldAtlasData();
+    assert.equal(atlas.monuments.length, 2, `${realmId} atlas must include both monuments`);
+    const primary = world.monuments[0];
+    assert.equal(primary.discovered, false);
+    world.markMonumentDiscovered(primary.id);
+    assert.equal(primary.discovered, true);
+    assert.equal(world.getMonumentAt(primary.x + 0.5, primary.y + 0.5)?.id, primary.id);
+
+    // Corner minimap captures monument blip when player is near
+    const mini = sampleMinimapSnapshot(
+      primary.x + 0.5,
+      primary.y + 4.5,
+      -Math.PI / 2,
+      (wx, wy) => world.getTile(wx, wy),
+      world.shrines,
+      [],
+      [],
+      world.portals,
+      world.relicAltars,
+      world.monuments
+    );
+    assert.ok(
+      mini.blips.some((b) => b.kind === 'monument'),
+      `${realmId} minimap must display monument star blip when nearby`
+    );
+  }
+
+  // Country-specific iconic landmark spot checks
+  assert.equal(MONUMENT_CATALOG['sakura-edo'][0].name, 'Himeji Castle');
+  assert.equal(MONUMENT_CATALOG['sakura-edo'][0].country, 'Japan');
+  assert.equal(MONUMENT_CATALOG['swarna-mandir'][0].name, 'Taj Mahal');
+  assert.equal(MONUMENT_CATALOG['swarna-mandir'][0].country, 'India');
+  assert.equal(MONUMENT_CATALOG['swarna-mandir'][1].name, 'Harmandir Sahib');
+  assert.equal(MONUMENT_CATALOG['kailash-dham'][0].name, 'Hawa Mahal');
+  assert.equal(MONUMENT_CATALOG['kailash-dham'][1].name, 'India Gate');
+});
+
+test('all 14 monument architectures render valid printable 3D ASCII silhouettes', () => {
+  const architectures: MonumentArchitecture[] = [
+    'himeji-castle',
+    'fushimi-inari',
+    'kinkaku-ji',
+    'pagoda',
+    'kaminarimon',
+    'matsumoto-castle',
+    'todai-ji',
+    'itsukushima-torii',
+    'osaka-castle',
+    'tokyo-tower',
+    'taj-mahal',
+    'golden-temple',
+    'hawa-mahal',
+    'india-gate',
+  ];
+
+  for (const arch of architectures) {
+    let hits = 0;
+    for (let row = 0; row < 28; row++) {
+      for (let col = 0; col < 28; col++) {
+        const cell = sample3DMonumentCell(
+          arch,
+          (col + 0.5) / 28,
+          (row + 0.5) / 28,
+          [240, 220, 190],
+          [250, 204, 88],
+          1.25
+        );
+        if (cell) {
+          hits++;
+          assert.ok(cell.ch >= 33 && cell.ch <= 126, `${arch} must emit printable ASCII`);
+        }
+      }
+    }
+    assert.ok(hits >= 90, `${arch} silhouette must have substantial visual coverage (got ${hits})`);
+  }
+});
+
+test('all monuments have huge walk-inside 3D buildings with walls, arches, floors, interior ceilings, and strict temple clearance', () => {
+  const architectures: MonumentArchitecture[] = [
+    'himeji-castle',
+    'fushimi-inari',
+    'kinkaku-ji',
+    'pagoda',
+    'kaminarimon',
+    'matsumoto-castle',
+    'todai-ji',
+    'itsukushima-torii',
+    'osaka-castle',
+    'tokyo-tower',
+    'taj-mahal',
+    'golden-temple',
+    'hawa-mahal',
+    'india-gate',
+  ];
+
+  // Verify every architecture renders valid printable ASCII for interior walls, floors, vaulted ceilings, and 3D centerpieces
+  for (const arch of architectures) {
+    const wallCell = sampleMonumentWallTexture(arch, 0.35, 0.45, 0, [242, 232, 214], [250, 204, 88], 1);
+    assert.ok(wallCell.ch >= 33 && wallCell.ch <= 126, `${arch} wall texture must emit printable ASCII`);
+
+    const floorCell = sampleMonumentFloorCell(arch, 0.4, 0.6, 100, 100, 100, 100, [242, 232, 214], [250, 204, 88]);
+    assert.ok(floorCell.ch >= 33 && floorCell.ch <= 126, `${arch} interior floor must emit printable ASCII`);
+
+    const ceilCell = sampleMonumentCeilingCell(arch, 0.3, 0.4, 100, 100, 100, 100, 6, [242, 232, 214], [250, 204, 88], 1.2);
+    assert.ok(ceilCell.ch >= 33 && ceilCell.ch <= 126, `${arch} interior ceiling must emit printable ASCII`);
+
+    let interiorHits = 0;
+    for (let row = 0; row < 20; row++) {
+      for (let col = 0; col < 20; col++) {
+        const c = sample3DMonumentInteriorCenterpiece(
+          arch,
+          (col + 0.5) / 20,
+          (row + 0.5) / 20,
+          [242, 232, 214],
+          [250, 204, 88],
+          1.25
+        );
+        if (c) {
+          interiorHits++;
+          assert.ok(c.ch >= 33 && c.ch <= 126, `${arch} interior centerpiece must emit printable ASCII`);
+        }
+      }
+    }
+    assert.ok(interiorHits >= 28, `${arch} interior centerpiece must have visible ASCII structure (got ${interiorHits})`);
+  }
+
+  // Verify tile classification & walkability for new monument building tiles
+  assert.equal(isRaycastWallTile(TileType.MonumentWall), true);
+  assert.equal(isTileWalkable(TileType.MonumentWall), false);
+  assert.equal(is3DPropTile(TileType.MonumentArch), true);
+  assert.equal(isTileWalkable(TileType.MonumentArch), true);
+  assert.equal(isTileWalkable(TileType.MonumentFloor), true);
+
+  // Across all 10 realms: verify walk-in architecture, peaceful sanctuary coverage, and strict separation from spawn/shrines/portals/relics
+  for (const realmId of REALM_ORDER) {
+    const world = new ProceduralWorld(77777, realmId);
+    const spawnX = world.spawnX;
+    const spawnY = world.spawnY;
+
+    for (const mon of world.monuments) {
+      const rIn = mon.interiorRadius;
+      assert.ok(mon.footprintRadius >= 11, `${mon.name} compound must be huge (>= 23x23 tiles)`);
+      assert.ok(rIn >= 5, `${mon.name} walk-in hall must be spacious (interiorRadius >= 5)`);
+
+      // Check solid perimeter walls, walkable cardinal archways, and walkable interior floor
+      const cornerWall = world.getTile(mon.x + rIn, mon.y + rIn);
+      const southArch = world.getTile(mon.x, mon.y + rIn);
+      const northArch = world.getTile(mon.x, mon.y - rIn);
+      const eastArch = world.getTile(mon.x + rIn, mon.y);
+      const westArch = world.getTile(mon.x - rIn, mon.y);
+      const innerHall = world.getTile(mon.x + 1, mon.y + 1);
+
+      assert.equal(cornerWall, TileType.MonumentWall, `${mon.name} corners must stamp towering MonumentWall`);
+      assert.equal(southArch, TileType.MonumentArch, `${mon.name} south portal must stamp walkable MonumentArch`);
+      assert.equal(northArch, TileType.MonumentArch, `${mon.name} north portal must stamp walkable MonumentArch`);
+      assert.equal(eastArch, TileType.MonumentArch, `${mon.name} east portal must stamp walkable MonumentArch`);
+      assert.equal(westArch, TileType.MonumentArch, `${mon.name} west portal must stamp walkable MonumentArch`);
+      assert.equal(innerHall, TileType.MonumentFloor, `${mon.name} interior hall must stamp ornate MonumentFloor`);
+
+      // Peaceful sanctuary checks: inside hall, on grounds, and safely outside
+      assert.equal(isPointInsideMonumentInterior(mon.x + 0.5, mon.y + 0.5, mon), true);
+      assert.equal(isPointInsideMonumentInterior(mon.x + rIn + 3.5, mon.y + 0.5, mon), false);
+      assert.equal(isPointInMonumentSanctuary(mon.x + 0.5, mon.y + 0.5, world.monuments), true);
+      assert.equal(isPointInMonumentSanctuary(mon.x + mon.footprintRadius, mon.y + 0.5, world.monuments), true);
+      assert.equal(world.isInMonumentSanctuary(mon.x + 0.5, mon.y + 0.5), true);
+      assert.equal(world.isInMonumentSanctuary(spawnX, spawnY), false, `${realmId} spawn must be outside monument sanctuary`);
+
+      // Strict temple/shrine/spawn/portal/relic clearance
+      const spawnDist = Math.hypot(mon.x - spawnX, mon.y - spawnY);
+      assert.ok(
+        spawnDist > mon.footprintRadius + 14,
+        `${realmId} ${mon.name} must stay clear of spawn courtyard (dist=${spawnDist.toFixed(1)})`
+      );
+
+      for (const shrine of world.shrines) {
+        const d = Math.hypot(mon.x - shrine.x, mon.y - shrine.y);
+        assert.ok(
+          d > mon.footprintRadius + 10,
+          `${realmId} ${mon.name} must stay clear of shrine ${shrine.name} (dist=${d.toFixed(1)})`
+        );
+      }
+      for (const portal of world.portals) {
+        const d = Math.hypot(mon.x - portal.x, mon.y - portal.y);
+        assert.ok(
+          d > mon.footprintRadius + 8,
+          `${realmId} ${mon.name} must stay clear of portal ${portal.id} (dist=${d.toFixed(1)})`
+        );
+      }
+      for (const relic of world.relicAltars) {
+        const d = Math.hypot(mon.x - relic.x, mon.y - relic.y);
+        assert.ok(
+          d > mon.footprintRadius + 8,
+          `${realmId} ${mon.name} must stay clear of relic altar ${relic.id} (dist=${d.toFixed(1)})`
+        );
+      }
+    }
+  }
+});
+
+
 
 
 

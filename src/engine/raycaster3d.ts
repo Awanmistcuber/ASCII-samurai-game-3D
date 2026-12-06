@@ -2,6 +2,16 @@ import { BattleDecalSystem } from './battleEffects';
 import { CrocodileEntity } from './crocodiles';
 import { getEnemySpriteScale, sampleEnemySpriteCell } from './enemySprites3d';
 import { getAmbientLight } from './lighting';
+import {
+  MonumentPoint,
+  findMonumentContaining,
+  isPointInsideMonumentInterior,
+  sample3DMonumentCell,
+  sample3DMonumentInteriorCenterpiece,
+  sampleMonumentCeilingCell,
+  sampleMonumentFloorCell,
+  sampleMonumentWallTexture,
+} from './monuments';
 import { PortalPoint, REALMS, RealmId, RealmVisualTheme, RelicAltarPoint, SWORDS, SwordId } from './realms';
 import { AsciiTerminalBuffer } from './terminalBuffer';
 import {
@@ -30,7 +40,11 @@ export interface RayHitResult {
 }
 
 export function isRaycastWallTile(tile: TileType): boolean {
-  return tile === TileType.ShrineWall || tile === TileType.RockWall;
+  return (
+    tile === TileType.ShrineWall ||
+    tile === TileType.RockWall ||
+    tile === TileType.MonumentWall
+  );
 }
 
 export function is3DPropTile(tile: TileType): boolean {
@@ -43,7 +57,8 @@ export function is3DPropTile(tile: TileType): boolean {
     tile === TileType.Brazier ||
     tile === TileType.Chest ||
     tile === TileType.Portal ||
-    tile === TileType.RelicAltar
+    tile === TileType.RelicAltar ||
+    tile === TileType.MonumentArch
   );
 }
 
@@ -152,7 +167,7 @@ export function sampleWallTexture(
 }
 
 interface Renderable3DObject {
-  kind: 'prop' | 'enemy' | 'projectile' | 'crocodile';
+  kind: 'prop' | 'enemy' | 'projectile' | 'crocodile' | 'monument';
   x: number;
   y: number;
   distSq: number;
@@ -160,6 +175,7 @@ interface Renderable3DObject {
   shrineAttuned?: boolean;
   portal?: PortalPoint;
   relic?: RelicAltarPoint;
+  monument?: MonumentPoint;
   enemy?: EnemyEntity;
   crocodile?: CrocodileEntity;
   projectile?: Projectile;
@@ -221,6 +237,7 @@ export interface FirstPersonViewState {
  */
 export class WolfensteinAsciiRenderer {
   private zBuffer = new Float32Array(320);
+  private wallTopBuffer = new Int16Array(320);
   private readonly objectsScratch: Renderable3DObject[] = [];
 
   public render(
@@ -249,6 +266,10 @@ export class WolfensteinAsciiRenderer {
     if (this.zBuffer.length < cols) {
       this.zBuffer = new Float32Array(cols);
     }
+    if (this.wallTopBuffer.length < cols) {
+      this.wallTopBuffer = new Int16Array(cols);
+    }
+    this.wallTopBuffer.fill(rows);
 
     const dirX = Math.cos(view.camAngle);
     const dirY = Math.sin(view.camAngle);
@@ -560,7 +581,42 @@ export class WolfensteinAsciiRenderer {
         let bg = 46;
         let bb = 28;
 
-        if (tile === TileType.StoneRoad || tile === TileType.StoneFloor) {
+        const isMonumentInteriorTile =
+          tile === TileType.MonumentFloor ||
+          tile === TileType.MonumentCore ||
+          tile === TileType.MonumentArch;
+        let floorEmissive = false;
+        let floorBoldInit = 0;
+
+        if (isMonumentInteriorTile) {
+          const mon = findMonumentContaining(wx + 0.5, wy + 0.5, world.monuments, 2);
+          if (mon) {
+            const mf = sampleMonumentFloorCell(
+              mon.architecture,
+              fx,
+              fy,
+              wx,
+              wy,
+              mon.x,
+              mon.y,
+              mon.primaryRgb,
+              mon.accentRgb
+            );
+            ch = mf.ch;
+            fr = mf.r;
+            fg = mf.g;
+            fb = mf.b;
+            br = mf.bgR;
+            bg = mf.bgG;
+            bb = mf.bgB;
+            floorBoldInit = mf.bold ?? 0;
+            floorEmissive = Boolean(mf.emissive);
+          } else {
+            ch = 46;
+            fr = 214; fg = 204; fb = 188;
+            br = 74; bg = 68; bb = 60;
+          }
+        } else if (tile === TileType.StoneRoad || tile === TileType.StoneFloor) {
           const seam = fx < 0.08 || fy < 0.08 || (Math.abs(fx - 0.5) < 0.05 && fy > 0.5);
           ch = seam ? 58 : ((wx + wy) & 1) === 0 ? 43 : 46;
           if (visualTheme === 'india-temple' || visualTheme === 'india-divine') {
@@ -738,7 +794,8 @@ export class WolfensteinAsciiRenderer {
         }
 
         // Seasonal ground updates: fallen spring blossoms (only near Sakura trees), autumn maple leaves, & winter snow buildup
-        if (tile !== TileType.Water && tile !== TileType.LavaRift) {
+        // Keep enclosed walk-in monument interiors clean, warm, and sheltered from outdoor snow/leaves!
+        if (tile !== TileType.Water && tile !== TileType.LavaRift && !isMonumentInteriorTile) {
           const cellHash =
             (((wx * 73856093) ^ (wy * 19349663) ^ (Math.floor(fx * 5) * 83492791) ^ (Math.floor(fy * 5) * 2971215073)) >>> 0) %
             100;
@@ -806,7 +863,7 @@ export class WolfensteinAsciiRenderer {
         }
 
         // Battle-worn ASCII blood splatters on walkable floor surfaces (slowly drying & fading over time)
-        let floorBold = 0;
+        let floorBold = floorBoldInit;
         if (battleDecals && battleDecals.hasGroundDecalsOnTile(wx, wy)) {
           const splat = battleDecals.sampleGroundDecal(wx, wy, fx, fy);
           if (splat) {
@@ -824,10 +881,10 @@ export class WolfensteinAsciiRenderer {
           }
         }
 
-        // Dynamic light accumulation on floor tile
-        let lr = ambient.r;
-        let lg = ambient.g;
-        let lb = ambient.b;
+        // Dynamic light accumulation on floor tile (warm interior sanctuary illumination inside monument halls)
+        let lr = isMonumentInteriorTile ? Math.max(0.74, ambient.r) : ambient.r;
+        let lg = isMonumentInteriorTile ? Math.max(0.72, ambient.g) : ambient.g;
+        let lb = isMonumentInteriorTile ? Math.max(0.68, ambient.b) : ambient.b;
         for (let li = 0; li < lights.length; li++) {
           const l = lights[li];
           const ldx = floorX - l.x;
@@ -842,6 +899,11 @@ export class WolfensteinAsciiRenderer {
             lb += (l.b / 255) * a2;
           }
         }
+        if (floorEmissive) {
+          lr = Math.max(1.05, lr);
+          lg = Math.max(1.05, lg);
+          lb = Math.max(1.05, lb);
+        }
 
         const outFr = fr * lr * fogFactor + fogR * (1 - fogFactor);
         const outFg = fg * lg * fogFactor + fogG * (1 - fogFactor);
@@ -851,6 +913,79 @@ export class WolfensteinAsciiRenderer {
         const outBb = bb * lb * fogFactor + fogB * 0.72 * (1 - fogFactor);
 
         terminal.setCell(col, row, ch, outFr, outFg, outFb, outBr, outBg, outBb, floorBold);
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // PASS 2.5: Vaulted 3D Monument Interior Ceiling / Dome / Timber Rafters
+    // Cast above the horizon before Pass 3 walls so towering MonumentWalls cleanly occlude exterior sky
+    // ------------------------------------------------------------------
+    const nearCeilingMon = findMonumentContaining(view.camX, view.camY, world.monuments, 6);
+    if (nearCeilingMon) {
+      // Exact ceiling height matches 2.35x MonumentWall height anchored at floorEdge = horizon + baseH * 0.52 (2.35 - 0.52 = 1.83)
+      const ceilPosZ = rows * 1.83;
+      const ceilMaxRow = Math.min(rows - 1, horizon - 1);
+      for (let row = 0; row <= ceilMaxRow; row++) {
+        const p = horizon - row + 0.5;
+        const rowDist = ceilPosZ / p;
+        if (rowDist > effectiveMaxDist * 0.92) continue;
+        const fogFactor = Math.max(0.18, Math.min(1, 1 - rowDist / (effectiveMaxDist * 0.95)));
+
+        const ceilStepX = (rowDist * (rayDirX1 - rayDirX0)) / cols;
+        const ceilStepY = (rowDist * (rayDirY1 - rayDirY0)) / cols;
+        let ceilX = view.camX + rowDist * rayDirX0;
+        let ceilY = view.camY + rowDist * rayDirY0;
+
+        for (let col = 0; col < cols; col++) {
+          const wx = Math.floor(ceilX);
+          const wy = Math.floor(ceilY);
+          const fx = ceilX - wx;
+          const fy = ceilY - wy;
+          ceilX += ceilStepX;
+          ceilY += ceilStepY;
+
+          // Only roof cells directly above the monument's enclosed walk-in interior hall
+          if (
+            Math.abs(wx - nearCeilingMon.x) > nearCeilingMon.interiorRadius ||
+            Math.abs(wy - nearCeilingMon.y) > nearCeilingMon.interiorRadius
+          ) {
+            continue;
+          }
+          const tile = world.getTile(wx, wy);
+          if (
+            tile !== TileType.MonumentFloor &&
+            tile !== TileType.MonumentCore &&
+            tile !== TileType.MonumentArch
+          ) {
+            continue;
+          }
+
+          const cs = sampleMonumentCeilingCell(
+            nearCeilingMon.architecture,
+            fx,
+            fy,
+            wx,
+            wy,
+            nearCeilingMon.x,
+            nearCeilingMon.y,
+            nearCeilingMon.interiorRadius,
+            nearCeilingMon.primaryRgb,
+            nearCeilingMon.accentRgb,
+            tSec
+          );
+          const litR = cs.emissive ? 1.12 : Math.max(0.76, ambient.r + 0.24);
+          const litG = cs.emissive ? 1.10 : Math.max(0.74, ambient.g + 0.22);
+          const litB = cs.emissive ? 1.06 : Math.max(0.70, ambient.b + 0.20);
+
+          const outFr = cs.r * litR * fogFactor + fogR * (1 - fogFactor);
+          const outFg = cs.g * litG * fogFactor + fogG * (1 - fogFactor);
+          const outFb = cs.b * litB * fogFactor + fogB * (1 - fogFactor);
+          const outBr = cs.bgR * litR * fogFactor + fogR * 0.65 * (1 - fogFactor);
+          const outBg = cs.bgG * litG * fogFactor + fogG * 0.65 * (1 - fogFactor);
+          const outBb = cs.bgB * litB * fogFactor + fogB * 0.65 * (1 - fogFactor);
+
+          terminal.setCell(col, row, cs.ch, outFr, outFg, outFb, outBr, outBg, outBb, cs.bold ?? 0);
+        }
       }
     }
 
@@ -874,21 +1009,26 @@ export class WolfensteinAsciiRenderer {
       this.zBuffer[col] = hit.perpDist;
       if (!hit.hit) continue;
 
-      const wallScale = hit.tile === TileType.RockWall ? 1.35 : 1.18;
-      const lineHeight = Math.max(2, Math.floor((rows / hit.perpDist) * wallScale));
-      const drawStartRaw = Math.floor(horizon - lineHeight * 0.56);
-      const drawEndRaw = drawStartRaw + lineHeight;
+      const isMonWall = hit.tile === TileType.MonumentWall;
+      const wallScale = isMonWall ? 2.35 : hit.tile === TileType.RockWall ? 1.35 : 1.18;
+      const baseUnitH = rows / hit.perpDist;
+      const lineHeight = Math.max(2, Math.floor(baseUnitH * wallScale));
+      const drawEndRaw = isMonWall
+        ? Math.floor(horizon + baseUnitH * 0.52)
+        : Math.floor(horizon - lineHeight * 0.56) + lineHeight;
+      const drawStartRaw = isMonWall ? drawEndRaw - lineHeight : Math.floor(horizon - lineHeight * 0.56);
       const drawStart = Math.max(0, drawStartRaw);
       const drawEnd = Math.min(rows - 1, drawEndRaw);
+      this.wallTopBuffer[col] = drawStart;
 
-      const fogFactor = Math.max(0.06, Math.min(1, 1 - hit.perpDist / effectiveMaxDist));
+      const fogFactor = Math.max(isMonWall ? 0.14 : 0.06, Math.min(1, 1 - hit.perpDist / effectiveMaxDist));
 
       // Compute dynamic light at the exact 3D wall surface hit point
       const hitWorldX = view.camX + rayDirX * hit.perpDist;
       const hitWorldY = view.camY + rayDirY * hit.perpDist;
-      let lr = ambient.r;
-      let lg = ambient.g;
-      let lb = ambient.b;
+      let lr = isMonWall ? Math.max(0.76, ambient.r) : ambient.r;
+      let lg = isMonWall ? Math.max(0.74, ambient.g) : ambient.g;
+      let lb = isMonWall ? Math.max(0.72, ambient.b) : ambient.b;
       for (let li = 0; li < lights.length; li++) {
         const l = lights[li];
         const ldx = hitWorldX - l.x;
@@ -907,21 +1047,56 @@ export class WolfensteinAsciiRenderer {
       lg = Math.min(1.65, lg);
       lb = Math.min(1.65, lb);
 
+      const wallMon = isMonWall
+        ? findMonumentContaining(hit.mapX + 0.5, hit.mapY + 0.5, world.monuments, 3)
+        : null;
       const hasWallBlood =
-        battleDecals !== undefined && battleDecals.hasWallDecalsOnTile(hit.mapX, hit.mapY);
+        !isMonWall &&
+        battleDecals !== undefined &&
+        battleDecals.hasWallDecalsOnTile(hit.mapX, hit.mapY);
 
       for (let row = drawStart; row <= drawEnd; row++) {
         const v = (row - drawStartRaw) / Math.max(1, lineHeight);
-        const tex = sampleWallTexture(hit.tile, hit.wallX, v, hit.side, visualTheme);
+        let wCh: number;
+        let wR: number;
+        let wG: number;
+        let wB: number;
+        let wBgR: number;
+        let wBgG: number;
+        let wBgB: number;
+        let wBold: number;
+        let wEmissive = false;
 
-        let wCh = tex.ch;
-        let wR = tex.r;
-        let wG = tex.g;
-        let wB = tex.b;
-        let wBgR = tex.bgR;
-        let wBgG = tex.bgG;
-        let wBgB = tex.bgB;
-        let wBold = tex.bold;
+        if (isMonWall && wallMon) {
+          const mTex = sampleMonumentWallTexture(
+            wallMon.architecture,
+            hit.wallX,
+            v,
+            hit.side,
+            wallMon.primaryRgb,
+            wallMon.accentRgb,
+            tSec
+          );
+          wCh = mTex.ch;
+          wR = mTex.r;
+          wG = mTex.g;
+          wB = mTex.b;
+          wBgR = mTex.bgR;
+          wBgG = mTex.bgG;
+          wBgB = mTex.bgB;
+          wBold = mTex.bold ?? 0;
+          wEmissive = Boolean(mTex.emissive);
+        } else {
+          const tex = sampleWallTexture(hit.tile, hit.wallX, v, hit.side, visualTheme);
+          wCh = tex.ch;
+          wR = tex.r;
+          wG = tex.g;
+          wB = tex.b;
+          wBgR = tex.bgR;
+          wBgG = tex.bgG;
+          wBgB = tex.bgB;
+          wBold = tex.bold;
+        }
 
         if (hasWallBlood && battleDecals) {
           const splat = battleDecals.sampleWallDecal(hit.mapX, hit.mapY, hit.wallX, v, hit.side);
@@ -941,14 +1116,17 @@ export class WolfensteinAsciiRenderer {
         }
 
         // Subtle vertical ambient occlusion near bottom of wall where it meets ground
-        const ao = v > 0.86 ? 0.78 + (1 - v) * 1.4 : 1.0;
+        const ao = v > 0.88 ? 0.82 + (1 - v) * 1.4 : 1.0;
+        const eLr = wEmissive ? Math.max(1.05, lr) : lr;
+        const eLg = wEmissive ? Math.max(1.05, lg) : lg;
+        const eLb = wEmissive ? Math.max(1.05, lb) : lb;
 
-        const outFr = wR * lr * ao * fogFactor + fogR * (1 - fogFactor);
-        const outFg = wG * lg * ao * fogFactor + fogG * (1 - fogFactor);
-        const outFb = wB * lb * ao * fogFactor + fogB * (1 - fogFactor);
-        const outBr = wBgR * lr * ao * fogFactor + fogR * 0.72 * (1 - fogFactor);
-        const outBg = wBgG * lg * ao * fogFactor + fogG * 0.72 * (1 - fogFactor);
-        const outBb = wBgB * lb * ao * fogFactor + fogB * 0.72 * (1 - fogFactor);
+        const outFr = wR * eLr * ao * fogFactor + fogR * (1 - fogFactor);
+        const outFg = wG * eLg * ao * fogFactor + fogG * (1 - fogFactor);
+        const outFb = wB * eLb * ao * fogFactor + fogB * (1 - fogFactor);
+        const outBr = wBgR * eLr * ao * fogFactor + fogR * 0.72 * (1 - fogFactor);
+        const outBg = wBgG * eLg * ao * fogFactor + fogG * 0.72 * (1 - fogFactor);
+        const outBb = wBgB * eLb * ao * fogFactor + fogB * 0.72 * (1 - fogFactor);
 
         terminal.setCell(col, row, wCh, outFr, outFg, outFb, outBr, outBg, outBb, wBold);
       }
@@ -983,6 +1161,7 @@ export class WolfensteinAsciiRenderer {
         let shrineAttuned = false;
         let portal: PortalPoint | undefined;
         let relic: RelicAltarPoint | undefined;
+        let archMon: MonumentPoint | undefined;
         if (tile === TileType.ToriiCore) {
           const sh = world.shrines.find((s) => s.x === tx && s.y === ty);
           shrineAttuned = Boolean(sh?.attuned);
@@ -990,6 +1169,8 @@ export class WolfensteinAsciiRenderer {
           portal = world.portals.find((p) => p.x === tx && p.y === ty);
         } else if (tile === TileType.RelicAltar) {
           relic = world.relicAltars.find((r) => r.x === tx && r.y === ty);
+        } else if (tile === TileType.MonumentArch) {
+          archMon = findMonumentContaining(ox, oy, world.monuments, 2) ?? undefined;
         }
         const { variant } = world.getBiomeAndVariant(tx, ty);
         this.objectsScratch.push({
@@ -1001,9 +1182,31 @@ export class WolfensteinAsciiRenderer {
           shrineAttuned,
           portal,
           relic,
+          monument: archMon,
           variant,
         });
       }
+    }
+
+    // Add Huge Iconic Monuments with extended 44-tile sightline so they tower over the horizon!
+    for (let i = 0; i < world.monuments.length; i++) {
+      const m = world.monuments[i];
+      const ox = m.x + 0.5;
+      const oy = m.y + 0.5;
+      const dx = ox - view.camX;
+      const dy = oy - view.camY;
+      const distSq = dx * dx + dy * dy;
+      if (distSq > 44 * 44 || distSq < 0.8) continue;
+      const forwardDot = dx * dirX + dy * dirY;
+      if (forwardDot < 0.35) continue;
+      this.objectsScratch.push({
+        kind: 'monument',
+        x: ox,
+        y: oy,
+        distSq,
+        monument: m,
+        variant: i,
+      });
     }
 
     // Add Enemies
@@ -1073,10 +1276,14 @@ export class WolfensteinAsciiRenderer {
 
       const transformX = invDet * (dirY * relX - dirX * relY);
       const transformY = invDet * (-planeY * relX + planeX * relY); // Depth Z
-      if (transformY <= 0.28 || transformY > effectiveMaxDist) continue;
+      const objMaxDist = obj.kind === 'monument' ? Math.max(effectiveMaxDist, 42) : effectiveMaxDist;
+      if (transformY <= 0.28 || transformY > objMaxDist) continue;
 
       const screenX = Math.floor((cols * 0.5) * (1 + transformX / transformY));
-      const fogFactor = Math.max(0.08, Math.min(1, 1 - transformY / effectiveMaxDist));
+      const fogFactor = Math.max(
+        obj.kind === 'monument' ? 0.28 : 0.08,
+        Math.min(1, 1 - transformY / objMaxDist)
+      );
 
       // Compute dynamic light at object world position
       let lr = ambient.r;
@@ -1119,7 +1326,28 @@ export class WolfensteinAsciiRenderer {
           fogB,
           obj.portal,
           obj.relic,
-          view.unlockedRealms
+          view.unlockedRealms,
+          obj.monument
+        );
+      } else if (obj.kind === 'monument' && obj.monument) {
+        const insideInterior = isPointInsideMonumentInterior(view.camX, view.camY, obj.monument);
+        this.draw3DMonument(
+          terminal,
+          obj.monument,
+          screenX,
+          horizon,
+          transformY,
+          rows,
+          cols,
+          tSec,
+          lr,
+          lg,
+          lb,
+          fogFactor,
+          fogR,
+          fogG,
+          fogB,
+          insideInterior
         );
       } else if (obj.kind === 'enemy' && obj.enemy) {
         this.draw3DEnemy(
@@ -1297,7 +1525,8 @@ export class WolfensteinAsciiRenderer {
     fogB: number,
     portal?: PortalPoint,
     relic?: RelicAltarPoint,
-    unlockedRealms?: readonly RealmId[]
+    unlockedRealms?: readonly RealmId[],
+    monument?: MonumentPoint
   ): void {
     const baseH = rows / depth;
     const baseW = (cols * 0.56) / depth; // Account for micro-ASCII cell aspect ratio (~5:9)
@@ -1334,6 +1563,9 @@ export class WolfensteinAsciiRenderer {
     } else if (tile === TileType.RelicAltar) {
       heightScale = 1.08;
       widthScale = 0.95;
+    } else if (tile === TileType.MonumentArch) {
+      heightScale = 2.35;
+      widthScale = 1.08;
     }
 
     const sprH = Math.max(3, Math.floor(baseH * heightScale));
@@ -1520,6 +1752,38 @@ export class WolfensteinAsciiRenderer {
             bg = (isBase ? 34 : 26) * cyl;
             bb = (isBase ? 38 : 22) * cyl;
             bold = 1;
+          }
+        } else if (tile === TileType.MonumentArch) {
+          // Walk-through grand architectural portal archway: sculpted top lintel & spandrel + hanging sanctuary lantern!
+          // Completely open in the center so the player sees straight into the interior hall and walks right through.
+          const [pr, pg, pb] = monument ? monument.primaryRgb : [235, 224, 206];
+          const [ar, ag, ab] = monument ? monument.accentRgb : [250, 208, 102];
+          const dx = Math.abs(u - 0.5);
+          // Pointed / cusped arch curve across upper 26% of doorway height
+          const archCurve = 0.14 + dx * dx * 0.58;
+          const inCornice = v < 0.08;
+          const inSpandrel = v >= 0.08 && v < archCurve;
+          const inJamb = dx > 0.41 && v >= archCurve;
+          const inKeystoneLantern = dx < 0.08 && v >= 0.14 && v <= 0.25;
+          if (inKeystoneLantern) {
+            hit = true;
+            emissive = true;
+            const flick = Math.sin(tSec * 7 + variant) > 0;
+            ch = v < 0.17 ? 124 : flick ? 42 : 79; // '|' '*' 'O'
+            fr = 255; fg = 228; fb = 136;
+            br = 152; bg = 98; bb = 32;
+            bold = 1;
+          } else if (inCornice || inSpandrel || inJamb) {
+            hit = true;
+            const isTrim = inCornice || Math.abs(v - archCurve) < 0.035;
+            ch = isTrim ? 61 : inJamb ? 72 : 35; // '=' 'H' '#'
+            fr = isTrim ? ar : pr;
+            fg = isTrim ? ag : pg;
+            fb = isTrim ? ab : pb;
+            br = (isTrim ? ar : pr) * 0.34;
+            bg = (isTrim ? ag : pg) * 0.32;
+            bb = (isTrim ? ab : pb) * 0.30;
+            bold = isTrim ? 1 : 0;
           }
         } else if (tile === TileType.Lantern) {
           // Traditional Japanese Stone Toro Lantern
@@ -1741,6 +2005,126 @@ export class WolfensteinAsciiRenderer {
         tc[0],
         tc[1],
         tc[2],
+        1
+      );
+    }
+  }
+
+  /**
+   * Renders huge iconic country-matched tourist monuments (Taj Mahal, Himeji Castle,
+   * Golden Temple, Hawa Mahal, India Gate, Kinkaku-ji, Floating Torii, Five-Story Pagodas, etc.)
+   * towering up to 3.8x standard wall height so players can spot them across the horizon
+   * and walk right into their grand compounds.
+   */
+  private draw3DMonument(
+    terminal: AsciiTerminalBuffer,
+    monument: MonumentPoint,
+    screenX: number,
+    horizon: number,
+    depth: number,
+    rows: number,
+    cols: number,
+    tSec: number,
+    lr: number,
+    lg: number,
+    lb: number,
+    fog: number,
+    fogR: number,
+    fogG: number,
+    fogB: number,
+    insideInterior = false
+  ): void {
+    const safeDepth = Math.max(insideInterior ? 1.15 : 2.2, depth);
+    const baseH = rows / safeDepth;
+    const baseW = (cols * 0.58) / safeDepth;
+
+    const hScale = insideInterior ? 1.98 : monument.heightScale3D;
+    const wScale = insideInterior ? 1.85 : monument.widthScale3D;
+    const sprH = Math.max(8, Math.min(Math.floor(rows * 0.96), Math.floor(baseH * hScale)));
+    const sprW = Math.max(10, Math.min(Math.floor(cols * 0.90), Math.floor(baseW * wScale)));
+    const floorRow = Math.floor(horizon + baseH * 0.52);
+    const startY = floorRow - sprH;
+    const endY = floorRow;
+    const startX = screenX - Math.floor(sprW * 0.5);
+    const endX = startX + sprW;
+
+    const minCol = Math.max(0, startX);
+    const maxCol = Math.min(cols - 1, endX);
+    const minRow = Math.max(0, startY);
+    const maxRow = Math.min(rows - 1, endY);
+
+    const litR = Math.max(insideInterior ? 0.88 : 0.78, lr);
+    const litG = Math.max(insideInterior ? 0.86 : 0.78, lg);
+    const litB = Math.max(insideInterior ? 0.82 : 0.76, lb);
+
+    for (let col = minCol; col <= maxCol; col++) {
+      const zCol = this.zBuffer[col];
+      const u = (col - startX) / Math.max(1, sprW);
+      const blockedBase = depth >= zCol;
+      if (insideInterior && blockedBase) continue;
+      // Outside: real 3D MonumentWalls occlude the lower facade accurately via wallTopBuffer,
+      // while the towering domes, castle keep roofs, pagoda spires, and minarets soar majestically above!
+      const wallTopRow = this.wallTopBuffer[col];
+
+      for (let row = minRow; row <= maxRow; row++) {
+        if (blockedBase && row >= wallTopRow) continue;
+        const v = (row - startY) / Math.max(1, sprH);
+        const cell = insideInterior
+          ? sample3DMonumentInteriorCenterpiece(
+              monument.architecture,
+              u,
+              v,
+              monument.primaryRgb,
+              monument.accentRgb,
+              tSec
+            )
+          : sample3DMonumentCell(
+              monument.architecture,
+              u,
+              v,
+              monument.primaryRgb,
+              monument.accentRgb,
+              tSec
+            );
+        if (!cell) continue;
+
+        const outFr = cell.emissive
+          ? cell.fr * fog + fogR * (1 - fog)
+          : cell.fr * litR * fog + fogR * (1 - fog);
+        const outFg = cell.emissive
+          ? cell.fg * fog + fogG * (1 - fog)
+          : cell.fg * litG * fog + fogG * (1 - fog);
+        const outFb = cell.emissive
+          ? cell.fb * fog + fogB * (1 - fog)
+          : cell.fb * litB * fog + fogB * (1 - fog);
+        const outBr = cell.emissive
+          ? cell.br * fog + fogR * 0.65 * (1 - fog)
+          : cell.br * litR * fog + fogR * 0.65 * (1 - fog);
+        const outBg = cell.emissive
+          ? cell.bg * fog + fogG * 0.65 * (1 - fog)
+          : cell.bg * litG * fog + fogG * 0.65 * (1 - fog);
+        const outBb = cell.emissive
+          ? cell.bb * fog + fogB * 0.65 * (1 - fog)
+          : cell.bb * litB * fog + fogB * 0.65 * (1 - fog);
+
+        terminal.setCell(col, row, cell.ch, outFr, outFg, outFb, outBr, outBg, outBb, cell.bold);
+      }
+    }
+
+    // Crisp overhead landmark banner (pure 7-bit printable ASCII, kept clear of top HUD compass)
+    if (screenX >= 8 && screenX < cols - 8 && depth < 38 && startY >= 12) {
+      const tag = insideInterior
+        ? `[* INTERIOR SANCTUM - ${monument.name.toUpperCase()} *]`
+        : `[* ${monument.name.toUpperCase()} - ${monument.country.toUpperCase()} *]`;
+      const bannerRow = Math.max(11, Math.min(rows - 3, startY - 1));
+      const tx = Math.max(1, Math.min(cols - tag.length - 1, screenX - Math.floor(tag.length / 2)));
+      terminal.drawText(
+        tx,
+        bannerRow,
+        tag,
+        monument.accentRgb[0],
+        monument.accentRgb[1],
+        monument.accentRgb[2],
         1
       );
     }

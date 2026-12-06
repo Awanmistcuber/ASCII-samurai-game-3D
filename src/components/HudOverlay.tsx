@@ -191,6 +191,37 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               <span className="text-[#8e8070]">2.5D Hybrid</span>
             )}
           </button>
+
+          {/* Active Monument Sightseeing Guide Plaque (when exploring a huge iconic landmark) */}
+          {hud.activeMonument && (
+            <div
+              data-testid="monument-plaque-card"
+              className="px-3.5 py-2.5 border border-[#d6b26f] max-w-[300px]"
+              style={{ backgroundColor: 'rgba(13, 11, 16, 0.90)' }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-display text-xs font-bold tracking-wide text-[#fef08a] truncate">
+                  ★ {hud.activeMonument.name}
+                </span>
+                <span className="font-terminal text-[10px] text-[#5eead4] shrink-0">
+                  {hud.activeMonument.cityTag}
+                </span>
+              </div>
+              <p className="text-[11px] font-terminal text-[#e5d8c5] mt-0.5">
+                {hud.activeMonument.tagline}
+              </p>
+              {hud.activeMonument.inPeaceSanctuary && (
+                <div className="mt-1.5 px-2 py-0.5 border border-[#2d7a72] text-[9.5px] font-terminal font-bold tracking-wider text-[#5eead4] bg-[#092124]/80">
+                  {hud.activeMonument.isInsideInterior
+                    ? 'PEACEFUL SANCTUARY · INSIDE HALL'
+                    : 'PEACEFUL SANCTUARY · WALK INSIDE ARCH'}
+                </div>
+              )}
+              <p className="text-[10.5px] leading-snug text-[#bfb2a0] mt-1.5 border-t border-[#322922] pt-1.5">
+                {hud.activeMonument.touristFact}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Top-Center: Live Horizon Compass Bar & transient Elemental Reaction banner (true viewport center) */}
@@ -280,7 +311,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 )}
               </div>
             )}
-            <div className="flex items-center justify-end gap-3 mt-1 text-[11px] font-terminal tabular-nums">
+            <div className="flex items-center justify-end gap-2.5 mt-1 text-[11px] font-terminal tabular-nums flex-wrap">
               {hud.completedRealms.includes(hud.realmId) ? (
                 <span className="text-[#5eead4]">REALM MASTERED · NEXT OPEN [I]</span>
               ) : (
@@ -288,6 +319,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   Shrines {hud.shrinesAttuned}/{hud.realmRequiredShrines} · Foes {hud.realmKills}/{hud.realmRequiredKills}
                 </span>
               )}
+              <span className="text-[#fde047]">
+                ★ {hud.monumentsDiscovered}/{hud.totalMonuments}
+              </span>
               <span className="text-[#d9cfc0]">Score {hud.score.toLocaleString()}</span>
             </div>
           </div>

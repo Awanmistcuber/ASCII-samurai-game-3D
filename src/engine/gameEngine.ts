@@ -29,6 +29,7 @@ import {
   isometricDirectionalInput,
 } from './isometric25d';
 import { IsometricHybridRenderer } from './isometricRenderer';
+import { isPointInsideMonumentInterior } from './monuments';
 import {
   angleToCompassDegrees,
   compassDegreesToCardinal,
@@ -239,6 +240,8 @@ export class SamuraiGameEngine {
   private enemySpawnTimer = 1.2;
   private reactionBanner: { text: string; color: string; timer: number } | null = null;
   private interactPrompt: string | null = null;
+  private activeMonumentId: string | null = null;
+  private inspectedMonumentId: string | null = null;
 
   // Entities & zero-GC SoA particle ring buffer
   private enemies: EnemyEntity[] = [];
@@ -388,14 +391,24 @@ export class SamuraiGameEngine {
     const swordParam = params.get('sword') as SwordId | null;
 
     const viewParam = params.get('view');
+    const monumentParam = params.get('monument');
     const initialRealm: RealmId =
       realmParam && REALMS[realmParam] ? realmParam : 'sakura-edo';
 
     if (riverParam === '1' || riverParam === 'leap') {
       this.startNewGame(this.world.baseSeed, initialRealm);
       this.positionPlayerAtSouthEastRiver(riverParam === 'leap');
-    } else if (params.get('autostart') === '1' || showcaseParam === '1' || unlockAllParam === '1') {
+    } else if (
+      params.get('autostart') === '1' ||
+      showcaseParam === '1' ||
+      unlockAllParam === '1' ||
+      monumentParam === '1' ||
+      monumentParam === 'inside'
+    ) {
       this.startNewGame(this.world.baseSeed, initialRealm);
+      if (monumentParam === '1' || monumentParam === 'inside') {
+        this.positionPlayerAtPrimaryMonument(monumentParam === 'inside');
+      }
     } else {
       this.setPhase('title');
       this.seedTitleAmbientPetals();
@@ -766,6 +779,11 @@ export class SamuraiGameEngine {
     for (const id of data.world.openedChestIds) {
       this.world.markChestOpened(id);
     }
+    if (data.world.discoveredMonumentIds) {
+      for (const id of data.world.discoveredMonumentIds) {
+        this.world.markMonumentDiscovered(id);
+      }
+    }
     for (const ck of data.world.exploredChunks) {
       this.world.exploredChunks.add(ck);
     }
@@ -890,6 +908,7 @@ export class SamuraiGameEngine {
         timeOfDay: this.timeOfDay,
         attunedShrineIds: this.world.shrines.filter((s) => s.attuned).map((s) => s.id),
         openedChestIds: this.world.chests.filter((c) => c.opened).map((c) => c.id),
+        discoveredMonumentIds: this.world.monuments.filter((m) => m.discovered).map((m) => m.id),
         exploredChunks: Array.from(this.world.exploredChunks),
       },
       armory: {
@@ -1316,7 +1335,7 @@ export class SamuraiGameEngine {
       const [dx, dy] = offsets[i];
       const archetype = roster[i % roster.length];
       const spot = this.findNearestWalkableSpot(this.world.spawnX + dx, this.world.spawnY + dy);
-      if (spot) {
+      if (spot && !this.world.isInMonumentSanctuary(spot[0], spot[1], 3.5)) {
         this.enemies.push(createEnemy(this.nextEnemyId++, archetype, spot[0], spot[1], diff));
       }
     }
@@ -2557,8 +2576,10 @@ export class SamuraiGameEngine {
       if (this.enemies[i].hasAttackToken) activeTokens++;
     }
 
+    const playerInSanctuary = this.world.isInMonumentSanctuary(this.playerX, this.playerY, 2.0);
     const isWallBlocked = (tx: number, ty: number) => this.world.isOpaque(tx, ty);
     const isEnemyWalkable = (wx: number, wy: number) => {
+      if (this.world.isInMonumentSanctuary(wx, wy, 3.0)) return false;
       const r = 0.22;
       return (
         this.world.isWalkable(wx - r, wy - r) &&
@@ -2570,32 +2591,40 @@ export class SamuraiGameEngine {
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const enemy = this.enemies[i];
-      if (Math.hypot(enemy.x - this.playerX, enemy.y - this.playerY) > 46) {
+      if (
+        Math.hypot(enemy.x - this.playerX, enemy.y - this.playerY) > 46 ||
+        this.world.isInMonumentSanctuary(enemy.x, enemy.y, 1.5)
+      ) {
         this.enemies.splice(i, 1);
         continue;
       }
 
+      // When the player explores inside a peaceful monument sanctuary, enemies lose aggro & hold back outside
+      const targetX = playerInSanctuary ? enemy.homeX : this.playerX;
+      const targetY = playerInSanctuary ? enemy.homeY : this.playerY;
+
       const wasToken = enemy.hasAttackToken;
       const ev = stepEnemyBehavior(
         enemy,
-        this.playerX,
-        this.playerY,
+        targetX,
+        targetY,
         dt,
         activeTokens,
-        MAX_ATTACK_TOKENS,
+        playerInSanctuary ? 0 : MAX_ATTACK_TOKENS,
         isEnemyWalkable,
         isWallBlocked
       );
       if (!wasToken && enemy.hasAttackToken) activeTokens++;
       if (wasToken && !enemy.hasAttackToken) activeTokens = Math.max(0, activeTokens - 1);
 
-      if (ev.windupStarted) {
+      if (ev.windupStarted && !playerInSanctuary) {
         this.audio.playTelegraph();
       }
-      if (ev.slamAoeRadius > 0) {
+      if (ev.slamAoeRadius > 0 && !playerInSanctuary) {
         this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.35);
       }
       if (
+        !playerInSanctuary &&
         ev.meleeHitDamage > 0 &&
         hasLineOfSight(enemy.x, enemy.y, this.playerX, this.playerY, isWallBlocked)
       ) {
@@ -2610,6 +2639,7 @@ export class SamuraiGameEngine {
         });
       }
       if (
+        !playerInSanctuary &&
         ev.fireProjectile &&
         hasLineOfSight(enemy.x, enemy.y, this.playerX, this.playerY, isWallBlocked)
       ) {
@@ -2661,10 +2691,12 @@ export class SamuraiGameEngine {
   }
 
   private updateCrocodiles(dt: number): void {
-    const playerInWater = this.world.isWaterAt(this.playerX, this.playerY);
-    const isWaterFn = (wx: number, wy: number) => this.world.isWaterAt(wx, wy);
+    const playerInSanctuary = this.world.isInMonumentSanctuary(this.playerX, this.playerY, 2.0);
+    const playerInWater = !playerInSanctuary && this.world.isWaterAt(this.playerX, this.playerY);
+    const isWaterFn = (wx: number, wy: number) =>
+      !this.world.isInMonumentSanctuary(wx, wy, 3.0) && this.world.isWaterAt(wx, wy);
 
-    // 1. Keep nearby river stretches densely teeming with swimming crocodiles!
+    // 1. Keep nearby river stretches densely teeming with swimming crocodiles (NEVER inside monument reflecting pools/moats!)
     this.crocSpawnTimer -= dt;
     if (this.crocSpawnTimer <= 0 && this.crocodiles.length < MAX_ACTIVE_CROCODILES) {
       this.crocSpawnTimer = playerInWater ? 0.35 : 0.75;
@@ -2676,7 +2708,7 @@ export class SamuraiGameEngine {
         (wx, wy) => this.world.getTile(wx, wy),
         this.crocodiles,
         2.3
-      );
+      ).filter((pt) => !this.world.isInMonumentSanctuary(pt.x, pt.y, 3.5));
       const toSpawn = Math.min(4, MAX_ACTIVE_CROCODILES - this.crocodiles.length, candidates.length);
       for (let s = 0; s < toSpawn; s++) {
         const pickIdx = Math.floor(Math.random() * candidates.length);
@@ -2690,7 +2722,10 @@ export class SamuraiGameEngine {
     // 2. Step each crocodile and handle ferocious open-mouth leaps
     for (let i = this.crocodiles.length - 1; i >= 0; i--) {
       const croc = this.crocodiles[i];
-      if (Math.hypot(croc.x - this.playerX, croc.y - this.playerY) > 36) {
+      if (
+        Math.hypot(croc.x - this.playerX, croc.y - this.playerY) > 36 ||
+        this.world.isInMonumentSanctuary(croc.x, croc.y, 2.0)
+      ) {
         this.crocodiles.splice(i, 1);
         continue;
       }
@@ -2701,7 +2736,7 @@ export class SamuraiGameEngine {
         this.playerX,
         this.playerY,
         playerInWater,
-        this.invulnTimer > 0,
+        this.invulnTimer > 0 || playerInSanctuary,
         dt,
         isWaterFn,
         isWallBlocked
@@ -2710,13 +2745,14 @@ export class SamuraiGameEngine {
       if (ev.splashAt) {
         this.spawnWaterSplash(ev.splashAt.x, ev.splashAt.y, ev.leapLaunched ? 12 : 6);
       }
-      if (ev.telegraphStarted) {
+      if (ev.telegraphStarted && !playerInSanctuary) {
         this.audio.playTelegraph();
       }
-      if (ev.leapLaunched) {
+      if (ev.leapLaunched && !playerInSanctuary) {
         this.audio.playCrocLeapRoar();
       }
       if (
+        !playerInSanctuary &&
         ev.biteDamage > 0 &&
         hasLineOfSight(croc.x, croc.y, this.playerX, this.playerY, (tx, ty) =>
           this.world.isOpaque(tx, ty)
@@ -2819,6 +2855,7 @@ export class SamuraiGameEngine {
     this.enemySpawnTimer -= dt;
     if (this.enemySpawnTimer > 0 || this.enemies.length >= MAX_ACTIVE_ENEMIES) return;
     this.enemySpawnTimer = 2.5;
+    if (this.world.isInMonumentSanctuary(this.playerX, this.playerY, 2.0)) return;
 
     const realmDef = REALMS[this.world.realmId];
     const distFromSpawn = Math.hypot(this.playerX - this.world.spawnX, this.playerY - this.world.spawnY);
@@ -2830,15 +2867,63 @@ export class SamuraiGameEngine {
     const sx = Math.max(5, Math.min(WORLD_WIDTH - 6, this.playerX + Math.cos(angle) * dist));
     const sy = Math.max(5, Math.min(WORLD_HEIGHT - 6, this.playerY + Math.sin(angle) * dist));
     const spot = this.findNearestWalkableSpot(sx, sy);
-    if (!spot) return;
+    if (!spot || this.world.isInMonumentSanctuary(spot[0], spot[1], 3.5)) return;
 
     const roster = realmDef.enemyRoster;
     const archetype: EnemyArchetype = roster[Math.floor(Math.random() * roster.length)];
     this.enemies.push(createEnemy(this.nextEnemyId++, archetype, spot[0], spot[1], difficulty));
   }
 
+  private positionPlayerAtPrimaryMonument(inside = false): void {
+    const mon = this.world.monuments[0];
+    if (!mon) return;
+    // Exterior: stand along the grand southern approach looking directly at the monumental facade & open south arch.
+    // Interior: step inside the vaulted hall facing the monument's ornate centerpiece!
+    const approachX = inside
+      ? mon.x + 0.5
+      : mon.architecture === 'taj-mahal'
+        ? mon.x + 1.5
+        : mon.x + 0.5;
+    const approachY = inside
+      ? mon.y + Math.max(2.6, mon.interiorRadius - 1.4)
+      : mon.y + mon.interiorRadius + 4.8;
+    this.world.ensureChunksAround(approachX, approachY, 2);
+    const spot = this.findNearestWalkableSpot(approachX, approachY);
+    this.playerX = spot ? spot[0] : approachX;
+    this.playerY = spot ? spot[1] : approachY;
+    this.playerAngle = -Math.PI * 0.5; // Facing straight North toward the huge monument / centerpiece
+    this.playerZ = this.getGroundElevationAt(this.playerX, this.playerY);
+    // Clear any enemies/crocodiles inside the peaceful monument sanctuary
+    this.enemies = this.enemies.filter((e) => !this.world.isInMonumentSanctuary(e.x, e.y, 3.0));
+    this.crocodiles = this.crocodiles.filter((c) => !this.world.isInMonumentSanctuary(c.x, c.y, 3.0));
+    this.checkInteractables();
+    this.emitHud();
+  }
+
   private checkInteractables(): void {
     this.interactPrompt = null;
+
+    // Auto-discover huge iconic monuments when the player enters their grand compound
+    const insideMon = this.world.getMonumentAt(this.playerX, this.playerY);
+    const nextActiveId = insideMon ? insideMon.id : null;
+    if (insideMon && !insideMon.discovered) {
+      this.world.markMonumentDiscovered(insideMon.id);
+      this.score += 300;
+      this.grantXp(50);
+      this.audio.playShrineChime();
+      this.reactionBanner = {
+        text: `DISCOVERED: ${insideMon.name.toUpperCase()} (${insideMon.country.toUpperCase()})`,
+        color: '#fde047',
+        timer: 2.8,
+      };
+      this.activeMonumentId = insideMon.id;
+      this.emitHud();
+    } else if (nextActiveId !== this.activeMonumentId) {
+      this.activeMonumentId = nextActiveId;
+      if (!nextActiveId) this.inspectedMonumentId = null;
+      this.emitHud();
+    }
+
     for (const p of this.world.portals) {
       if (Math.hypot(p.x + 0.5 - this.playerX, p.y + 0.5 - this.playerY) <= 3.4) {
         this.interactPrompt = `[F] Enter Portal -> ${REALMS[p.targetRealm].name}`;
@@ -2848,6 +2933,12 @@ export class SamuraiGameEngine {
     for (const r of this.world.relicAltars) {
       if (!r.claimed && Math.hypot(r.x + 0.5 - this.playerX, r.y + 0.5 - this.playerY) <= 3.4) {
         this.interactPrompt = `[F] Claim Hidden Relic: ${r.title}`;
+        return;
+      }
+    }
+    for (const m of this.world.monuments) {
+      if (Math.hypot(m.x + 0.5 - this.playerX, m.y + 0.5 - this.playerY) <= 4.8) {
+        this.interactPrompt = `[F] Inspect Landmark: ${m.name} (${m.cityTag})`;
         return;
       }
     }
@@ -2878,6 +2969,28 @@ export class SamuraiGameEngine {
     for (const r of this.world.relicAltars) {
       if (!r.claimed && Math.hypot(r.x + 0.5 - this.playerX, r.y + 0.5 - this.playerY) <= 3.4) {
         this.claimHiddenQuest(r.id);
+        return;
+      }
+    }
+
+    for (const m of this.world.monuments) {
+      if (Math.hypot(m.x + 0.5 - this.playerX, m.y + 0.5 - this.playerY) <= 4.8) {
+        if (!m.discovered) {
+          this.world.markMonumentDiscovered(m.id);
+          this.score += 300;
+          this.grantXp(50);
+        }
+        this.activeMonumentId = m.id;
+        this.inspectedMonumentId = m.id;
+        this.playerHp = Math.min(this.playerMaxHp, this.playerHp + 20);
+        this.playerStamina = Math.min(this.playerMaxStamina, this.playerStamina + 35);
+        this.audio.playShrineChime();
+        this.reactionBanner = {
+          text: `★ ${m.name.toUpperCase()} · ${m.cityTag.toUpperCase()}`,
+          color: '#fde047',
+          timer: 2.6,
+        };
+        this.emitHud();
         return;
       }
     }
@@ -3451,7 +3564,8 @@ export class SamuraiGameEngine {
             this.enemies,
             this.crocodiles,
             this.world.portals,
-            this.world.relicAltars
+            this.world.relicAltars,
+            this.world.monuments
           )
         : null;
 
@@ -3538,6 +3652,26 @@ export class SamuraiGameEngine {
       minimap,
       shrinesAttuned: this.world.shrines.filter((s) => s.attuned).length,
       totalShrines: this.world.shrines.length,
+      monumentsDiscovered: this.world.monuments.filter((m) => m.discovered).length,
+      totalMonuments: this.world.monuments.length,
+      activeMonument: (() => {
+        const m = this.activeMonumentId
+          ? this.world.monuments.find((item) => item.id === this.activeMonumentId) ?? null
+          : null;
+        if (!m) return null;
+        return {
+          id: m.id,
+          name: m.name,
+          localName: m.localName,
+          country: m.country,
+          cityTag: m.cityTag,
+          tagline: m.tagline,
+          touristFact: m.touristFact,
+          inspected: this.inspectedMonumentId === m.id,
+          isInsideInterior: isPointInsideMonumentInterior(this.playerX, this.playerY, m),
+          inPeaceSanctuary: this.world.isInMonumentSanctuary(this.playerX, this.playerY),
+        };
+      })(),
       nearestShrineDir: nearest.dir,
       nearestShrineDist: nearest.dist,
       interactPrompt: this.interactPrompt,

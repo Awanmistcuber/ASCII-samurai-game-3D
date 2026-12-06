@@ -136,6 +136,7 @@ export function getTileElevationInfo(
     case TileType.ToriiCore:
     case TileType.Portal:
     case TileType.RelicAltar:
+    case TileType.MonumentCore:
     case TileType.Chest: {
       // Perimeter StoneFloor tiles adjacent to lower ground become stepped stairs (0.28),
       // while interior sanctuary plazas/courtyard ledges rise to a distinct elevated tier (0.56).
@@ -145,9 +146,10 @@ export function getTileElevationInfo(
         tile === TileType.ToriiCore ||
         tile === TileType.Portal ||
         tile === TileType.RelicAltar ||
+        tile === TileType.MonumentCore ||
         tile === TileType.Chest;
       if (isSpecialPedestal) {
-        return { groundZ: 0.56, topZ: 0.62, isStair: false, isRaisedLedge: true, isWall: false };
+        return { groundZ: 0.56, topZ: 0.64, isStair: false, isRaisedLedge: true, isWall: false };
       }
       const n = getTile(ix, iy - 1);
       const s = getTile(ix, iy + 1);
@@ -166,6 +168,13 @@ export function getTileElevationInfo(
       }
       return { groundZ: 0.52, topZ: 0.52, isStair: false, isRaisedLedge: true, isWall: false };
     }
+
+    case TileType.MonumentFloor:
+    case TileType.MonumentArch:
+      return { groundZ: 0.56, topZ: 0.56, isStair: false, isRaisedLedge: true, isWall: false };
+
+    case TileType.MonumentWall:
+      return { groundZ: 0.52, topZ: 2.85, isStair: false, isRaisedLedge: false, isWall: true };
 
     case TileType.ShrineWall:
       return { groundZ: 0.52, topZ: 2.15, isStair: false, isRaisedLedge: false, isWall: true };

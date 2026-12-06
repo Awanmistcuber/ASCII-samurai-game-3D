@@ -1,4 +1,5 @@
 import { CrocodileEntity } from './crocodiles';
+import { MonumentPoint } from './monuments';
 import { PortalPoint, RelicAltarPoint } from './realms';
 import { EnemyEntity, ShrinePoint, TileType } from './types';
 
@@ -25,7 +26,8 @@ export interface MinimapBlip {
     | 'crocodile'
     | 'crocodile-leap'
     | 'portal'
-    | 'relic';
+    | 'relic'
+    | 'monument';
 }
 
 export interface MinimapSnapshot {
@@ -99,7 +101,8 @@ export function sampleMinimapSnapshot(
   enemies: readonly EnemyEntity[],
   crocodiles: readonly CrocodileEntity[] = [],
   portals: readonly PortalPoint[] = [],
-  relicAltars: readonly RelicAltarPoint[] = []
+  relicAltars: readonly RelicAltarPoint[] = [],
+  monuments: readonly MonumentPoint[] = []
 ): MinimapSnapshot {
   const centerTileX = Math.floor(playerX);
   const centerTileY = Math.floor(playerY);
@@ -165,6 +168,15 @@ export function sampleMinimapSnapshot(
     const dy = r.y + 0.5 - playerY;
     if (Math.abs(dx) <= MINIMAP_RADIUS + 0.5 && Math.abs(dy) <= MINIMAP_RADIUS + 0.5) {
       blips.push({ dx, dy, kind: 'relic' });
+    }
+  }
+
+  for (let i = 0; i < monuments.length; i++) {
+    const m = monuments[i];
+    const dx = m.x + 0.5 - playerX;
+    const dy = m.y + 0.5 - playerY;
+    if (Math.abs(dx) <= MINIMAP_RADIUS + 0.5 && Math.abs(dy) <= MINIMAP_RADIUS + 0.5) {
+      blips.push({ dx, dy, kind: 'monument' });
     }
   }
 

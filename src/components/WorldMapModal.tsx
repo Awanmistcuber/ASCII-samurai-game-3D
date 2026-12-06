@@ -72,13 +72,19 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hoveredShrineId, setHoveredShrineId] = useState<number | null>(null);
+  const [hoveredMonumentId, setHoveredMonumentId] = useState<string | null>(null);
   const exploredPct = Math.round((exploredCount / 256) * 100);
+
+  const targetMonument =
+    hoveredMonumentId !== null
+      ? atlasData.monuments.find((m) => m.id === hoveredMonumentId) ?? null
+      : null;
 
   // Pick highlighted shrine: hovered shrine, or nearest unattuned shrine
   let targetShrine: ShrinePoint | null = null;
   if (hoveredShrineId !== null) {
     targetShrine = shrines.find((s) => s.id === hoveredShrineId) ?? null;
-  } else {
+  } else if (!targetMonument) {
     let bestDist = Infinity;
     for (const s of shrines) {
       if (s.attuned) continue;
@@ -190,10 +196,22 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     ctx.lineWidth = 1.25;
     ctx.strokeRect(sx - 6, sy - 6, 12, 12);
 
-    // 5. Dashed golden bearing line from Samurai to active/hovered Torii Shrine
+    // 5. Dashed golden bearing line from Samurai to active/hovered Torii Shrine or Monument
     const px = toCanvasX(playerX);
     const py = toCanvasY(playerY);
-    if (targetShrine) {
+    if (targetMonument) {
+      const tx = toCanvasX(targetMonument.x + 0.5);
+      const ty = toCanvasY(targetMonument.y + 0.5);
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.85)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+      ctx.restore();
+    } else if (targetShrine) {
       const tx = toCanvasX(targetShrine.x + 0.5);
       const ty = toCanvasY(targetShrine.y + 0.5);
       ctx.save();
@@ -299,6 +317,62 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       ctx.restore();
     }
 
+    // 7.8 Huge Iconic Country-Matched Tourist Monuments (Radiant Golden 5-Point Stars + Labels)
+    for (const mon of atlasData.monuments) {
+      const mx = toCanvasX(mon.x + 0.5);
+      const my = toCanvasY(mon.y + 0.5);
+      const isHighlighted = targetMonument?.id === mon.id;
+
+      // Compound perimeter halo
+      ctx.strokeStyle = isHighlighted
+        ? 'rgba(253, 224, 71, 0.95)'
+        : mon.discovered
+          ? 'rgba(94, 234, 212, 0.72)'
+          : 'rgba(253, 224, 71, 0.55)';
+      ctx.lineWidth = isHighlighted ? 2.2 : 1.5;
+      ctx.beginPath();
+      ctx.arc(mx, my, isHighlighted ? 16 : 13, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Golden 5-point star marker
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.fillStyle = '#0d0b0f';
+      ctx.beginPath();
+      ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = mon.discovered ? '#5eead4' : '#fde047';
+      ctx.strokeStyle = '#fffbeb';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      for (let k = 0; k < 10; k++) {
+        const r = k % 2 === 0 ? 8.2 : 3.6;
+        const a = (k * Math.PI) / 5 - Math.PI / 2;
+        if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+        else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // Crisp monument name tag
+      const shortTag = mon.name.toUpperCase();
+      ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
+      const tw = ctx.measureText(shortTag).width + 8;
+      const lx = Math.max(4, Math.min(CANVAS_PX - tw - 4, mx - tw * 0.5));
+      const ly = my > 34 ? my - 26 : my + 16;
+      ctx.fillStyle = 'rgba(13, 11, 15, 0.92)';
+      ctx.fillRect(lx, ly, tw, 14);
+      ctx.strokeStyle = mon.discovered ? '#5eead4' : '#fde047';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(lx, ly, tw, 14);
+      ctx.fillStyle = mon.discovered ? '#5eead4' : '#fef3c7';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(shortTag, lx + tw * 0.5, ly + 7.5);
+    }
+
     // 8. Samurai directional arrowhead at player position (matching Minimap)
     ctx.save();
     ctx.translate(px, py);
@@ -315,7 +389,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     ctx.fill();
     ctx.stroke();
     ctx.restore();
-  }, [atlasData, shrines, playerX, playerY, playerAngle, targetShrine]);
+  }, [atlasData, shrines, playerX, playerY, playerAngle, targetShrine, targetMonument]);
 
   return (
     <div
@@ -390,7 +464,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
             <div className="mt-1.5 flex items-center justify-between text-[10px] font-terminal text-[#9c8e7b] px-0.5">
               <span>Bright = Charted · Dim = Unexplored</span>
-              <span className="tabular-nums">Hover shrine to highlight route</span>
+              <span className="tabular-nums">Hover monument or shrine to route</span>
             </div>
           </div>
 
@@ -449,7 +523,62 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   <span className="inline-block w-2.5 h-2.5 rotate-45 bg-[#facc15] border border-[#fffbeb] shrink-0" />
                   <span>Hidden Relic</span>
                 </div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex w-3 h-3 items-center justify-center text-[#fde047] font-bold leading-none shrink-0">
+                    ★
+                  </span>
+                  <span>Monument</span>
+                </div>
               </div>
+            </div>
+
+            <div className="border-t border-[#2d2623] pt-3">
+              <h3 className="font-semibold text-[#fde68a] mb-2">Iconic Tourist Monuments</h3>
+              <ul className="space-y-1.5 text-[11px]">
+                {atlasData.monuments.map((m) => {
+                  const dist = Math.round(Math.hypot(m.x - playerX, m.y - playerY));
+                  const isTarget = targetMonument?.id === m.id;
+                  return (
+                    <li
+                      key={m.id}
+                      onMouseEnter={() => setHoveredMonumentId(m.id)}
+                      onMouseLeave={() => setHoveredMonumentId(null)}
+                      className="px-2 py-1.5 border transition-colors cursor-default"
+                      style={{
+                        backgroundColor: isTarget
+                          ? 'rgba(42, 34, 22, 0.95)'
+                          : 'rgba(18, 15, 22, 0.78)',
+                        borderColor: isTarget
+                          ? '#fde047'
+                          : m.discovered
+                            ? '#2d6a62'
+                            : '#3a3026',
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className={m.discovered ? 'text-[#5eead4]' : 'text-[#fde047]'}>
+                            ★
+                          </span>
+                          <span
+                            className={`font-semibold truncate ${
+                              m.discovered ? 'text-[#5eead4]' : 'text-[#fef3c7]'
+                            }`}
+                          >
+                            {m.name}
+                          </span>
+                        </div>
+                        <span className="font-terminal tabular-nums text-[10px] text-[#b9aa96] shrink-0">
+                          {m.discovered ? 'VISITED' : `${dist}m`}
+                        </span>
+                      </div>
+                      <p className="text-[10px] font-terminal text-[#9c8e7b] truncate mt-0.5">
+                        {m.cityTag} · {m.tagline}
+                      </p>
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
 
             <div className="border-t border-[#2d2623] pt-3">

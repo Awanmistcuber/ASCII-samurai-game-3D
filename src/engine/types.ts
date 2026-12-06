@@ -35,6 +35,10 @@ export enum TileType {
   Reed = 17,
   Portal = 18,
   RelicAltar = 19,
+  MonumentCore = 20,
+  MonumentWall = 21,
+  MonumentArch = 22,
+  MonumentFloor = 23,
 }
 
 export interface StanceConfig {
@@ -328,6 +332,7 @@ export interface SaveGameData {
     weather?: 'clear' | 'rain' | 'snow' | 'fog';
     season?: 'spring' | 'summer' | 'autumn' | 'winter';
     snowBuildup?: number;
+    discoveredMonumentIds?: string[];
   };
   armory?: {
     unlockedSwords: Array<import('./realms').SwordId>;
@@ -459,7 +464,8 @@ export interface HudSnapshot {
         | 'crocodile'
         | 'crocodile-leap'
         | 'portal'
-        | 'relic';
+        | 'relic'
+        | 'monument';
     }>;
     playerAngle: number;
     subX: number;
@@ -467,6 +473,20 @@ export interface HudSnapshot {
   } | null;
   shrinesAttuned: number;
   totalShrines: number;
+  monumentsDiscovered: number;
+  totalMonuments: number;
+  activeMonument: {
+    id: string;
+    name: string;
+    localName: string;
+    country: 'Japan' | 'India';
+    cityTag: string;
+    tagline: string;
+    touristFact: string;
+    inspected: boolean;
+    isInsideInterior: boolean;
+    inPeaceSanctuary: boolean;
+  } | null;
   nearestShrineDir: string;
   nearestShrineDist: number;
   interactPrompt: string | null;

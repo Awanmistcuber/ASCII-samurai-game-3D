@@ -53,6 +53,14 @@ function getMinimapTileColor(tile: TileType): string {
       return '#a855f7';
     case TileType.RelicAltar:
       return '#fbbf24';
+    case TileType.MonumentCore:
+      return '#fde047';
+    case TileType.MonumentWall:
+      return '#f4ebd9';
+    case TileType.MonumentArch:
+      return '#f5c556';
+    case TileType.MonumentFloor:
+      return '#c4b49c';
     default:
       return '#1d3221';
   }
@@ -182,6 +190,23 @@ export const Minimap: React.FC<MinimapProps> = ({
         ctx.arc(bx, by, 4.1, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+      } else if (b.kind === 'monument') {
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.fillStyle = '#fde047';
+        ctx.strokeStyle = '#0d0b0f';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        for (let k = 0; k < 10; k++) {
+          const r = k % 2 === 0 ? 5.2 : 2.3;
+          const a = (k * Math.PI) / 5 - Math.PI / 2;
+          if (k === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+          else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
       } else if (b.kind === 'relic') {
         ctx.save();
         ctx.translate(bx, by);

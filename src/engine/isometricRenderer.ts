@@ -9,6 +9,11 @@ import {
   unprojectIsometricToWorld,
 } from './isometric25d';
 import { getAmbientLight } from './lighting';
+import {
+  MonumentPoint,
+  findMonumentContaining,
+  isPointInsideMonumentInterior,
+} from './monuments';
 import { REALMS, RealmVisualTheme, SWORDS, SwordId } from './realms';
 import { AsciiTerminalBuffer } from './terminalBuffer';
 import {
@@ -146,6 +151,18 @@ function getIsoTilePalette(
     case TileType.RelicAltar:
     case TileType.Chest:
       return { topRgb: [248, 206, 98], sideRgb: [146, 108, 44], emissive: true };
+
+    case TileType.MonumentCore:
+      return { topRgb: [252, 232, 168], sideRgb: [176, 134, 62], emissive: true };
+
+    case TileType.MonumentFloor:
+      return { topRgb: [204, 194, 178], sideRgb: [122, 114, 102] };
+
+    case TileType.MonumentArch:
+      return { topRgb: [242, 212, 146], sideRgb: [158, 126, 72] };
+
+    case TileType.MonumentWall:
+      return { topRgb: [232, 224, 210], sideRgb: [154, 146, 136] };
 
     case TileType.SakuraTree:
       return theme === 'frost'
@@ -356,6 +373,10 @@ export class IsometricHybridRenderer {
     const maxS = maxX + maxY;
 
     const ambientLevel = Math.max(0.45, (ambient.r + ambient.g + ambient.b) / 3);
+    // When the player walks inside a monument hall, lower foreground (SE) MonumentWalls to a clean RPG cutaway height
+    const activeInteriorMon =
+      world.monuments.find((m) => isPointInsideMonumentInterior(view.playerX, view.playerY, m)) ??
+      null;
 
     for (let s = minS; s <= maxS; s++) {
       const startX = Math.max(minX, s - maxY);
@@ -367,7 +388,14 @@ export class IsometricHybridRenderer {
         if (distFromCam > radius + 2.5) continue;
 
         const tile = getTile(tx, ty);
-        const elev = getTileElevationInfo(tile, tx, ty, getTile);
+        const rawElev = getTileElevationInfo(tile, tx, ty, getTile);
+        const isCutawayWall =
+          activeInteriorMon !== null &&
+          tile === TileType.MonumentWall &&
+          Math.abs(tx - activeInteriorMon.x) <= activeInteriorMon.interiorRadius + 1 &&
+          Math.abs(ty - activeInteriorMon.y) <= activeInteriorMon.interiorRadius + 1 &&
+          tx + ty > activeInteriorMon.x + activeInteriorMon.y + 1;
+        const elev = isCutawayWall ? { ...rawElev, topZ: 1.12 } : rawElev;
 
         // Quick screen frustum cull
         const centerProj = projectIsometric(
@@ -440,8 +468,59 @@ export class IsometricHybridRenderer {
         let sideG = basePalette.sideRgb[1];
         let sideB = basePalette.sideRgb[2];
 
-        // Seasonal world tinting & progressive snow buildup on ground and roofs
-        if (!basePalette.emissive && tile !== TileType.Water && tile !== TileType.LavaRift) {
+        const isMonTile =
+          tile === TileType.MonumentWall ||
+          tile === TileType.MonumentFloor ||
+          tile === TileType.MonumentArch ||
+          tile === TileType.MonumentCore;
+        if (isMonTile) {
+          const mon = findMonumentContaining(tx + 0.5, ty + 0.5, world.monuments, 3);
+          if (mon) {
+            const [pr, pg, pb] = mon.primaryRgb;
+            const [ar, ag, ab] = mon.accentRgb;
+            if (tile === TileType.MonumentWall) {
+              topR = isCutawayWall ? ar * 0.85 : pr;
+              topG = isCutawayWall ? ag * 0.85 : pg;
+              topB = isCutawayWall ? ab * 0.85 : pb;
+              sideR = pr * 0.72;
+              sideG = pg * 0.72;
+              sideB = pb * 0.76;
+            } else if (tile === TileType.MonumentArch) {
+              topR = Math.min(255, ar * 0.96);
+              topG = Math.min(255, ag * 0.94);
+              topB = Math.min(255, ab * 0.90);
+              sideR = pr * 0.65;
+              sideG = pg * 0.65;
+              sideB = pb * 0.68;
+            } else if (tile === TileType.MonumentFloor) {
+              const checker = ((tx + ty) & 1) === 0;
+              const onAisle = Math.abs(tx - mon.x) <= 1 || Math.abs(ty - mon.y) <= 1;
+              if (onAisle) {
+                topR = pr * 0.55 + ar * 0.45;
+                topG = pg * 0.55 + ag * 0.45;
+                topB = pb * 0.55 + ab * 0.45;
+              } else {
+                const mul = checker ? 0.84 : 0.68;
+                topR = pr * mul;
+                topG = pg * mul;
+                topB = pb * mul;
+              }
+              sideR = pr * 0.5;
+              sideG = pg * 0.5;
+              sideB = pb * 0.54;
+            }
+          }
+        }
+
+        // Seasonal world tinting & progressive snow buildup on ground and roofs (skip dry indoor monument floors!)
+        if (
+          !basePalette.emissive &&
+          tile !== TileType.Water &&
+          tile !== TileType.LavaRift &&
+          tile !== TileType.MonumentFloor &&
+          tile !== TileType.MonumentArch &&
+          tile !== TileType.MonumentCore
+        ) {
           if (season === 'spring') {
             if (tile === TileType.SakuraTree) {
               topR = Math.min(255, topR + 18);
@@ -1013,9 +1092,35 @@ export class IsometricHybridRenderer {
       wx: number;
       wy: number;
       wz: number;
+      skipWallOcclusion?: boolean;
       draw: () => { minPxX: number; minPxY: number; maxPxX: number; maxPxY: number };
     };
     const items: DrawItem[] = [];
+
+    // 0. Huge Iconic Country-Matched Tourist Monuments (massive exterior roofs outside; RPG cutaway sanctum inside!)
+    for (let i = 0; i < world.monuments.length; i++) {
+      const m = world.monuments[i];
+      if (Math.hypot(m.x + 0.5 - view.camX, m.y + 0.5 - view.camY) > 30) continue;
+      const gZ = getTileElevationInfo(TileType.MonumentCore, m.x, m.y, getTile).groundZ;
+      const insideInterior = isPointInsideMonumentInterior(view.playerX, view.playerY, m);
+      items.push({
+        depth: insideInterior ? m.x + m.y - 0.15 : m.x + m.y + 0.6,
+        wx: m.x + 0.5,
+        wy: m.y + 0.5,
+        wz: insideInterior ? gZ + 0.4 : gZ + 3.2,
+        skipWallOcclusion: true,
+        draw: () =>
+          this.drawGrandMonument25D(
+            ctx,
+            m,
+            proj,
+            gZ,
+            tileWPx,
+            view.elapsedSec,
+            insideInterior
+          ),
+      });
+    }
 
     // 1. Enemies
     for (let i = 0; i < enemies.length; i++) {
@@ -1085,7 +1190,7 @@ export class IsometricHybridRenderer {
       const bounds = item.draw();
 
       // Height-Based Wall Occlusion: re-blit any closer taller ASCII wall cells cleanly over this entity
-      if (offCanvas) {
+      if (offCanvas && !item.skipWallOcclusion) {
         this.applyWallOcclusionOverRect(
           ctx,
           offCanvas,
@@ -1792,6 +1897,681 @@ export class IsometricHybridRenderer {
       minPxY: Math.min(pt.y, tailPt.y) - 14 * s,
       maxPxX: Math.max(pt.x, tailPt.x) + 14 * s,
       maxPxY: gPt.y + 8 * s,
+    };
+  }
+
+  /**
+   * Renders a huge, unmistakable 2.5D architectural landmark centerpiece rising over each
+   * monument compound (Taj Mahal marble dome & 4 minarets, Golden Temple gilded sanctum,
+   * Hawa Mahal sandstone crown, India Gate arch, Himeji/Matsumoto/Osaka feudal keeps,
+   * Kinkaku-ji pavilion, Five-Story Pagodas, Itsukushima Floating Torii, Tokyo Tower).
+   */
+  private drawGrandMonument25D(
+    ctx: CanvasRenderingContext2D,
+    monument: MonumentPoint,
+    proj: (wx: number, wy: number, wz: number) => { x: number; y: number; depth: number },
+    groundZ: number,
+    tileWPx: number,
+    tSec: number,
+    insideInterior = false
+  ): { minPxX: number; minPxY: number; maxPxX: number; maxPxY: number } {
+    const base = proj(monument.x + 0.5, monument.y + 0.5, groundZ);
+    const s = (tileWPx / 42) * (insideInterior ? 1.24 : 2.08); // Massive towering exterior, crisp cutaway interior!
+    const cx = base.x;
+    const cy = base.y;
+    const [pr, pg, pb] = monument.primaryRgb;
+    const [ar, ag, ab] = monument.accentRgb;
+    const primary = `rgb(${pr},${pg},${pb})`;
+    const primaryDark = `rgb(${Math.round(pr * 0.58)},${Math.round(pg * 0.58)},${Math.round(pb * 0.62)})`;
+    const accent = `rgb(${ar},${ag},${ab})`;
+    const pulse = 0.85 + 0.15 * Math.sin(tSec * 2.6);
+
+    ctx.save();
+
+    if (insideInterior) {
+      // RPG CUTAWAY INTERIOR MODE: Roof lifts away cleanly to reveal ornate floor medallion + iconic 2.5D centerpiece!
+      const rIn = monument.interiorRadius;
+      const roofZ = groundZ + 2.35;
+      const rcNW = proj(monument.x - rIn, monument.y - rIn, roofZ);
+      const rcNE = proj(monument.x + rIn + 1, monument.y - rIn, roofZ);
+      const rcSE = proj(monument.x + rIn + 1, monument.y + rIn + 1, roofZ);
+      const rcSW = proj(monument.x - rIn, monument.y + rIn + 1, roofZ);
+
+      // Subtle dashed architectural roofline cutaway frame
+      ctx.save();
+      ctx.strokeStyle = `rgba(${ar},${ag},${ab},0.34)`;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([7, 6]);
+      ctx.beginPath();
+      ctx.moveTo(rcNW.x, rcNW.y);
+      ctx.lineTo(rcNE.x, rcNE.y);
+      ctx.lineTo(rcSE.x, rcSE.y);
+      ctx.lineTo(rcSW.x, rcSW.y);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+
+      // Ornate inlaid geometric floor medallion under the centerpiece
+      ctx.fillStyle = `rgba(${pr},${pg},${pb},0.16)`;
+      ctx.strokeStyle = `rgba(${ar},${ag},${ab},${(0.68 * pulse).toFixed(3)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 2 * s, 56 * s, 26 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(${pr},${pg},${pb},0.55)`;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 2 * s, 40 * s, 18 * s, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Contact shadow beneath interior centerpiece
+      ctx.fillStyle = 'rgba(4, 10, 14, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 4 * s, 32 * s, 14 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      let crownY = cy - 64 * s;
+      const arch = monument.architecture;
+
+      if (arch === 'taj-mahal') {
+        // Octagonal pierced Makrana marble jali screen + twin inlaid cenotaphs + hanging Mughal brass lamp
+        ctx.fillStyle = '#f4efe6';
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.8;
+        ctx.fillRect(cx - 26 * s, cy - 16 * s, 52 * s, 18 * s);
+        ctx.strokeRect(cx - 26 * s, cy - 16 * s, 52 * s, 18 * s);
+        // Twin marble cenotaph tombs
+        ctx.fillStyle = '#fffdf7';
+        ctx.strokeStyle = '#a89f90';
+        ctx.fillRect(cx - 14 * s, cy - 26 * s, 11 * s, 14 * s);
+        ctx.strokeRect(cx - 14 * s, cy - 26 * s, 11 * s, 14 * s);
+        ctx.fillRect(cx + 3 * s, cy - 24 * s, 9 * s, 12 * s);
+        ctx.strokeRect(cx + 3 * s, cy - 24 * s, 9 * s, 12 * s);
+        // Hanging gold brass Cairo sanctuary lamp
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 58 * s);
+        ctx.lineTo(cx, cy - 38 * s);
+        ctx.stroke();
+        ctx.fillStyle = `rgba(255, 224, 128, ${(0.92 * pulse).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(cx, cy - 34 * s, 6.5 * s, 0, Math.PI * 2);
+        ctx.fill();
+        crownY = cy - 64 * s;
+      } else if (arch === 'golden-temple') {
+        // Gilded Palki Sahib ceremonial golden canopy & glowing sacred scripture dais
+        ctx.fillStyle = '#f59e0b';
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 1.8;
+        ctx.fillRect(cx - 26 * s, cy - 12 * s, 52 * s, 14 * s);
+        ctx.strokeRect(cx - 26 * s, cy - 12 * s, 52 * s, 14 * s);
+        // Four slender gold pillars
+        for (const px of [-20, -8, 8, 20]) {
+          ctx.fillStyle = '#fde047';
+          ctx.fillRect(cx + px * s - 2 * s, cy - 42 * s, 4 * s, 30 * s);
+        }
+        // Golden lotus canopy dome
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.moveTo(cx - 26 * s, cy - 42 * s);
+        ctx.quadraticCurveTo(cx, cy - 64 * s, cx + 26 * s, cy - 42 * s);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Saffron draped scripture cushion + divine glow
+        ctx.fillStyle = '#ea580c';
+        ctx.fillRect(cx - 12 * s, cy - 22 * s, 24 * s, 10 * s);
+        ctx.fillStyle = `rgba(254, 240, 138, ${(0.85 * pulse).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(cx, cy - 26 * s, 7 * s, 0, Math.PI * 2);
+        ctx.fill();
+        crownY = cy - 68 * s;
+      } else if (arch === 'hawa-mahal') {
+        // Rose-sandstone lotus courtyard fountain with rippling teal water & floating diyas
+        ctx.fillStyle = '#d97768';
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy - 4 * s, 28 * s, 13 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#22d3ee';
+        ctx.beginPath();
+        ctx.ellipse(cx, cy - 5 * s, 21 * s, 9 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Fountain spire & arcs of water
+        ctx.fillStyle = '#f4a28c';
+        ctx.fillRect(cx - 4 * s, cy - 30 * s, 8 * s, 24 * s);
+        ctx.strokeStyle = '#bae6fd';
+        ctx.lineWidth = 2;
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - 30 * s);
+          ctx.quadraticCurveTo(cx + side * 12 * s, cy - 42 * s * pulse, cx + side * 16 * s, cy - 8 * s);
+          ctx.stroke();
+        }
+        crownY = cy - 52 * s;
+      } else if (arch === 'india-gate') {
+        // Amar Jawan Jyoti black marble memorial plinth with roaring eternal flame
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.8;
+        ctx.fillRect(cx - 22 * s, cy - 16 * s, 44 * s, 18 * s);
+        ctx.strokeRect(cx - 22 * s, cy - 16 * s, 44 * s, 18 * s);
+        ctx.fillStyle = '#fb923c';
+        ctx.beginPath();
+        ctx.ellipse(cx, cy - 30 * s, 9 * s, 16 * s * pulse, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(cx, cy - 26 * s, 5 * s, 0, Math.PI * 2);
+        ctx.fill();
+        crownY = cy - 56 * s;
+      } else if (arch === 'todai-ji') {
+        // Colossal Bronze Great Buddha (Daibutsu) seated on golden lotus pedestal
+        ctx.fillStyle = '#eab308';
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy - 6 * s, 26 * s, 11 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Radiant golden halo mandorla
+        ctx.strokeStyle = `rgba(254, 240, 138, ${(0.82 * pulse).toFixed(2)})`;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(cx, cy - 38 * s, 22 * s, 0, Math.PI * 2);
+        ctx.stroke();
+        // Seated bronze torso & head
+        ctx.fillStyle = '#5c4b3a';
+        ctx.strokeStyle = '#d4af37';
+        ctx.beginPath();
+        ctx.moveTo(cx - 20 * s, cy - 8 * s);
+        ctx.lineTo(cx - 12 * s, cy - 36 * s);
+        ctx.lineTo(cx + 12 * s, cy - 36 * s);
+        ctx.lineTo(cx + 20 * s, cy - 8 * s);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cx, cy - 46 * s, 10 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        crownY = cy - 66 * s;
+      } else if (arch === 'tokyo-tower') {
+        // Luminous sky-deck compass observatory & holographic glass spire core
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy - 6 * s, 24 * s, 11 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.strokeStyle = primary;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(cx - 12 * s, cy - 6 * s);
+        ctx.lineTo(cx, cy - 58 * s);
+        ctx.lineTo(cx + 12 * s, cy - 6 * s);
+        ctx.stroke();
+        ctx.fillStyle = `rgba(254, 240, 138, ${(0.9 * pulse).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(cx, cy - 58 * s, 5 * s, 0, Math.PI * 2);
+        ctx.fill();
+        crownY = cy - 68 * s;
+      } else {
+        // Japanese Castles, Pagodas, Kinkaku-ji & Great Torii Sanctums: Lacquer Daimyo Dais / Reliquary Altar
+        ctx.fillStyle = '#7f1d1d';
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.8;
+        ctx.fillRect(cx - 24 * s, cy - 14 * s, 48 * s, 16 * s);
+        ctx.strokeRect(cx - 24 * s, cy - 14 * s, 48 * s, 16 * s);
+        // Ornate gilded armor / reliquary spire centerpiece
+        ctx.fillStyle = primary;
+        ctx.strokeStyle = '#fef08a';
+        ctx.fillRect(cx - 11 * s, cy - 42 * s, 22 * s, 28 * s);
+        ctx.strokeRect(cx - 11 * s, cy - 42 * s, 22 * s, 28 * s);
+        // Crescent samurai crest / golden finial
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(cx, cy - 48 * s, 10 * s, Math.PI * 0.15, Math.PI * 0.85, false);
+        ctx.stroke();
+        // Glowing incense braziers flanking the dais
+        for (const bx of [-20, 20]) {
+          ctx.fillStyle = `rgba(255, 210, 110, ${(0.88 * pulse).toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(cx + bx * s, cy - 18 * s, 4.5 * s, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        crownY = cy - 64 * s;
+      }
+
+      // Sleek Interior Sanctum Plaque
+      const label = `★ INTERIOR SANCTUM · ${monument.name.toUpperCase()} · PEACEFUL ZONE`;
+      ctx.font = 'bold 11px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const textW = ctx.measureText(label).width;
+      const pillW = textW + 18;
+      const pillH = 20;
+      const pillY = crownY - 12;
+
+      ctx.fillStyle = 'rgba(10, 16, 22, 0.90)';
+      ctx.fillRect(cx - pillW * 0.5, pillY - pillH * 0.5, pillW, pillH);
+      ctx.strokeStyle = '#5eead4';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(cx - pillW * 0.5, pillY - pillH * 0.5, pillW, pillH);
+      ctx.fillStyle = '#5eead4';
+      ctx.fillText(label, cx, pillY + 0.5);
+
+      ctx.restore();
+      return {
+        minPxX: Math.min(rcNW.x, rcSW.x, cx - pillW * 0.5) - 10,
+        minPxY: Math.min(rcNW.y, pillY - 14) - 10,
+        maxPxX: Math.max(rcNE.x, rcSE.x, cx + pillW * 0.5) + 10,
+        maxPxY: Math.max(rcSE.y, cy + 32 * s) + 10,
+      };
+    }
+
+    // 1. EXTERIOR MODE: Radiant ground sightseeing halo & grand contact shadow
+    ctx.fillStyle = 'rgba(4, 10, 14, 0.46)';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 6 * s, 68 * s, 30 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = `rgba(${ar},${ag},${ab},${(0.45 * pulse).toFixed(3)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 4 * s, 62 * s, 26 * s, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    let crownY = cy - 118 * s;
+
+    if (monument.architecture === 'taj-mahal') {
+      // Grand raised marble plinth
+      ctx.fillStyle = '#e7dfd0';
+      ctx.strokeStyle = '#8b8378';
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(cx - 58 * s, cy - 14 * s, 116 * s, 18 * s);
+      ctx.strokeRect(cx - 58 * s, cy - 14 * s, 116 * s, 18 * s);
+
+      // Four slender towering corner minarets
+      const minarets = [
+        { ox: -54 * s, oy: -4 * s, h: 72 * s, w: 7 * s },
+        { ox: 54 * s, oy: -4 * s, h: 72 * s, w: 7 * s },
+        { ox: -40 * s, oy: -14 * s, h: 60 * s, w: 5.5 * s },
+        { ox: 40 * s, oy: -14 * s, h: 60 * s, w: 5.5 * s },
+      ];
+      for (const mn of minarets) {
+        ctx.fillStyle = primary;
+        ctx.strokeStyle = '#9e9588';
+        ctx.lineWidth = 1.2;
+        ctx.fillRect(cx + mn.ox - mn.w * 0.5, cy + mn.oy - mn.h, mn.w, mn.h);
+        ctx.strokeRect(cx + mn.ox - mn.w * 0.5, cy + mn.oy - mn.h, mn.w, mn.h);
+        // Minaret balconies & domed cap
+        ctx.fillStyle = accent;
+        ctx.fillRect(cx + mn.ox - mn.w * 0.78, cy + mn.oy - mn.h * 0.66, mn.w * 1.56, 2.6 * s);
+        ctx.fillRect(cx + mn.ox - mn.w * 0.78, cy + mn.oy - mn.h * 0.34, mn.w * 1.56, 2.6 * s);
+        ctx.beginPath();
+        ctx.arc(cx + mn.ox, cy + mn.oy - mn.h, mn.w * 0.65, Math.PI, 0);
+        ctx.fill();
+      }
+
+      // Main ivory marble mausoleum body
+      ctx.fillStyle = primary;
+      ctx.strokeStyle = '#9c9282';
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(cx - 34 * s, cy - 58 * s, 68 * s, 44 * s);
+      ctx.strokeRect(cx - 34 * s, cy - 58 * s, 68 * s, 44 * s);
+
+      // Flanking marble chhatri side domes
+      for (const side of [-24, 24]) {
+        ctx.fillStyle = '#f6f1e6';
+        ctx.beginPath();
+        ctx.arc(cx + side * s, cy - 59 * s, 9 * s, Math.PI, 0);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Iconic bulbous central onion dome
+      ctx.fillStyle = '#fffdf7';
+      ctx.strokeStyle = '#a89f90';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(cx - 21 * s, cy - 58 * s);
+      ctx.bezierCurveTo(cx - 28 * s, cy - 86 * s, cx - 10 * s, cy - 102 * s, cx, cy - 108 * s);
+      ctx.bezierCurveTo(cx + 10 * s, cy - 102 * s, cx + 28 * s, cy - 86 * s, cx + 21 * s, cy - 58 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Golden Kalasha finial spire
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 108 * s);
+      ctx.lineTo(cx, cy - 122 * s);
+      ctx.stroke();
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(cx, cy - 122 * s, 3.2 * s, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pointed central Mughal Iwan arch + twin side arches
+      ctx.fillStyle = '#253342';
+      ctx.beginPath();
+      ctx.moveTo(cx - 12 * s, cy - 14 * s);
+      ctx.lineTo(cx - 12 * s, cy - 38 * s);
+      ctx.quadraticCurveTo(cx, cy - 54 * s, cx + 12 * s, cy - 38 * s);
+      ctx.lineTo(cx + 12 * s, cy - 14 * s);
+      ctx.closePath();
+      ctx.fill();
+      // Warm inner sanctuary glow
+      ctx.fillStyle = `rgba(255, 212, 120, ${(0.72 * pulse).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(cx, cy - 22 * s, 6 * s, 0, Math.PI * 2);
+      ctx.fill();
+      for (const sx of [-24, 24]) {
+        ctx.fillStyle = '#364656';
+        ctx.fillRect(cx + sx * s - 4 * s, cy - 48 * s, 8 * s, 12 * s);
+        ctx.fillRect(cx + sx * s - 4 * s, cy - 30 * s, 8 * s, 13 * s);
+      }
+      crownY = cy - 130 * s;
+    } else if (monument.architecture === 'golden-temple') {
+      // Shimmering Sarovar reflection shimmer
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 2 * s, 56 * s, 22 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // White marble base + gilded upper sanctum
+      ctx.fillStyle = '#f8f2e4';
+      ctx.strokeStyle = '#c89b3c';
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(cx - 42 * s, cy - 28 * s, 84 * s, 26 * s);
+      ctx.strokeRect(cx - 42 * s, cy - 28 * s, 84 * s, 26 * s);
+
+      ctx.fillStyle = primary;
+      ctx.fillRect(cx - 38 * s, cy - 58 * s, 76 * s, 30 * s);
+      ctx.strokeRect(cx - 38 * s, cy - 58 * s, 76 * s, 30 * s);
+
+      // Corner golden domed kiosks
+      for (const sx of [-31, 31]) {
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(cx + sx * s, cy - 58 * s, 9 * s, Math.PI, 0);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Grand inverted-lotus central golden dome
+      ctx.fillStyle = '#facc15';
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(cx - 22 * s, cy - 58 * s);
+      ctx.bezierCurveTo(cx - 26 * s, cy - 84 * s, cx - 8 * s, cy - 98 * s, cx, cy - 106 * s);
+      ctx.bezierCurveTo(cx + 8 * s, cy - 98 * s, cx + 26 * s, cy - 84 * s, cx + 22 * s, cy - 58 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Arched glowing doorways
+      ctx.fillStyle = '#78350f';
+      for (const ax of [-22, 0, 22]) {
+        ctx.fillRect(cx + ax * s - 6 * s, cy - 22 * s, 12 * s, 20 * s);
+      }
+      crownY = cy - 116 * s;
+    } else if (monument.architecture === 'hawa-mahal') {
+      // Five stepped rose-sandstone tiers with glowing jharokha lattice windows
+      for (let t = 0; t < 5; t++) {
+        const w = (88 - t * 14) * s;
+        const h = 19 * s;
+        const y = cy - 6 * s - (t + 1) * h;
+        ctx.fillStyle = t % 2 === 0 ? primary : '#de7b66';
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(cx - w * 0.5, y, w, h);
+        ctx.strokeRect(cx - w * 0.5, y, w, h);
+
+        // Glowing jharokha windows across tier
+        const winCount = 7 - t;
+        for (let k = 0; k < winCount; k++) {
+          const wx = cx - w * 0.4 + (k / Math.max(1, winCount - 1)) * w * 0.8;
+          ctx.fillStyle = `rgba(255, 224, 152, ${(0.82 * pulse).toFixed(2)})`;
+          ctx.fillRect(wx - 3 * s, y + 5 * s, 6 * s, 9 * s);
+        }
+      }
+      // Crown chhatri domes
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(cx, cy - 102 * s, 10 * s, Math.PI, 0);
+      ctx.fill();
+      crownY = cy - 118 * s;
+    } else if (monument.architecture === 'india-gate') {
+      // Massive twin sandstone piers + cornice entablature + open arch + eternal flame
+      ctx.fillStyle = primary;
+      ctx.strokeStyle = '#7c4d24';
+      ctx.lineWidth = 1.8;
+      // Left & right massive piers
+      ctx.fillRect(cx - 44 * s, cy - 96 * s, 24 * s, 98 * s);
+      ctx.fillRect(cx + 20 * s, cy - 96 * s, 24 * s, 98 * s);
+      // Upper bridge & stepped attic crown
+      ctx.fillRect(cx - 46 * s, cy - 104 * s, 92 * s, 32 * s);
+      ctx.fillRect(cx - 36 * s, cy - 116 * s, 72 * s, 12 * s);
+      ctx.strokeRect(cx - 46 * s, cy - 104 * s, 92 * s, 32 * s);
+      // Arch curve highlight
+      ctx.strokeStyle = '#fef3c7';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy - 52 * s, 20 * s, Math.PI, 0);
+      ctx.stroke();
+      // Eternal flame (Amar Jawan Jyoti)
+      ctx.fillStyle = '#fb923c';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy - 14 * s, 7 * s, 11 * s * pulse, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(cx, cy - 12 * s, 4 * s, 0, Math.PI * 2);
+      ctx.fill();
+      crownY = cy - 126 * s;
+    } else if (
+      monument.architecture === 'itsukushima-torii' ||
+      monument.architecture === 'fushimi-inari' ||
+      monument.architecture === 'kaminarimon'
+    ) {
+      // Colossal Vermilion Great Torii / Thunder Gate
+      ctx.fillStyle = primary;
+      ctx.strokeStyle = '#291214';
+      ctx.lineWidth = 1.8;
+      // Twin massive columns
+      ctx.fillRect(cx - 36 * s, cy - 88 * s, 12 * s, 92 * s);
+      ctx.fillRect(cx + 24 * s, cy - 88 * s, 12 * s, 92 * s);
+      // Lower Nuki beam
+      ctx.fillRect(cx - 48 * s, cy - 72 * s, 96 * s, 9 * s);
+      // Sweeping curved upper Kasagi lintel
+      ctx.beginPath();
+      ctx.moveTo(cx - 60 * s, cy - 96 * s);
+      ctx.quadraticCurveTo(cx, cy - 82 * s, cx + 60 * s, cy - 96 * s);
+      ctx.lineTo(cx + 56 * s, cy - 84 * s);
+      ctx.quadraticCurveTo(cx, cy - 74 * s, cx - 56 * s, cy - 84 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Dark roof cap
+      ctx.strokeStyle = '#18141c';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(cx - 61 * s, cy - 96 * s);
+      ctx.quadraticCurveTo(cx, cy - 83 * s, cx + 61 * s, cy - 96 * s);
+      ctx.stroke();
+
+      if (monument.architecture === 'kaminarimon') {
+        // Colossal Glowing Red Chochin Lantern!
+        ctx.fillStyle = '#dc2626';
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy - 48 * s, 17 * s, 22 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(cx - 9 * s, cy - 72 * s, 18 * s, 5 * s);
+        ctx.fillRect(cx - 9 * s, cy - 28 * s, 18 * s, 5 * s);
+      } else {
+        // Gold-rimmed shrine tablet
+        ctx.fillStyle = '#18141c';
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 2;
+        ctx.fillRect(cx - 8 * s, cy - 84 * s, 16 * s, 18 * s);
+        ctx.strokeRect(cx - 8 * s, cy - 84 * s, 16 * s, 18 * s);
+      }
+      crownY = cy - 108 * s;
+    } else if (monument.architecture === 'tokyo-tower') {
+      // Soaring crimson & white lattice spire with twin glowing observation decks
+      ctx.strokeStyle = primary;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 34 * s, cy + 2 * s);
+      ctx.quadraticCurveTo(cx - 12 * s, cy - 52 * s, cx, cy - 126 * s);
+      ctx.quadraticCurveTo(cx + 12 * s, cy - 52 * s, cx + 34 * s, cy + 2 * s);
+      ctx.stroke();
+      // White alternating cross-trusses
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.8;
+      for (let y = 16; y <= 98; y += 16) {
+        const w = Math.max(4, (1 - y / 122) * 28) * s;
+        ctx.beginPath();
+        ctx.moveTo(cx - w, cy - y * s);
+        ctx.lineTo(cx + w, cy - y * s);
+        ctx.stroke();
+      }
+      // Twin glowing observation decks
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(cx - 17 * s, cy - 56 * s, 34 * s, 8 * s);
+      ctx.fillRect(cx - 11 * s, cy - 86 * s, 22 * s, 6 * s);
+      // Glowing sky beacon
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx, cy - 128 * s, 4 * s * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      crownY = cy - 136 * s;
+    } else if (monument.architecture === 'pagoda') {
+      // Soaring 5-Story Pagoda with sweeping eaves & tall bronze Sorin spire
+      for (let t = 0; t < 5; t++) {
+        const roofW = (54 - t * 7.5) * s;
+        const bodyW = roofW * 0.56;
+        const baseY = cy - t * 20 * s;
+        ctx.fillStyle = primaryDark;
+        ctx.fillRect(cx - bodyW, baseY - 14 * s, bodyW * 2, 14 * s);
+        ctx.fillStyle = primary;
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(cx - roofW, baseY - 10 * s);
+        ctx.lineTo(cx - bodyW * 0.72, baseY - 21 * s);
+        ctx.lineTo(cx + bodyW * 0.72, baseY - 21 * s);
+        ctx.lineTo(cx + roofW, baseY - 10 * s);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      // Tall bronze Sorin spire
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 101 * s);
+      ctx.lineTo(cx, cy - 126 * s);
+      ctx.stroke();
+      crownY = cy - 134 * s;
+    } else {
+      // Feudal Japanese Castles (Himeji, Matsumoto, Osaka), Kinkaku-ji & Todai-ji
+      const isBlack = monument.architecture === 'matsumoto-castle';
+      const isGold = monument.architecture === 'kinkaku-ji';
+      const tiers = monument.architecture === 'todai-ji' ? 2 : isGold ? 3 : 4;
+
+      // Battered Ishigaki stone foundation
+      ctx.fillStyle = '#5c6470';
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(cx - 52 * s, cy + 4 * s);
+      ctx.lineTo(cx - 42 * s, cy - 20 * s);
+      ctx.lineTo(cx + 42 * s, cy - 20 * s);
+      ctx.lineTo(cx + 52 * s, cy + 4 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      for (let t = 0; t < tiers; t++) {
+        const roofW = (52 - t * 9.5) * s;
+        const bodyW = roofW * 0.66;
+        const y = cy - 20 * s - t * 22 * s;
+        ctx.fillStyle = isBlack ? '#242732' : isGold ? '#facc15' : primary;
+        ctx.strokeStyle = isGold ? '#fef08a' : '#7a8796';
+        ctx.lineWidth = 1.4;
+        ctx.fillRect(cx - bodyW, y - 16 * s, bodyW * 2, 16 * s);
+        ctx.strokeRect(cx - bodyW, y - 16 * s, bodyW * 2, 16 * s);
+
+        // Warm illuminated shoji windows
+        ctx.fillStyle = `rgba(255, 224, 134, ${(0.84 * pulse).toFixed(2)})`;
+        ctx.fillRect(cx - bodyW * 0.52, y - 11 * s, 6 * s, 7 * s);
+        ctx.fillRect(cx + bodyW * 0.52 - 6 * s, y - 11 * s, 6 * s, 7 * s);
+
+        // Curved sweeping eaves
+        ctx.fillStyle = isGold ? '#eab308' : isBlack ? '#383e4c' : '#355464';
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(cx - roofW, y - 12 * s);
+        ctx.quadraticCurveTo(cx, y - 28 * s, cx + roofW, y - 12 * s);
+        ctx.lineTo(cx + bodyW * 0.85, y - 22 * s);
+        ctx.lineTo(cx - bodyW * 0.85, y - 22 * s);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      const topY = cy - 20 * s - tiers * 22 * s;
+      // Golden Shachihoko roof ornaments / Phoenix finial
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(cx - 10 * s, topY - 4 * s, 3.6 * s, 0, Math.PI * 2);
+      ctx.arc(cx + 10 * s, topY - 4 * s, 3.6 * s, 0, Math.PI * 2);
+      ctx.fill();
+      crownY = topY - 16 * s;
+    }
+
+    // 2. Crisp Heritage Nameplate Plaque floating above the monument
+    const label = `★ ${monument.name.toUpperCase()} · ${monument.country.toUpperCase()}`;
+    ctx.font = 'bold 11.5px "JetBrains Mono", monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const textW = ctx.measureText(label).width;
+    const pillW = textW + 18;
+    const pillH = 20;
+    const pillY = crownY - 12;
+
+    ctx.fillStyle = 'rgba(10, 12, 18, 0.90)';
+    ctx.fillRect(cx - pillW * 0.5, pillY - pillH * 0.5, pillW, pillH);
+    ctx.strokeStyle = monument.discovered ? '#5eead4' : accent;
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(cx - pillW * 0.5, pillY - pillH * 0.5, pillW, pillH);
+
+    ctx.fillStyle = monument.discovered ? '#5eead4' : '#fef3c7';
+    ctx.fillText(label, cx, pillY + 0.5);
+
+    ctx.restore();
+
+    return {
+      minPxX: cx - 72 * s,
+      minPxY: pillY - 16,
+      maxPxX: cx + 72 * s,
+      maxPxY: cy + 36 * s,
     };
   }
 }
