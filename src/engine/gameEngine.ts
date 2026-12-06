@@ -1,6 +1,12 @@
 import { DynamicAmbientAudioManager } from './ambientAudio';
 import { SamuraiAudioSynth } from './audio';
 import {
+  BattleDecalSystem,
+  PLAYER_BLOOD_RGB,
+  generateEnemyDeathBurst,
+  getDeathBurstStyle,
+} from './battleEffects';
+import {
   computeAttackDamage,
   computeFightingSkillDamage,
   createEnemy,
@@ -103,7 +109,7 @@ import {
   WORLD_WIDTH,
 } from './world';
 
-const MAX_PARTICLES = 384;
+const MAX_PARTICLES = 768;
 const MAX_PROJECTILES = 36;
 const MAX_ACTIVE_ENEMIES = 28;
 const MAX_ATTACK_TOKENS = 3;
@@ -117,6 +123,7 @@ export class SamuraiGameEngine {
   private readonly terminal = new AsciiTerminalBuffer();
   private readonly raycaster = new WolfensteinAsciiRenderer();
   private readonly isoRenderer = new IsometricHybridRenderer();
+  private readonly battleDecals = new BattleDecalSystem();
   private readonly audio = new SamuraiAudioSynth();
   private readonly ambientAudio = new DynamicAmbientAudioManager();
 
@@ -246,8 +253,12 @@ export class SamuraiGameEngine {
   private readonly pActive = new Uint8Array(MAX_PARTICLES);
   private readonly pX = new Float32Array(MAX_PARTICLES);
   private readonly pY = new Float32Array(MAX_PARTICLES);
+  private readonly pZ = new Float32Array(MAX_PARTICLES);
   private readonly pVx = new Float32Array(MAX_PARTICLES);
   private readonly pVy = new Float32Array(MAX_PARTICLES);
+  private readonly pVz = new Float32Array(MAX_PARTICLES);
+  private readonly pGravity = new Float32Array(MAX_PARTICLES);
+  private readonly pDrag = new Float32Array(MAX_PARTICLES);
   private readonly pAge = new Float32Array(MAX_PARTICLES);
   private readonly pLife = new Float32Array(MAX_PARTICLES);
   private readonly pChar = new Uint8Array(MAX_PARTICLES);
@@ -489,6 +500,57 @@ export class SamuraiGameEngine {
         };
         this.finalizeOutcome(false);
       }
+    }
+
+    if (params.get('battle') === '1') {
+      if (this.phase === 'title') {
+        this.startNewGame(this.world.baseSeed, initialRealm);
+      }
+      // Seed realistic battle-worn ground & wall blood splatters plus two archetype death bursts near the player
+      const getTile = (tx: number, ty: number) => this.world.getTile(tx, ty);
+      const fwdX = Math.cos(this.playerAngle);
+      const fwdY = Math.sin(this.playerAngle);
+      this.battleDecals.spawnDamageSplatter(
+        this.playerX + fwdX * 1.4,
+        this.playerY + fwdY * 1.4,
+        fwdX,
+        fwdY,
+        'kill',
+        getTile,
+        PLAYER_BLOOD_RGB
+      );
+      this.battleDecals.spawnDamageSplatter(
+        this.playerX - 1.2,
+        this.playerY - 1.8,
+        -1,
+        -1,
+        'kill',
+        getTile,
+        getDeathBurstStyle('oni').bloodRgb
+      );
+      this.battleDecals.spawnDamageSplatter(
+        this.playerX + 1.8,
+        this.playerY - 2.6,
+        0,
+        -1,
+        'kill',
+        getTile,
+        PLAYER_BLOOD_RGB
+      );
+      this.spawnEnemyDeathBurstEffects(
+        'oni',
+        this.playerX + 2.1,
+        this.playerY + 0.6,
+        fwdX,
+        fwdY
+      );
+      this.spawnEnemyDeathBurstEffects(
+        'yuki-onna',
+        this.playerX - 2.2,
+        this.playerY + 1.4,
+        -fwdX,
+        fwdY
+      );
     }
 
     this.lastTimestamp = performance.now();
@@ -1170,6 +1232,7 @@ export class SamuraiGameEngine {
 
   private clearPools(): void {
     this.pActive.fill(0);
+    this.battleDecals.clear();
     for (const p of this.projectiles) p.active = false;
   }
 
@@ -1500,6 +1563,7 @@ export class SamuraiGameEngine {
     }
 
     this.updateParticles(dt);
+    this.battleDecals.step(dt);
 
     if (this.hitstopTimer > 0) {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
@@ -2136,6 +2200,16 @@ export class SamuraiGameEngine {
       croc.y += dirY * 0.9;
     }
     if (croc.hp <= 0) {
+      this.spawnBloodDropletSpray(croc.x, croc.y, dirX, dirY, PLAYER_BLOOD_RGB, 14);
+      this.battleDecals.spawnDamageSplatter(
+        croc.x,
+        croc.y,
+        dirX,
+        dirY,
+        'kill',
+        (tx, ty) => this.world.getTile(tx, ty),
+        PLAYER_BLOOD_RGB
+      );
       this.crocodiles.splice(index, 1);
       this.enemiesDefeated++;
       this.score += 160;
@@ -2182,9 +2256,22 @@ export class SamuraiGameEngine {
         for (const other of this.enemies) {
           if (other.id === enemy.id || other.state === 'dying') continue;
           if (Math.hypot(other.x - enemy.x, other.y - enemy.y) <= reaction.aoeRadius) {
+            const adx = other.x - enemy.x;
+            const ady = other.y - enemy.y;
+            const ad = Math.hypot(adx, ady) || 1;
             other.hp -= Math.round(reaction.bonusDamage * 0.65);
             other.hitFlash = 0.12;
-            if (other.hp <= 0) this.beginEnemyKO(other);
+            const otherBlood = getDeathBurstStyle(other.archetype).bloodRgb;
+            this.battleDecals.spawnDamageSplatter(
+              other.x,
+              other.y,
+              adx / ad,
+              ady / ad,
+              'light',
+              (tx, ty) => this.world.getTile(tx, ty),
+              otherBlood
+            );
+            if (other.hp <= 0) this.beginEnemyKO(other, adx / ad, ady / ad);
           }
         }
       } else {
@@ -2216,6 +2303,26 @@ export class SamuraiGameEngine {
       this.cameraTrauma = Math.min(1, this.cameraTrauma + (triggeredReaction ? 0.42 : 0.22));
     }
 
+    // ASCII Blood Splatters on ground & nearby walls + arcing blood droplets on hit
+    const enemyDeathStyle = getDeathBurstStyle(enemy.archetype);
+    this.battleDecals.spawnDamageSplatter(
+      enemy.x,
+      enemy.y,
+      dirX,
+      dirY,
+      heavy || triggeredReaction ? 'heavy' : 'light',
+      (tx, ty) => this.world.getTile(tx, ty),
+      enemyDeathStyle.bloodRgb
+    );
+    this.spawnBloodDropletSpray(
+      enemy.x,
+      enemy.y,
+      dirX,
+      dirY,
+      enemyDeathStyle.bloodRgb,
+      heavy || triggeredReaction ? 9 : 5
+    );
+
     const cfg = element ? STANCES[element] : null;
     const sparkCount = heavy || triggeredReaction ? 14 : 7;
     for (let i = 0; i < sparkCount; i++) {
@@ -2230,19 +2337,102 @@ export class SamuraiGameEngine {
         i % 2 === 0 ? 42 : 43,
         cfg ? cfg.rgb[0] : 255,
         cfg ? cfg.rgb[1] : 230,
-        cfg ? cfg.rgb[2] : 155
+        cfg ? cfg.rgb[2] : 155,
+        0.55 + Math.random() * 0.35,
+        1.4 + Math.random() * 2.2,
+        5.5,
+        2.0
       );
     }
 
     if (enemy.hp <= 0) {
-      this.beginEnemyKO(enemy);
+      this.beginEnemyKO(enemy, dirX, dirY);
     }
   }
 
-  private beginEnemyKO(enemy: EnemyEntity): void {
+  private spawnBloodDropletSpray(
+    x: number,
+    y: number,
+    dirX: number,
+    dirY: number,
+    rgb: readonly [number, number, number],
+    count: number
+  ): void {
+    const baseZ = this.getGroundElevationAt(x, y);
+    const baseAngle = Math.atan2(dirY, dirX);
+    const chars = [42, 35, 58, 46, 44]; // '*' '#' ':' '.' ','
+    for (let i = 0; i < count; i++) {
+      const a = baseAngle + (Math.random() - 0.5) * 1.85;
+      const spd = 1.6 + Math.random() * 4.4;
+      const tone = 0.72 + Math.random() * 0.32;
+      this.spawnParticle(
+        x + (Math.random() - 0.5) * 0.25,
+        y + (Math.random() - 0.5) * 0.25,
+        Math.cos(a) * spd,
+        Math.sin(a) * spd,
+        0.34 + Math.random() * 0.3,
+        chars[i % chars.length],
+        Math.min(255, Math.round(rgb[0] * tone)),
+        Math.min(255, Math.round(rgb[1] * tone)),
+        Math.min(255, Math.round(rgb[2] * tone)),
+        baseZ + 0.35 + Math.random() * 0.45,
+        1.5 + Math.random() * 2.6,
+        7.8,
+        1.4
+      );
+    }
+  }
+
+  private spawnEnemyDeathBurstEffects(
+    archetype: EnemyEntity['archetype'],
+    x: number,
+    y: number,
+    hitDirX: number,
+    hitDirY: number
+  ): void {
+    const baseZ = this.getGroundElevationAt(x, y);
+    const style = getDeathBurstStyle(archetype);
+
+    // 1. Expanding archetype-styled shockwave ring
+    this.battleDecals.addBurstRing(x, y, baseZ, archetype);
+
+    // 2. Heavy battle-worn ground & nearby wall blood/ichor splatter burst
+    this.battleDecals.spawnDamageSplatter(
+      x,
+      y,
+      hitDirX,
+      hitDirY,
+      'kill',
+      (tx, ty) => this.world.getTile(tx, ty),
+      style.bloodRgb
+    );
+
+    // 3. Full archetype-specific multi-wave 3D burst particle explosion
+    const burst = generateEnemyDeathBurst(archetype, x, y, baseZ, hitDirX, hitDirY);
+    for (let i = 0; i < burst.length; i++) {
+      const p = burst[i];
+      this.spawnParticle(
+        p.x,
+        p.y,
+        p.vx,
+        p.vy,
+        p.life,
+        p.charCode,
+        p.r,
+        p.g,
+        p.b,
+        p.z,
+        p.vz,
+        p.gravity,
+        p.drag
+      );
+    }
+  }
+
+  private beginEnemyKO(enemy: EnemyEntity, hitDirX = 0, hitDirY = 0): void {
     if (enemy.state === 'dying') return;
     enemy.state = 'dying';
-    enemy.koTimer = 0.42;
+    enemy.koTimer = 0.26;
     enemy.hasAttackToken = false;
     this.enemiesDefeated++;
     const realmId = this.world.realmId;
@@ -2253,26 +2443,14 @@ export class SamuraiGameEngine {
       this.bestScore = this.score;
       saveBestScore(this.bestScore);
     }
-    this.hitstopTimer = Math.max(this.hitstopTimer, 0.042);
-    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.30);
+    this.hitstopTimer = Math.max(this.hitstopTimer, 0.048);
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.36);
     this.grantXp(enemy.xpValue);
     this.checkRealmProgression();
 
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2;
-      const spd = 2.2 + Math.random() * 4.5;
-      this.spawnParticle(
-        enemy.x,
-        enemy.y,
-        Math.cos(a) * spd,
-        Math.sin(a) * spd,
-        0.4 + Math.random() * 0.25,
-        i % 2 === 0 ? 120 : 42,
-        245,
-        138,
-        122
-      );
-    }
+    const dirX = hitDirX !== 0 || hitDirY !== 0 ? hitDirX : Math.cos(this.playerAngle);
+    const dirY = hitDirX !== 0 || hitDirY !== 0 ? hitDirY : Math.sin(this.playerAngle);
+    this.spawnEnemyDeathBurstEffects(enemy.archetype, enemy.x, enemy.y, dirX, dirY);
   }
 
   private grantXp(amount: number): void {
@@ -2343,6 +2521,25 @@ export class SamuraiGameEngine {
       };
     } else {
       this.audio.playPlayerHurt();
+    }
+    if (finalDamage > 0) {
+      this.battleDecals.spawnDamageSplatter(
+        this.playerX,
+        this.playerY,
+        knockX,
+        knockY,
+        this.playerHp <= 0 ? 'kill' : blocked ? 'light' : finalDamage >= 20 ? 'heavy' : 'light',
+        (tx, ty) => this.world.getTile(tx, ty),
+        PLAYER_BLOOD_RGB
+      );
+      this.spawnBloodDropletSpray(
+        this.playerX,
+        this.playerY,
+        knockX,
+        knockY,
+        PLAYER_BLOOD_RGB,
+        blocked ? 4 : 9
+      );
     }
     this.movePlayerWithCollision(knockX * (blocked ? 0.45 : 0.9), knockY * (blocked ? 0.45 : 0.9));
 
@@ -2882,15 +3079,23 @@ export class SamuraiGameEngine {
     charCode: number,
     r: number,
     g: number,
-    b: number
+    b: number,
+    z = 0.78,
+    vz = -0.35,
+    gravity = 0,
+    drag = 0
   ): void {
     const idx = this.particleCursor;
     this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
     this.pActive[idx] = 1;
     this.pX[idx] = x;
     this.pY[idx] = y;
+    this.pZ[idx] = z;
     this.pVx[idx] = vx;
     this.pVy[idx] = vy;
+    this.pVz[idx] = vz;
+    this.pGravity[idx] = gravity;
+    this.pDrag[idx] = drag;
     this.pAge[idx] = 0;
     this.pLife[idx] = life;
     this.pChar[idx] = charCode;
@@ -2911,8 +3116,24 @@ export class SamuraiGameEngine {
         this.pActive[i] = 0;
         continue;
       }
+      const drag = this.pDrag[i];
+      if (drag > 0) {
+        const damp = Math.max(0.1, 1 - drag * dt);
+        this.pVx[i] *= damp;
+        this.pVy[i] *= damp;
+      }
+      this.pVz[i] -= this.pGravity[i] * dt;
       this.pX[i] += this.pVx[i] * dt;
       this.pY[i] += this.pVy[i] * dt;
+      this.pZ[i] += this.pVz[i] * dt;
+
+      // Soft ground bounce for falling burst shards & blood droplets
+      if (this.pGravity[i] > 0 && this.pZ[i] < 0.05) {
+        this.pZ[i] = 0.05;
+        this.pVz[i] = Math.abs(this.pVz[i]) * 0.28;
+        this.pVx[i] *= 0.65;
+        this.pVy[i] *= 0.65;
+      }
 
       // Immediately clear lingering cherry blossom petals when player steps outside sakura tree radius
       if (!inSakuraRange && this.pR[i] === 248 && this.pG[i] === 166 && this.pB[i] === 198) {
@@ -3084,7 +3305,8 @@ export class SamuraiGameEngine {
         this.terminal,
         this.world,
         isoView,
-        this.visibleLightsScratch
+        this.visibleLightsScratch,
+        this.battleDecals
       );
       this.terminal.flushToCanvas(
         this.ctx,
@@ -3095,7 +3317,7 @@ export class SamuraiGameEngine {
         this.dirtyScratch
       );
 
-      // Pass 2: Selective crisp high-detail Canvas2D foreground hero, weapons, projectiles & wall occlusion
+      // Pass 2: Selective crisp high-detail Canvas2D foreground hero, weapons, projectiles, burst particles & wall occlusion
       this.isoRenderer.renderCrispForegroundHybrid(
         this.ctx,
         this.canvasW,
@@ -3105,7 +3327,21 @@ export class SamuraiGameEngine {
         isoView,
         this.enemies,
         this.projectiles,
-        this.crocodiles
+        this.crocodiles,
+        this.battleDecals,
+        {
+          active: this.pActive,
+          x: this.pX,
+          y: this.pY,
+          z: this.pZ,
+          age: this.pAge,
+          life: this.pLife,
+          char: this.pChar,
+          r: this.pR,
+          g: this.pG,
+          b: this.pB,
+          count: MAX_PARTICLES,
+        }
       );
     } else {
       const zLift = Math.max(0, this.playerZ - playerGroundZ) * 0.085;
@@ -3164,7 +3400,9 @@ export class SamuraiGameEngine {
         this.pG,
         this.pB,
         MAX_PARTICLES,
-        this.phase === 'title' ? [] : this.crocodiles
+        this.phase === 'title' ? [] : this.crocodiles,
+        this.pZ,
+        this.battleDecals
       );
 
       this.terminal.flushToCanvas(

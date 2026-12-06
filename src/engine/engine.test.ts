@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ARCHETYPE_DEATH_STYLES,
+  BattleDecalSystem,
+  PLAYER_BLOOD_RGB,
+  generateEnemyDeathBurst,
+  getDeathBurstStyle,
+} from './battleEffects';
+import {
   ATLAS_SIZE,
   AtlasTerrain,
   MAX_CACHED_CHUNKS,
@@ -1021,6 +1028,118 @@ test('cherry blossoms only appear within cherry blossom tree radius and stop com
   assert.equal(hasNearbySakuraTree(21, 20, getTile, 2), true);
   assert.equal(hasNearbySakuraTree(25, 20, getTile, 2), false);
 });
+
+test('ASCII blood splatter decals stain ground and nearby walls, skip water/lava, and fade slowly into a battle-worn trail', () => {
+  const decals = new BattleDecalSystem();
+  // Walkable stone floor with a ShrineWall at x=12, y=10 and Water at x=8, y=10
+  const getTile = (tx: number, ty: number): TileType => {
+    if (tx === 12 && ty === 10) return TileType.ShrineWall;
+    if (tx === 8 && ty === 10) return TileType.Water;
+    return TileType.StoneFloor;
+  };
+
+  let seed = 1337;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+
+  decals.spawnDamageSplatter(11.3, 10.5, 1, 0, 'heavy', getTile, PLAYER_BLOOD_RGB, rng);
+  assert.ok(decals.groundDecals.length >= 2, 'damage should spawn ASCII ground blood splatters');
+  assert.ok(decals.wallDecals.length >= 1, 'damage near a wall should splatter ASCII blood onto the wall');
+  assert.equal(decals.hasGroundDecalsOnTile(11, 10), true);
+  assert.equal(decals.hasWallDecalsOnTile(12, 10), true);
+
+  // Sample fresh blood right at the first ground splatter center
+  const gd = decals.groundDecals[0];
+  const freshGround = decals.sampleGroundDecal(
+    Math.floor(gd.x),
+    Math.floor(gd.y),
+    gd.x - Math.floor(gd.x),
+    gd.y - Math.floor(gd.y)
+  );
+  assert.ok(freshGround !== null, 'sampling center of ground splatter must return a blood sample');
+  assert.ok(freshGround.ch >= 33 && freshGround.ch <= 126, 'blood splatter glyph must be printable ASCII');
+  assert.ok(freshGround.r > freshGround.g * 2, 'player blood splatter must be crimson-dominant');
+
+  // Sample wall blood right at wall splatter center
+  const wd = decals.wallDecals[0];
+  const freshWall = decals.sampleWallDecal(
+    wd.tileX,
+    wd.tileY,
+    wd.uCenter,
+    wd.vCenter,
+    wd.side === 1 ? 1 : 0
+  );
+  assert.ok(freshWall !== null, 'sampling wall splatter center must return a wall blood sample');
+  assert.ok(freshWall.alpha > 0.45);
+
+  // Distant clean tile has no blood
+  assert.equal(decals.sampleGroundDecal(25, 25, 0.5, 0.5), null);
+
+  // Water tile refuses ground blood placement
+  const waterOnly = new BattleDecalSystem();
+  waterOnly.spawnDamageSplatter(8.5, 10.5, -1, 0, 'light', () => TileType.Water, PLAYER_BLOOD_RGB, rng);
+  assert.equal(waterOnly.groundDecals.length, 0, 'ground blood decals should not sit statically on water');
+
+  // Slowly fades and dries over time, then cleans up after maxAge
+  decals.step(18);
+  const agedGround = decals.sampleGroundDecal(
+    Math.floor(gd.x),
+    Math.floor(gd.y),
+    gd.x - Math.floor(gd.x),
+    gd.y - Math.floor(gd.y)
+  );
+  assert.ok(agedGround !== null, 'battle-worn blood trail should still be visible mid-lifetime');
+  assert.ok(agedGround.alpha < freshGround.alpha, 'blood splatter alpha should slowly fade over time');
+  assert.ok(agedGround.r < freshGround.r, 'blood splatter should darken as it dries');
+
+  decals.step(60);
+  assert.equal(decals.groundDecals.length, 0, 'expired ground blood decals should be purged cleanly');
+  assert.equal(decals.wallDecals.length, 0, 'expired wall blood decals should be purged cleanly');
+});
+
+test('all 18 enemy archetypes have distinct look-and-color matched burst particle death styles', () => {
+  const allArchetypes = Object.keys(ENEMY_SPECS) as (keyof typeof ENEMY_SPECS)[];
+  assert.equal(allArchetypes.length, 18, 'should cover all 18 enemy archetypes');
+
+  const uniqueSignatures = new Set<string>();
+  for (const arch of allArchetypes) {
+    const style = getDeathBurstStyle(arch);
+    assert.ok(style, `missing death burst style for ${arch}`);
+    assert.equal(style.archetype, arch);
+    assert.ok(style.particleCount >= 30, `${arch} should spawn at least 30 burst particles`);
+    assert.ok(style.glyphs.length >= 5, `${arch} should have a rich ASCII glyph set`);
+    assert.ok(ARCHETYPE_DEATH_STYLES[arch] === style);
+
+    let seed = 42;
+    const rng = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    const burst = generateEnemyDeathBurst(arch, 10, 10, 0.1, 1, 0, rng);
+    assert.equal(burst.length, style.particleCount);
+    for (const p of burst) {
+      assert.ok(p.life > 0.3 && p.life <= 1.6);
+      assert.ok(p.charCode >= 33 && p.charCode <= 126);
+      assert.ok(Number.isFinite(p.vx) && Number.isFinite(p.vy) && Number.isFinite(p.vz));
+    }
+
+    uniqueSignatures.add(`${style.pattern}|${style.primaryRgb.join(',')}|${style.secondaryRgb.join(',')}`);
+  }
+
+  // Every single enemy archetype should have a distinct visual burst signature
+  assert.equal(uniqueSignatures.size, 18, 'every enemy archetype should have a unique death burst color/pattern signature');
+
+  // Thematic spot checks
+  assert.ok(getDeathBurstStyle('yurei').gravity < 0, 'Yurei spectral dissolve wisps should float upward');
+  assert.equal(getDeathBurstStyle('yuki-onna').pattern, 'ice-shatter');
+  assert.ok(getDeathBurstStyle('yuki-onna').primaryRgb[2] > 200, 'Yuki-Onna burst should be icy blue/white');
+  assert.equal(getDeathBurstStyle('gashadokuro').pattern, 'bone-collapse');
+  assert.equal(getDeathBurstStyle('sacred-peacock').pattern, 'feather-scatter');
+  assert.equal(getDeathBurstStyle('sacred-elephant').pattern, 'divine-radiance');
+});
+
 
 
 

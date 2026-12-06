@@ -1,3 +1,4 @@
+import { BattleDecalSystem } from './battleEffects';
 import { CrocodileEntity } from './crocodiles';
 import {
   applySobelEdgePass,
@@ -301,7 +302,8 @@ export class IsometricHybridRenderer {
     terminal: AsciiTerminalBuffer,
     world: ProceduralWorld,
     view: IsometricViewParams,
-    lights: LightSource[]
+    lights: LightSource[],
+    battleDecals?: BattleDecalSystem
   ): void {
     const cols = terminal.cols;
     const rows = terminal.rows;
@@ -549,12 +551,15 @@ export class IsometricHybridRenderer {
         if (extrudeRows > 0 && (elev.isWall || elev.isRaisedLedge || tile === TileType.StoneRoad)) {
           const minC = Math.max(0, Math.floor(topPt.x - tileW));
           const maxC = Math.min(cols - 1, Math.ceil(topPt.x + tileW));
+          const hasWallBlood =
+            elev.isWall && battleDecals !== undefined && battleDecals.hasWallDecalsOnTile(tx, ty);
 
           for (let col = minC; col <= maxC; col++) {
             const relX = (col - topPt.x) / tileW; // -1..+1
             if (Math.abs(relX) > 1.0) continue;
 
             const isLeftFace = relX < 0;
+            const wallU = isLeftFace ? Math.max(0, Math.min(1, relX + 1)) : Math.max(0, Math.min(1, 1 - relX));
             // Lower edge of the top diamond at this column: y_rim = topPt.y + tileH * (1 - |relX|)
             const rimY = topPt.y + tileH * (1 - Math.abs(relX));
             const rStart = Math.max(0, Math.ceil(rimY));
@@ -583,20 +588,41 @@ export class IsometricHybridRenderer {
                 ptB,
                 distAtten
               );
-              const ch = mapLuminanceToAscii(colShaded.luminance);
+              let ch = mapLuminanceToAscii(colShaded.luminance);
+              let fr = colShaded.fr;
+              let fg = colShaded.fg;
+              let fb = colShaded.fb;
+              let br = colShaded.br;
+              let bg = colShaded.bg;
+              let bb = colShaded.bb;
+              let bold = colShaded.luminance > 0.72 ? 1 : 0;
+
+              if (hasWallBlood && battleDecals) {
+                const splat = battleDecals.sampleWallDecal(
+                  tx,
+                  ty,
+                  wallU,
+                  fracV,
+                  isLeftFace ? 0 : 1
+                );
+                if (splat) {
+                  const a = splat.alpha;
+                  if (a > 0.2) {
+                    ch = splat.ch;
+                    bold = splat.bold;
+                  }
+                  const shade = isLeftFace ? 1.0 : 0.72;
+                  fr = fr * (1 - a) + splat.r * shade * distAtten * a;
+                  fg = fg * (1 - a) + splat.g * shade * distAtten * a;
+                  fb = fb * (1 - a) + splat.b * shade * distAtten * a;
+                  br = br * (1 - a * 0.82) + splat.bgR * shade * distAtten * a * 0.82;
+                  bg = bg * (1 - a * 0.82) + splat.bgG * shade * distAtten * a * 0.82;
+                  bb = bb * (1 - a * 0.82) + splat.bgB * shade * distAtten * a * 0.82;
+                }
+              }
+
               const idx = row * cols + col;
-              terminal.setCell(
-                col,
-                row,
-                ch,
-                colShaded.fr,
-                colShaded.fg,
-                colShaded.fb,
-                colShaded.br,
-                colShaded.bg,
-                colShaded.bb,
-                colShaded.luminance > 0.72 ? 1 : 0
-              );
+              terminal.setCell(col, row, ch, fr, fg, fb, br, bg, bb, bold);
               this.heightBuf[idx] = topZ - fracV * (topZ - baseZ) * 0.35;
               this.depthBuf[idx] = depth + (elev.isWall ? 0.45 : 0.05);
               this.faceBuf[idx] = faceId;
@@ -614,6 +640,8 @@ export class IsometricHybridRenderer {
           (palette.emissive ? 1.28 : elev.isWall ? 1.08 : elev.isStair ? 0.88 : 0.66) *
           ambientLevel;
         const floorPointScale = elev.isWall || palette.emissive ? 1.0 : 0.52;
+        const hasGroundBlood =
+          !elev.isWall && battleDecals !== undefined && battleDecals.hasGroundDecalsOnTile(tx, ty);
 
         for (let row = minR; row <= maxR; row++) {
           const relY = (row - topPt.y) / tileH; // -1..+1
@@ -658,20 +686,36 @@ export class IsometricHybridRenderer {
               : elev.isWall
                 ? colShaded.luminance
                 : Math.min(0.66, colShaded.luminance * 0.84);
-            const ch = mapLuminanceToAscii(lumBoost);
+            let ch = mapLuminanceToAscii(lumBoost);
+            let fr = colShaded.fr;
+            let fg = colShaded.fg;
+            let fb = colShaded.fb;
+            let br = colShaded.br;
+            let bg = colShaded.bg;
+            let bb = colShaded.bb;
+            let bold = lumBoost > 0.74 ? 1 : 0;
+
+            if (hasGroundBlood && battleDecals) {
+              const fx = Math.max(0, Math.min(0.999, 0.5 + (relX + relY) * 0.5));
+              const fy = Math.max(0, Math.min(0.999, 0.5 + (relY - relX) * 0.5));
+              const splat = battleDecals.sampleGroundDecal(tx, ty, fx, fy);
+              if (splat) {
+                const a = splat.alpha;
+                if (a > 0.2) {
+                  ch = splat.ch;
+                  bold = splat.bold;
+                }
+                fr = fr * (1 - a) + splat.r * distAtten * a;
+                fg = fg * (1 - a) + splat.g * distAtten * a;
+                fb = fb * (1 - a) + splat.b * distAtten * a;
+                br = br * (1 - a * 0.85) + splat.bgR * distAtten * a * 0.85;
+                bg = bg * (1 - a * 0.85) + splat.bgG * distAtten * a * 0.85;
+                bb = bb * (1 - a * 0.85) + splat.bgB * distAtten * a * 0.85;
+              }
+            }
+
             const idx = row * cols + col;
-            terminal.setCell(
-              col,
-              row,
-              ch,
-              colShaded.fr,
-              colShaded.fg,
-              colShaded.fb,
-              colShaded.br,
-              colShaded.bg,
-              colShaded.bb,
-              lumBoost > 0.74 ? 1 : 0
-            );
+            terminal.setCell(col, row, ch, fr, fg, fb, br, bg, bb, bold);
             this.heightBuf[idx] = topZ;
             this.depthBuf[idx] = depth + (elev.isWall ? 0.45 : 0);
             this.faceBuf[idx] = elev.isStair ? 4 : 1;
@@ -906,7 +950,21 @@ export class IsometricHybridRenderer {
     view: IsometricViewParams,
     enemies: EnemyEntity[],
     projectiles: Projectile[],
-    crocodiles: CrocodileEntity[]
+    crocodiles: CrocodileEntity[],
+    battleDecals?: BattleDecalSystem,
+    particles?: {
+      active: Uint8Array;
+      x: Float32Array;
+      y: Float32Array;
+      z: Float32Array;
+      age: Float32Array;
+      life: Float32Array;
+      char: Uint8Array;
+      r: Uint8Array;
+      g: Uint8Array;
+      b: Uint8Array;
+      count: number;
+    }
   ): void {
     const cols = terminal.cols;
     const rows = terminal.rows;
@@ -1042,6 +1100,86 @@ export class IsometricHybridRenderer {
           item.wz
         );
       }
+    }
+
+    // 5. Expanding Enemy Death Shockwave Rings (archetype-colored impact bursts on the isometric plane)
+    if (battleDecals && battleDecals.burstRings.length > 0) {
+      ctx.save();
+      for (let i = 0; i < battleDecals.burstRings.length; i++) {
+        const ring = battleDecals.burstRings[i];
+        const prog = ring.age / Math.max(0.01, ring.maxAge);
+        const fade = Math.max(0, 1 - prog);
+        const center = proj(ring.x, ring.y, ring.z + 0.12);
+        const rx = ring.maxRadius * tileWPx * (0.15 + Math.pow(prog, 0.65) * 0.95);
+        const ry = rx * 0.5;
+        const [pr, pg, pb] = ring.primaryRgb;
+        const [ar, ag, ab] = ring.accentRgb;
+
+        ctx.strokeStyle = `rgba(${pr},${pg},${pb},${(fade * 0.92).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.2, (1 - prog) * 4.2);
+        ctx.beginPath();
+        ctx.ellipse(center.x, center.y, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Inner flash burst core on initial kill impact
+        if (prog < 0.35) {
+          const coreAlpha = (1 - prog / 0.35) * 0.45;
+          ctx.fillStyle = `rgba(${ar},${ag},${ab},${coreAlpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.ellipse(center.x, center.y, rx * 0.55, ry * 0.55, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // Archetype burst spokes (ice 6-point star, divine 8-ray mandala, vortex spiral)
+        if (
+          ring.pattern === 'ice-shatter' ||
+          ring.pattern === 'divine-radiance' ||
+          ring.pattern === 'vortex-spiral'
+        ) {
+          const spokes = ring.pattern === 'ice-shatter' ? 6 : 8;
+          ctx.strokeStyle = `rgba(${ar},${ag},${ab},${(fade * 0.78).toFixed(3)})`;
+          ctx.lineWidth = 1.6;
+          for (let k = 0; k < spokes; k++) {
+            const ang = (k / spokes) * Math.PI * 2 + prog * (ring.pattern === 'vortex-spiral' ? 2.6 : 0.4);
+            ctx.beginPath();
+            ctx.moveTo(center.x + Math.cos(ang) * rx * 0.35, center.y + Math.sin(ang) * ry * 0.35);
+            ctx.lineTo(center.x + Math.cos(ang) * rx * 1.15, center.y + Math.sin(ang) * ry * 1.15);
+            ctx.stroke();
+          }
+        }
+      }
+      ctx.restore();
+    }
+
+    // 6. Crisp 3D ASCII World Burst Particles (archetype death bursts, blood spray, sparks)
+    if (particles) {
+      ctx.save();
+      ctx.font = 'bold 13px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = 'rgba(4, 10, 14, 0.85)';
+
+      for (let i = 0; i < particles.count; i++) {
+        if (!particles.active[i]) continue;
+        const px = particles.x[i];
+        const py = particles.y[i];
+        if (Math.hypot(px - view.camX, py - view.camY) > 20) continue;
+        const lifeFrac = particles.age[i] / Math.max(0.01, particles.life[i]);
+        const alpha = Math.max(0, 1 - lifeFrac * lifeFrac);
+        if (alpha < 0.05) continue;
+
+        const pt = proj(px, py, particles.z[i]);
+        if (pt.x < -16 || pt.x > canvasW + 16 || pt.y < -16 || pt.y > canvasH + 16) continue;
+
+        const ch = String.fromCharCode(particles.char[i]);
+        ctx.globalAlpha = alpha;
+        ctx.strokeText(ch, pt.x, pt.y);
+        ctx.fillStyle = `rgb(${particles.r[i]},${particles.g[i]},${particles.b[i]})`;
+        ctx.fillText(ch, pt.x, pt.y);
+      }
+      ctx.restore();
     }
 
     // Subtle smooth transition shimmer right after pressing [T]
@@ -1456,7 +1594,9 @@ export class IsometricHybridRenderer {
         : Math.abs(Math.sin(enemy.walkCycle * 2.2)) * 3.5;
     const bodyPt = proj(enemy.x, enemy.y, groundZ + hoverZ);
     const s = (tileWPx / 42) * pal.scale;
-    const dyingFade = enemy.state === 'dying' ? Math.max(0.1, enemy.koTimer / 0.42) : 1;
+    const dyingProg = enemy.state === 'dying' ? Math.max(0, Math.min(1, 1 - enemy.koTimer / 0.26)) : 0;
+    const dyingFade = enemy.state === 'dying' ? Math.max(0, 1 - dyingProg) : 1;
+    const dyingScale = enemy.state === 'dying' ? 1 + dyingProg * 0.55 : 1;
 
     ctx.save();
     ctx.globalAlpha = dyingFade;
@@ -1464,7 +1604,7 @@ export class IsometricHybridRenderer {
     // Ground Contact Shadow
     ctx.fillStyle = 'rgba(4, 10, 14, 0.58)';
     ctx.beginPath();
-    ctx.ellipse(groundPt.x, groundPt.y + 2 * s, 13 * s, 6.5 * s, 0, 0, Math.PI * 2);
+    ctx.ellipse(groundPt.x, groundPt.y + 2 * s, 13 * s * dyingScale, 6.5 * s * dyingScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // Windup Danger Telegraph Ring
@@ -1479,7 +1619,7 @@ export class IsometricHybridRenderer {
 
     const ex = bodyPt.x;
     const ey = bodyPt.y - bob;
-    const hit = enemy.hitFlash > 0;
+    const hit = enemy.hitFlash > 0 || (enemy.state === 'dying' && dyingProg < 0.35);
 
     // Distinct body shape
     ctx.fillStyle = hit ? '#ffffff' : pal.secondary;
@@ -1487,7 +1627,13 @@ export class IsometricHybridRenderer {
     ctx.lineWidth = 1.8;
 
     ctx.beginPath();
-    ctx.roundRect(ex - 9 * s, ey - 26 * s, 18 * s, 22 * s, 5 * s);
+    ctx.roundRect(
+      ex - 9 * s * dyingScale,
+      ey - 26 * s * dyingScale,
+      18 * s * dyingScale,
+      22 * s * dyingScale,
+      5 * s
+    );
     ctx.fill();
     ctx.stroke();
 

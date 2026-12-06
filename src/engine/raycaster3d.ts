@@ -1,3 +1,4 @@
+import { BattleDecalSystem } from './battleEffects';
 import { CrocodileEntity } from './crocodiles';
 import { getEnemySpriteScale, sampleEnemySpriteCell } from './enemySprites3d';
 import { getAmbientLight } from './lighting';
@@ -239,7 +240,9 @@ export class WolfensteinAsciiRenderer {
     pG: Uint8Array,
     pB: Uint8Array,
     particleCount: number,
-    crocodiles: readonly CrocodileEntity[] = []
+    crocodiles: readonly CrocodileEntity[] = [],
+    pZ?: Float32Array,
+    battleDecals?: BattleDecalSystem
   ): void {
     const cols = terminal.cols;
     const rows = terminal.rows;
@@ -802,6 +805,25 @@ export class WolfensteinAsciiRenderer {
           }
         }
 
+        // Battle-worn ASCII blood splatters on walkable floor surfaces (slowly drying & fading over time)
+        let floorBold = 0;
+        if (battleDecals && battleDecals.hasGroundDecalsOnTile(wx, wy)) {
+          const splat = battleDecals.sampleGroundDecal(wx, wy, fx, fy);
+          if (splat) {
+            const a = splat.alpha;
+            if (a > 0.22) {
+              ch = splat.ch;
+              floorBold = splat.bold;
+            }
+            fr = fr * (1 - a) + splat.r * a;
+            fg = fg * (1 - a) + splat.g * a;
+            fb = fb * (1 - a) + splat.b * a;
+            br = br * (1 - a * 0.85) + splat.bgR * a * 0.85;
+            bg = bg * (1 - a * 0.85) + splat.bgG * a * 0.85;
+            bb = bb * (1 - a * 0.85) + splat.bgB * a * 0.85;
+          }
+        }
+
         // Dynamic light accumulation on floor tile
         let lr = ambient.r;
         let lg = ambient.g;
@@ -828,7 +850,7 @@ export class WolfensteinAsciiRenderer {
         const outBg = bg * lg * fogFactor + fogG * 0.72 * (1 - fogFactor);
         const outBb = bb * lb * fogFactor + fogB * 0.72 * (1 - fogFactor);
 
-        terminal.setCell(col, row, ch, outFr, outFg, outFb, outBr, outBg, outBb, 0);
+        terminal.setCell(col, row, ch, outFr, outFg, outFb, outBr, outBg, outBb, floorBold);
       }
     }
 
@@ -885,21 +907,50 @@ export class WolfensteinAsciiRenderer {
       lg = Math.min(1.65, lg);
       lb = Math.min(1.65, lb);
 
+      const hasWallBlood =
+        battleDecals !== undefined && battleDecals.hasWallDecalsOnTile(hit.mapX, hit.mapY);
+
       for (let row = drawStart; row <= drawEnd; row++) {
         const v = (row - drawStartRaw) / Math.max(1, lineHeight);
         const tex = sampleWallTexture(hit.tile, hit.wallX, v, hit.side, visualTheme);
 
+        let wCh = tex.ch;
+        let wR = tex.r;
+        let wG = tex.g;
+        let wB = tex.b;
+        let wBgR = tex.bgR;
+        let wBgG = tex.bgG;
+        let wBgB = tex.bgB;
+        let wBold = tex.bold;
+
+        if (hasWallBlood && battleDecals) {
+          const splat = battleDecals.sampleWallDecal(hit.mapX, hit.mapY, hit.wallX, v, hit.side);
+          if (splat) {
+            const a = splat.alpha;
+            if (a > 0.2) {
+              wCh = splat.ch;
+              wBold = splat.bold;
+            }
+            wR = wR * (1 - a) + splat.r * a;
+            wG = wG * (1 - a) + splat.g * a;
+            wB = wB * (1 - a) + splat.b * a;
+            wBgR = wBgR * (1 - a * 0.85) + splat.bgR * a * 0.85;
+            wBgG = wBgG * (1 - a * 0.85) + splat.bgG * a * 0.85;
+            wBgB = wBgB * (1 - a * 0.85) + splat.bgB * a * 0.85;
+          }
+        }
+
         // Subtle vertical ambient occlusion near bottom of wall where it meets ground
         const ao = v > 0.86 ? 0.78 + (1 - v) * 1.4 : 1.0;
 
-        const outFr = tex.r * lr * ao * fogFactor + fogR * (1 - fogFactor);
-        const outFg = tex.g * lg * ao * fogFactor + fogG * (1 - fogFactor);
-        const outFb = tex.b * lb * ao * fogFactor + fogB * (1 - fogFactor);
-        const outBr = tex.bgR * lr * ao * fogFactor + fogR * 0.72 * (1 - fogFactor);
-        const outBg = tex.bgG * lg * ao * fogFactor + fogG * 0.72 * (1 - fogFactor);
-        const outBb = tex.bgB * lb * ao * fogFactor + fogB * 0.72 * (1 - fogFactor);
+        const outFr = wR * lr * ao * fogFactor + fogR * (1 - fogFactor);
+        const outFg = wG * lg * ao * fogFactor + fogG * (1 - fogFactor);
+        const outFb = wB * lb * ao * fogFactor + fogB * (1 - fogFactor);
+        const outBr = wBgR * lr * ao * fogFactor + fogR * 0.72 * (1 - fogFactor);
+        const outBg = wBgG * lg * ao * fogFactor + fogG * 0.72 * (1 - fogFactor);
+        const outBb = wBgB * lb * ao * fogFactor + fogB * 0.72 * (1 - fogFactor);
 
-        terminal.setCell(col, row, tex.ch, outFr, outFg, outFb, outBr, outBg, outBb, tex.bold);
+        terminal.setCell(col, row, wCh, outFr, outFg, outFb, outBr, outBg, outBb, wBold);
       }
     }
 
@@ -1112,26 +1163,68 @@ export class WolfensteinAsciiRenderer {
     }
 
     // ------------------------------------------------------------------
-    // PASS 5: Z-Buffered 3D World Particles (Sakura Petals, Sparks, Embers)
+    // PASS 5: Z-Buffered 3D World Particles & Enemy Death Shockwave Rings
     // ------------------------------------------------------------------
+    if (battleDecals && battleDecals.burstRings.length > 0) {
+      for (let ri = 0; ri < battleDecals.burstRings.length; ri++) {
+        const ring = battleDecals.burstRings[ri];
+        const prog = ring.age / Math.max(0.01, ring.maxAge);
+        const rad = ring.maxRadius * (0.18 + Math.pow(prog, 0.72) * 0.92);
+        const fade = Math.max(0, 1 - prog);
+        const segs = 22;
+        for (let s = 0; s < segs; s++) {
+          const a = (s / segs) * Math.PI * 2 + prog * 1.4;
+          const rx = ring.x + Math.cos(a) * rad;
+          const ry = ring.y + Math.sin(a) * rad;
+          const relX = rx - view.camX;
+          const relY = ry - view.camY;
+          const transformX = invDet * (dirY * relX - dirX * relY);
+          const transformY = invDet * (-planeY * relX + planeX * relY);
+          if (transformY <= 0.35 || transformY > 20) continue;
+          const col = Math.floor((cols * 0.5) * (1 + transformX / transformY));
+          if (col < 0 || col >= cols || transformY >= this.zBuffer[col]) continue;
+          const worldHeight = -0.36 + Math.sin(prog * Math.PI) * 0.25;
+          const row = Math.floor(horizon - (worldHeight * rows) / transformY);
+          if (row < 0 || row >= rows) continue;
+          const idx = row * cols + col;
+          const rgb = s % 2 === 0 ? ring.primaryRgb : ring.accentRgb;
+          const ch = prog < 0.35 ? 42 : prog < 0.7 ? 43 : 46; // '*' '+' '.'
+          terminal.setCell(
+            col,
+            row,
+            ch,
+            rgb[0] * fade,
+            rgb[1] * fade,
+            rgb[2] * fade,
+            terminal.back.bgR[idx],
+            terminal.back.bgG[idx],
+            terminal.back.bgB[idx],
+            prog < 0.55 ? 1 : 0
+          );
+        }
+      }
+    }
+
     for (let i = 0; i < particleCount; i++) {
       if (!pActive[i]) continue;
       const relX = pX[i] - view.camX;
       const relY = pY[i] - view.camY;
       const transformX = invDet * (dirY * relX - dirX * relY);
       const transformY = invDet * (-planeY * relX + planeX * relY);
-      if (transformY <= 0.35 || transformY > 20) continue;
+      if (transformY <= 0.32 || transformY > 22) continue;
 
       const col = Math.floor((cols * 0.5) * (1 + transformX / transformY));
       if (col < 0 || col >= cols || transformY >= this.zBuffer[col]) continue;
 
       const lifeFrac = pAge[i] / Math.max(0.01, pLife[i]);
-      // Drift downward smoothly in 3D vertical height
-      const worldHeight = 0.72 - lifeFrac * 0.95 + Math.sin(tSec * 3.5 + i) * 0.08;
+      // Use true simulated 3D particle height pZ when available, mapped cleanly around eye-line
+      const worldHeight = pZ
+        ? pZ[i] - 0.52
+        : 0.72 - lifeFrac * 0.95 + Math.sin(tSec * 3.5 + i) * 0.08;
       const row = Math.floor(horizon - (worldHeight * rows) / transformY);
       if (row < 0 || row >= rows) continue;
 
-      const fade = 1 - lifeFrac * 0.7;
+      const fade = Math.max(0.12, 1 - lifeFrac * lifeFrac * 0.85);
       const idx = row * cols + col;
       terminal.setCell(
         col,
@@ -1681,8 +1774,9 @@ export class WolfensteinAsciiRenderer {
     const sprH = Math.max(4, Math.floor(baseH * heightScale));
     const sprW = Math.max(4, Math.floor(baseW * widthScale));
     const isFloating = enemy.archetype === 'yurei' || enemy.archetype === 'tengu' || enemy.archetype === 'yuki-onna';
+    const dyingProg = enemy.state === 'dying' ? Math.max(0, Math.min(1, 1 - enemy.koTimer / 0.26)) : 0;
     const walkBob = enemy.state === 'dying'
-      ? Math.floor((1 - enemy.koTimer / 0.42) * sprH * 0.45)
+      ? Math.floor(dyingProg * sprH * 0.14)
       : isFloating
         ? Math.floor(Math.sin(tSec * 3.4 + enemy.id) * Math.max(1, sprH * 0.08) - sprH * 0.1)
         : Math.floor(Math.abs(Math.sin(enemy.walkCycle * 1.8)) * Math.max(1, sprH * 0.05));
@@ -1698,9 +1792,9 @@ export class WolfensteinAsciiRenderer {
     const minRow = Math.max(0, startY);
     const maxRow = Math.min(rows - 1, endY);
 
-    const flashWhite = enemy.hitFlash > 0;
+    const flashWhite = enemy.hitFlash > 0 || (enemy.state === 'dying' && dyingProg < 0.28);
     const windupBlink = enemy.state === 'windup' && Math.floor(tSec * 16) % 2 === 0;
-    const dyingFade = enemy.state === 'dying' ? Math.max(0.15, enemy.koTimer / 0.42) : 1.0;
+    const dyingFade = enemy.state === 'dying' ? Math.max(0.05, 1 - dyingProg) : 1.0;
 
     for (let col = minCol; col <= maxCol; col++) {
       if (depth >= this.zBuffer[col]) continue;
@@ -1708,6 +1802,11 @@ export class WolfensteinAsciiRenderer {
 
       for (let row = minRow; row <= maxRow; row++) {
         const v = (row - startY) / Math.max(1, sprH);
+        // Explosive shatter dissolve: progressively break apart sprite cells outward as enemy bursts!
+        if (enemy.state === 'dying') {
+          const cellNoise = (((col * 374761393) ^ (row * 668265263) ^ (enemy.id * 1442695041)) >>> 0) % 100;
+          if (cellNoise < dyingProg * 115) continue;
+        }
         const cell = sampleEnemySpriteCell(enemy.archetype, u, v, tSec);
         if (!cell.hit) continue;
 
@@ -1731,7 +1830,13 @@ export class WolfensteinAsciiRenderer {
         const outBg = bg * lg * dyingFade * fog + fogG * 0.7 * (1 - fog);
         const outBb = bb * lb * dyingFade * fog + fogB * 0.7 * (1 - fog);
 
-        terminal.setCell(col, row, cell.ch, outFr, outFg, outFb, outBr, outBg, outBb, cell.bold);
+        const burstCol = enemy.state === 'dying'
+          ? Math.max(0, Math.min(cols - 1, col + Math.round((u - 0.5) * dyingProg * 6)))
+          : col;
+        const burstRow = enemy.state === 'dying'
+          ? Math.max(0, Math.min(rows - 1, row + Math.round((v - 0.5) * dyingProg * 4)))
+          : row;
+        terminal.setCell(burstCol, burstRow, cell.ch, outFr, outFg, outFb, outBr, outBg, outBb, cell.bold);
       }
     }
 
