@@ -6,6 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    base: '/ASCII-samurai-game-3D/',
     plugins: [
       react(),
       tailwindcss(),
@@ -28,7 +29,6 @@ export default defineConfig(() => {
         },
       },
     ],
-    base: '/ASCII-samurai-game-3D/',
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
