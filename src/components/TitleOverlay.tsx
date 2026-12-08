@@ -5,6 +5,8 @@ interface TitleOverlayProps {
   hasContinue: boolean;
   latestSave: SaveSlotSummary | null;
   bestScore: number;
+  touchControlsActive: boolean;
+  isCompactLandscape: boolean;
   onStartNew: () => void;
   onContinue: () => void;
   onOpenSettings: () => void;
@@ -14,23 +16,27 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   hasContinue,
   latestSave,
   bestScore,
+  touchControlsActive,
+  isCompactLandscape,
   onStartNew,
   onContinue,
   onOpenSettings,
 }) => {
   return (
     <div
-      className="fixed inset-0 z-20 flex flex-col justify-between p-8 md:p-12 pointer-events-none"
+      className={`fixed inset-0 z-20 flex flex-col justify-between pointer-events-none ${
+        isCompactLandscape ? 'safe-inset-title-compact' : 'safe-inset-title'
+      }`}
       style={{
         background:
-          'linear-gradient(100deg, rgba(11, 10, 13, 0.90) 0%, rgba(11, 10, 13, 0.72) 42%, rgba(11, 10, 13, 0.20) 100%)',
+          'linear-gradient(100deg, rgba(11, 10, 13, 0.92) 0%, rgba(11, 10, 13, 0.74) 48%, rgba(11, 10, 13, 0.22) 100%)',
       }}
     >
       {/* Top quiet metadata bar (no pills, no SaaS chrome) */}
-      <div className="flex items-center justify-between text-xs tracking-wider text-[#b7aa96] hud-stroke">
-        <span>First-Person 3D Micro-ASCII Samurai Action RPG</span>
+      <div className="flex items-center justify-between gap-3 text-[11px] sm:text-xs tracking-wider text-[#b7aa96] hud-stroke">
+        <span className="truncate">First-Person 3D &amp; 2.5D Micro-ASCII Samurai Action RPG</span>
         {bestScore > 0 && (
-          <span className="font-terminal tabular-nums text-[#e3cba2]">
+          <span className="font-terminal tabular-nums text-[#e3cba2] whitespace-nowrap shrink-0">
             Best Score {bestScore.toLocaleString()}
           </span>
         )}
@@ -41,7 +47,11 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
         {/* Bespoke inline SVG crest & display lockup */}
         <svg
           viewBox="0 0 460 148"
-          className="w-full max-w-[440px] h-auto mb-5"
+          className={`w-full h-auto ${
+            isCompactLandscape
+              ? 'max-w-[270px] sm:max-w-[330px] mb-2'
+              : 'max-w-[340px] sm:max-w-[400px] md:max-w-[440px] mb-4 md:mb-5'
+          }`}
           role="img"
           aria-label="Kaze no Ken"
         >
@@ -121,22 +131,26 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
               letterSpacing: '0.08em',
             }}
           >
-            3D RAYCAST POV · 256x256 REALM · MICRO-ASCII
+            3D RAYCAST · 2.5D ISOMETRIC · MICRO-ASCII
           </text>
         </svg>
 
-        <p className="text-sm leading-relaxed text-[#cfc4b2] max-w-md mb-8 hud-stroke">
-          Step into first-person 3D across five vast regions composed of thousands of micro-ASCII
-          characters. Wield Wind, Flame, and Thunder stances to purify the five Torii Shrines.
+        <p
+          className={`leading-relaxed text-[#cfc4b2] max-w-md hud-stroke ${
+            isCompactLandscape ? 'text-xs mb-3.5 line-clamp-2' : 'text-sm mb-6 md:mb-8'
+          }`}
+        >
+          Explore ten realms rendered in dynamic-lit micro-ASCII. Wield Wind, Flame, and Thunder
+          stances, step inside peaceful monuments, and purify the sacred Torii Shrines.
         </p>
 
-        {/* Primary CTA cluster (<= 3 actions) */}
-        <div className="flex flex-wrap items-center gap-3">
+        {/* Primary CTA cluster (<= 3 actions, >= 44px touch targets) */}
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
           <button
             type="button"
             data-start="true"
             onClick={onStartNew}
-            className="px-6 py-3 bg-[#c84b44] hover:bg-[#dc5850] active:scale-[0.98] text-[#fdf8f0] font-semibold text-sm tracking-wide rounded-sm transition-transform duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5ede0]"
+            className="min-h-[44px] px-6 py-2.5 bg-[#c84b44] hover:bg-[#dc5850] active:scale-[0.98] text-[#fdf8f0] font-semibold text-sm tracking-wide rounded-sm transition-transform duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5ede0]"
           >
             Start Game
           </button>
@@ -145,7 +159,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             <button
               type="button"
               onClick={onContinue}
-              className="px-5 py-3 bg-[#1d191e] hover:bg-[#29232b] border border-[#56493e] text-[#f0e6d5] font-medium text-sm rounded-sm transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e5c896]"
+              className="min-h-[44px] px-5 py-2.5 bg-[#1d191e] hover:bg-[#29232b] border border-[#56493e] text-[#f0e6d5] font-medium text-sm rounded-sm transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e5c896]"
             >
               Continue (Lv.{latestSave.level} · {latestSave.shrinesAttuned}/5)
             </button>
@@ -154,17 +168,18 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           <button
             type="button"
             onClick={onOpenSettings}
-            className="px-5 py-3 bg-[#19151c] hover:bg-[#26212a] border border-[#5a4d42] text-[#e6dac6] font-medium text-sm rounded-sm transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e5c896]"
+            className="min-h-[44px] px-5 py-2.5 bg-[#19151c] hover:bg-[#26212a] border border-[#5a4d42] text-[#e6dac6] font-medium text-sm rounded-sm transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e5c896]"
           >
-            Settings & Saves
+            Settings &amp; Saves
           </button>
         </div>
       </div>
 
       {/* Single flat borderless control-hint line in bottom safe margin */}
-      <div className="text-xs font-terminal text-[#c8baa6] tracking-wide hud-stroke">
-        WASD Move/Strafe · Left/Right or Drag Look · Click / J Slash · E Skill · Q Burst · Space
-        Dash · 1–3 Stance · F Interact · Tab Map · Esc Pause
+      <div className="text-[11px] sm:text-xs font-terminal text-[#c8baa6] tracking-wide hud-stroke truncate">
+        {touchControlsActive
+          ? 'Left Stick Move · Drag Screen Look · Right Pad Slash / Skill / Burst / Parry · Tap 1P/2.5D to Switch View'
+          : 'WASD Move/Strafe · Left/Right or Drag Look · Click / J Slash · E Skill · Q Burst · Space Dash · 1–3 Stance · F Interact · Tab Map'}
       </div>
     </div>
   );

@@ -11,6 +11,7 @@ import {
 import { getAmbientLight } from './lighting';
 import {
   MonumentPoint,
+  computeMonumentSacredGlowColor,
   findMonumentContaining,
   isPointInsideMonumentInterior,
 } from './monuments';
@@ -348,8 +349,13 @@ export class IsometricHybridRenderer {
       view.lightningFlash
     );
 
-    // Deep atmospheric teal-obsidian void backdrop
-    terminal.clearBack(6, 16, 22);
+    // Deep atmospheric teal-obsidian backdrop softly tinted by active weather haze & lightning
+    const bgFog = weatherMods.fogBlend * 0.28;
+    const bgFlash = Math.max(0, view.lightningFlash) * 42;
+    const backR = Math.min(255, Math.round(6 * (1 - bgFog) + weatherMods.fogTintR * bgFog + bgFlash));
+    const backG = Math.min(255, Math.round(16 * (1 - bgFog) + weatherMods.fogTintG * bgFog + bgFlash * 1.05));
+    const backB = Math.min(255, Math.round(22 * (1 - bgFog) + weatherMods.fogTintB * bgFog + bgFlash * 1.2));
+    terminal.clearBack(backR, backG, backB);
 
     const centerX = cols * 0.5;
     const centerY = rows * 0.54;
@@ -473,8 +479,14 @@ export class IsometricHybridRenderer {
           tile === TileType.MonumentFloor ||
           tile === TileType.MonumentArch ||
           tile === TileType.MonumentCore;
+        const isMonInteriorTile =
+          tile === TileType.MonumentFloor ||
+          tile === TileType.MonumentArch ||
+          tile === TileType.MonumentCore;
+        let monTileRef: MonumentPoint | null = null;
         if (isMonTile) {
           const mon = findMonumentContaining(tx + 0.5, ty + 0.5, world.monuments, 3);
+          monTileRef = mon;
           if (mon) {
             const [pr, pg, pb] = mon.primaryRgb;
             const [ar, ag, ab] = mon.accentRgb;
@@ -715,10 +727,27 @@ export class IsometricHybridRenderer {
         const minR = Math.max(0, Math.floor(topPt.y - tileH));
         const maxR = Math.min(rows - 1, Math.ceil(topPt.y + tileH));
 
+        // Warm sacred radiance lift on enclosed monument interior floors & archways vs darker outdoors
+        let sanctumGlowStrength = 0;
+        let sanctumGlowR = 255;
+        let sanctumGlowG = 224;
+        let sanctumGlowB = 146;
+        if (isMonInteriorTile && monTileRef) {
+          const [gR, gG, gB] = computeMonumentSacredGlowColor(monTileRef);
+          sanctumGlowR = gR;
+          sanctumGlowG = gG;
+          sanctumGlowB = gB;
+          const dMon = Math.hypot(tx - monTileRef.x, ty - monTileRef.y);
+          const radial = Math.max(0, 1 - dMon / (monTileRef.interiorRadius + 1.5));
+          const breath = 0.90 + 0.10 * Math.sin(view.elapsedSec * 1.65 + monTileRef.x * 0.4);
+          sanctumGlowStrength = (tile === TileType.MonumentArch ? 0.24 : 0.22 + radial * radial * 0.42) * breath;
+        }
+
         const topFaceLight =
-          (palette.emissive ? 1.28 : elev.isWall ? 1.08 : elev.isStair ? 0.88 : 0.66) *
+          ((palette.emissive ? 1.28 : elev.isWall ? 1.08 : elev.isStair ? 0.88 : 0.66) +
+            sanctumGlowStrength * 0.48) *
           ambientLevel;
-        const floorPointScale = elev.isWall || palette.emissive ? 1.0 : 0.52;
+        const floorPointScale = elev.isWall || palette.emissive ? 1.0 : isMonInteriorTile ? 0.82 : 0.52;
         const hasGroundBlood =
           !elev.isWall && battleDecals !== undefined && battleDecals.hasGroundDecalsOnTile(tx, ty);
 
@@ -752,7 +781,7 @@ export class IsometricHybridRenderer {
               palette.topRgb[1],
               palette.topRgb[2],
               topFaceLight * micro,
-              palette.emissive ? 1.0 : shadowFactor,
+              palette.emissive || isMonInteriorTile ? 1.0 : shadowFactor,
               ptR * floorPointScale,
               ptG * floorPointScale,
               ptB * floorPointScale,
@@ -764,7 +793,7 @@ export class IsometricHybridRenderer {
               ? Math.min(1, colShaded.luminance + 0.14)
               : elev.isWall
                 ? colShaded.luminance
-                : Math.min(0.66, colShaded.luminance * 0.84);
+                : Math.min(0.72, colShaded.luminance * (isMonInteriorTile ? 0.92 : 0.84));
             let ch = mapLuminanceToAscii(lumBoost);
             let fr = colShaded.fr;
             let fg = colShaded.fg;
@@ -773,6 +802,17 @@ export class IsometricHybridRenderer {
             let bg = colShaded.bg;
             let bb = colShaded.bb;
             let bold = lumBoost > 0.74 ? 1 : 0;
+
+            // Infuse warm sacred amber-gold light into interior monument floors so they contrast softly with cooler dark terrain
+            if (sanctumGlowStrength > 0.01) {
+              const wMix = Math.min(0.55, sanctumGlowStrength * 0.78) * distAtten;
+              fr = Math.min(255, fr * (1 - wMix * 0.55) + sanctumGlowR * wMix * 0.88);
+              fg = Math.min(255, fg * (1 - wMix * 0.55) + sanctumGlowG * wMix * 0.84);
+              fb = Math.min(255, fb * (1 - wMix * 0.55) + sanctumGlowB * wMix * 0.72);
+              br = Math.min(255, br + sanctumGlowR * wMix * 0.24);
+              bg = Math.min(255, bg + sanctumGlowG * wMix * 0.20);
+              bb = Math.min(255, bb + sanctumGlowB * wMix * 0.14);
+            }
 
             if (hasGroundBlood && battleDecals) {
               const fx = Math.max(0, Math.min(0.999, 0.5 + (relX + relY) * 0.5));
@@ -821,8 +861,14 @@ export class IsometricHybridRenderer {
       centerY,
       view.elapsedSec
     );
-    if (view.weather !== 'clear' && view.weatherIntensity > 0.05) {
-      this.drawIsoWeatherAscii(terminal, view.weather, view.weatherIntensity, view.elapsedSec);
+    if (view.weather !== 'clear' && view.weatherIntensity > 0.04) {
+      this.drawIsoWeatherAscii(
+        terminal,
+        view.weather,
+        view.weatherIntensity,
+        view.lightningFlash,
+        view.elapsedSec
+      );
     }
   }
 
@@ -966,50 +1012,145 @@ export class IsometricHybridRenderer {
     terminal: AsciiTerminalBuffer,
     weather: WeatherType,
     intensity: number,
+    lightningFlash: number,
     tSec: number
   ): void {
     const cols = terminal.cols;
     const rows = terminal.rows;
+    const k = Math.max(0, Math.min(1, intensity));
+    const flash = Math.max(0, Math.min(1, lightningFlash));
+
     if (weather === 'rain') {
-      const count = Math.floor(85 * intensity);
+      // Dense slanted rain streaks falling down-left ('/' + trailing streak + ground splash 'o')
+      const count = Math.floor(cols * rows * 0.015 * k);
       for (let i = 0; i < count; i++) {
-        const seed = i * 2654435761;
-        const col = (((seed >>> 8) + Math.floor(tSec * 28)) % cols + cols) % cols;
-        const row = (((seed >>> 16) + Math.floor(tSec * 64 + i * 7)) % rows + rows) % rows;
+        const seed = ((i + 17) * 2654435761) >>> 0;
+        const speed = 44 + (seed % 24);
+        const col = (((seed >>> 8) - Math.floor(tSec * speed * 0.36)) % cols + cols) % cols;
+        const row = (((seed >>> 16) + Math.floor(tSec * speed + i * 5)) % rows + rows) % rows;
+        const near = (seed & 3) === 0;
         const idx = row * cols + col;
         terminal.setCell(
           col,
           row,
-          47, // '/'
-          152,
-          216,
-          248,
-          terminal.back.bgR[idx],
-          terminal.back.bgG[idx],
-          terminal.back.bgB[idx],
-          0
+          near ? 47 : 39, // '/' or '\''
+          Math.min(255, (near ? 188 : 138) + flash * 66),
+          Math.min(255, (near ? 228 : 186) + flash * 36),
+          255,
+          Math.min(255, terminal.back.bgR[idx] * 0.86 + 10 + flash * 24),
+          Math.min(255, terminal.back.bgG[idx] * 0.86 + 20 + flash * 28),
+          Math.min(255, terminal.back.bgB[idx] * 0.86 + 34 + flash * 36),
+          near ? 1 : 0
         );
+        if (near && row > 0 && col + 1 < cols) {
+          const idx2 = (row - 1) * cols + (col + 1);
+          terminal.setCell(
+            col + 1,
+            row - 1,
+            47,
+            Math.min(255, 146 + flash * 74),
+            Math.min(255, 194 + flash * 50),
+            245,
+            terminal.back.bgR[idx2],
+            terminal.back.bgG[idx2],
+            terminal.back.bgB[idx2],
+            0
+          );
+        }
+        if (near && (seed & 7) === 0 && row > rows * 0.25) {
+          terminal.setCell(
+            col,
+            row,
+            111, // 'o' splash ripple on stone/ground
+            205,
+            238,
+            255,
+            terminal.back.bgR[idx],
+            terminal.back.bgG[idx],
+            terminal.back.bgB[idx],
+            0
+          );
+        }
       }
     } else if (weather === 'snow') {
-      const count = Math.floor(75 * intensity);
+      // Multi-depth drifting snowflakes ('*' '+' '.' ',') across the isometric view
+      const count = Math.floor(cols * rows * 0.016 * k);
       for (let i = 0; i < count; i++) {
-        const seed = i * 1597334677;
-        const drift = Math.floor(Math.sin(tSec * 1.8 + i) * 3);
+        const seed = ((i + 31) * 1597334677) >>> 0;
+        const near = (seed & 3) === 0;
+        const fallSpeed = near ? 16 + (seed % 7) : 9 + (seed % 5);
+        const drift = Math.floor(Math.sin(tSec * (near ? 2.1 : 1.3) + (seed & 127)) * (near ? 4.2 : 2.2) - tSec * (near ? 4.8 : 2.4));
         const col = (((seed >>> 7) + drift) % cols + cols) % cols;
-        const row = (((seed >>> 15) + Math.floor(tSec * 16 + i * 5)) % rows + rows) % rows;
+        const row = (((seed >>> 15) + Math.floor(tSec * fallSpeed + i * 5)) % rows + rows) % rows;
         const idx = row * cols + col;
+        const ch = near ? ((seed & 4) ? 42 : 43) : ((seed & 4) ? 46 : 44);
         terminal.setCell(
           col,
           row,
-          i % 3 === 0 ? 42 : 46, // '*' or '.'
-          228,
-          244,
+          ch,
+          near ? 250 : 214,
+          near ? 253 : 232,
           255,
-          terminal.back.bgR[idx],
-          terminal.back.bgG[idx],
-          terminal.back.bgB[idx],
-          i % 3 === 0 ? 1 : 0
+          Math.min(255, terminal.back.bgR[idx] * 0.88 + (near ? 24 : 12)),
+          Math.min(255, terminal.back.bgG[idx] * 0.88 + (near ? 28 : 16)),
+          Math.min(255, terminal.back.bgB[idx] * 0.88 + (near ? 36 : 22)),
+          near ? 1 : 0
         );
+      }
+    } else if (weather === 'fog') {
+      // Smooth continuous mist veil + organic drifting ASCII mist ribbons across the isometric terrain
+      const cx = cols * 0.5;
+      const cy = rows * 0.54;
+      for (let row = 0; row < rows; row++) {
+        const rowPhase = tSec * (0.48 + (row % 3) * 0.14) + row * 0.22;
+        const dyN = (row - cy) / (rows * 0.48);
+        for (let col = 0; col < cols; col++) {
+          const dxN = (col - cx) / (cols * 0.48);
+          const distN = Math.hypot(dxN, dyN);
+          const wisp =
+            Math.sin(col * 0.048 + rowPhase) * Math.cos(col * 0.024 - rowPhase * 0.6 + row * 0.12);
+          const fogStrength = Math.min(1, (0.20 + distN * 0.54 + wisp * 0.28) * k);
+          if (fogStrength < 0.26) continue;
+          const idx = row * cols + col;
+          const blend = Math.min(0.56, fogStrength * 0.48);
+          const newBgR = Math.round(terminal.back.bgR[idx] * (1 - blend) + 102 * blend);
+          const newBgG = Math.round(terminal.back.bgG[idx] * (1 - blend) + 118 * blend);
+          const newBgB = Math.round(terminal.back.bgB[idx] * (1 - blend) + 130 * blend);
+
+          // Place subtle organic drifting mist glyphs only along ribbon crests (never a rigid checkerboard)
+          const hash = (((col * 73856093) ^ (row * 19349663)) >>> 0) & 15;
+          const drawGlyph = wisp > 0.28 && fogStrength > 0.44 && (hash < 4 || (wisp > 0.55 && hash < 7));
+          if (drawGlyph) {
+            const dense = fogStrength > 0.68 && wisp > 0.46;
+            const ch = dense ? 126 : hash < 2 ? 45 : 46; // '~' '-' '.'
+            terminal.setCell(
+              col,
+              row,
+              ch,
+              Math.round(terminal.back.fgR[idx] * (1 - blend) + (dense ? 196 : 168) * blend),
+              Math.round(terminal.back.fgG[idx] * (1 - blend) + (dense ? 212 : 184) * blend),
+              Math.round(terminal.back.fgB[idx] * (1 - blend) + (dense ? 224 : 198) * blend),
+              newBgR,
+              newBgG,
+              newBgB,
+              0
+            );
+          } else {
+            // Smoothly soften existing terrain glyph & background into mist without destroying terrain shapes
+            terminal.setCell(
+              col,
+              row,
+              terminal.back.chars[idx],
+              Math.round(terminal.back.fgR[idx] * (1 - blend * 0.72) + 168 * blend * 0.72),
+              Math.round(terminal.back.fgG[idx] * (1 - blend * 0.72) + 186 * blend * 0.72),
+              Math.round(terminal.back.fgB[idx] * (1 - blend * 0.72) + 198 * blend * 0.72),
+              newBgR,
+              newBgG,
+              newBgB,
+              terminal.back.bold[idx]
+            );
+          }
+        }
       }
     }
   }
@@ -1042,6 +1183,7 @@ export class IsometricHybridRenderer {
       r: Uint8Array;
       g: Uint8Array;
       b: Uint8Array;
+      glow?: Uint8Array;
       count: number;
     }
   ): void {
@@ -1256,7 +1398,7 @@ export class IsometricHybridRenderer {
       ctx.restore();
     }
 
-    // 6. Crisp 3D ASCII World Burst Particles (archetype death bursts, blood spray, sparks)
+    // 6. Crisp 3D ASCII World Burst Particles & Luminous Sacred Monument Interior Glow Motes
     if (particles) {
       ctx.save();
       ctx.font = 'bold 13px "JetBrains Mono", monospace';
@@ -1270,21 +1412,53 @@ export class IsometricHybridRenderer {
         if (!particles.active[i]) continue;
         const px = particles.x[i];
         const py = particles.y[i];
-        if (Math.hypot(px - view.camX, py - view.camY) > 20) continue;
-        const lifeFrac = particles.age[i] / Math.max(0.01, particles.life[i]);
-        const alpha = Math.max(0, 1 - lifeFrac * lifeFrac);
+        if (Math.hypot(px - view.camX, py - view.camY) > 22) continue;
+        const lifeFrac = Math.max(0, Math.min(1, particles.age[i] / Math.max(0.01, particles.life[i])));
+        const isGlowMote = particles.glow !== undefined && particles.glow[i] === 1;
+        const alpha = isGlowMote
+          ? Math.sin(lifeFrac * Math.PI) * (0.76 + 0.24 * Math.sin(view.elapsedSec * 3.8 + i * 1.9))
+          : Math.max(0, 1 - lifeFrac * lifeFrac);
         if (alpha < 0.05) continue;
 
         const pt = proj(px, py, particles.z[i]);
         if (pt.x < -16 || pt.x > canvasW + 16 || pt.y < -16 || pt.y > canvasH + 16) continue;
 
         const ch = String.fromCharCode(particles.char[i]);
-        ctx.globalAlpha = alpha;
-        ctx.strokeText(ch, pt.x, pt.y);
-        ctx.fillStyle = `rgb(${particles.r[i]},${particles.g[i]},${particles.b[i]})`;
-        ctx.fillText(ch, pt.x, pt.y);
+        const pr = particles.r[i];
+        const pg = particles.g[i];
+        const pb = particles.b[i];
+
+        if (isGlowMote) {
+          // Soft additive luminous aura halo behind floating sacred dust mote
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const haloR = 8.5 + (i % 4) * 1.6;
+          const grad = ctx.createRadialGradient(pt.x, pt.y, 0.5, pt.x, pt.y, haloR);
+          grad.addColorStop(0, `rgba(${pr},${pg},${pb},${(alpha * 0.44).toFixed(3)})`);
+          grad.addColorStop(0.45, `rgba(${pr},${pg},${pb},${(alpha * 0.18).toFixed(3)})`);
+          grad.addColorStop(1, `rgba(${pr},${pg},${pb},0)`);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, haloR, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          ctx.globalAlpha = Math.min(1, alpha * 0.96);
+          ctx.fillStyle = `rgb(${Math.min(255, pr + 22)},${Math.min(255, pg + 18)},${Math.min(255, pb + 16)})`;
+          ctx.fillText(ch, pt.x, pt.y);
+        } else {
+          ctx.globalAlpha = alpha;
+          ctx.strokeText(ch, pt.x, pt.y);
+          ctx.fillStyle = `rgb(${pr},${pg},${pb})`;
+          ctx.fillText(ch, pt.x, pt.y);
+        }
       }
       ctx.restore();
+    }
+
+    // 7. Crisp Foreground Weather Atmosphere Pass (Rain streaks/splashes/lightning, Snow flurries, Rolling Fog)
+    if (view.weather !== 'clear' && view.weatherIntensity > 0.04) {
+      this.drawIsoWeatherForeground(ctx, canvasW, canvasH, view);
     }
 
     // Subtle smooth transition shimmer right after pressing [T]
@@ -1294,6 +1468,138 @@ export class IsometricHybridRenderer {
       ctx.fillRect(0, 0, canvasW, canvasH);
       ctx.restore();
     }
+  }
+
+  /**
+   * Renders atmospheric foreground weather effects over the 2.5D Isometric scene so
+   * Storm Rain, Snowfall, and Dense Fog are immediately vivid and unmistakable.
+   */
+  private drawIsoWeatherForeground(
+    ctx: CanvasRenderingContext2D,
+    canvasW: number,
+    canvasH: number,
+    view: IsometricViewParams
+  ): void {
+    const k = Math.max(0, Math.min(1, view.weatherIntensity));
+    const flash = Math.max(0, Math.min(1, view.lightningFlash));
+    const t = view.elapsedSec;
+
+    ctx.save();
+
+    if (view.weather === 'rain') {
+      // Subtle cool overcast storm wash
+      ctx.fillStyle = `rgba(28, 52, 86, ${(0.14 * k).toFixed(3)})`;
+      ctx.fillRect(0, 0, canvasW, canvasH);
+
+      // Slanted diagonal storm rain streaks falling smoothly down-left
+      const streakCount = Math.floor(115 * k);
+      ctx.lineCap = 'round';
+      for (let i = 0; i < streakCount; i++) {
+        const seed = ((i + 41) * 2654435761) >>> 0;
+        const near = (seed & 3) === 0;
+        const speed = near ? 760 + (seed % 220) : 520 + (seed % 180);
+        const len = near ? 22 + (seed % 12) : 13 + (seed % 8);
+        const x = (((seed >>> 4) % (canvasW + 240)) - t * speed * 0.28 % (canvasW + 240) + (canvasW + 240)) % (canvasW + 240) - 80;
+        const y = (((seed >>> 12) % (canvasH + 120)) + t * speed % (canvasH + 120)) % (canvasH + 120) - 40;
+
+        ctx.strokeStyle = near
+          ? `rgba(${Math.min(255, 195 + Math.round(flash * 60))}, ${Math.min(255, 228 + Math.round(flash * 27))}, 255, ${(0.48 * k).toFixed(3)})`
+          : `rgba(148, 196, 240, ${(0.28 * k).toFixed(3)})`;
+        ctx.lineWidth = near ? 1.5 : 1.0;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - len * 0.28, y + len);
+        ctx.stroke();
+      }
+
+      // Expanding isometric puddle splash ripples scattered across the scene
+      const rippleCount = Math.floor(24 * k);
+      ctx.lineWidth = 1.1;
+      for (let i = 0; i < rippleCount; i++) {
+        const seed = ((i + 109) * 1597334677) >>> 0;
+        const cycle = (t * (1.8 + (seed % 7) * 0.18) + (seed % 100) * 0.01) % 1;
+        const rx = ((seed >>> 6) % Math.max(1, canvasW - 80)) + 40;
+        const ry = ((seed >>> 14) % Math.max(1, canvasH - 80)) + 40;
+        const rad = 2.5 + cycle * 9.5;
+        ctx.strokeStyle = `rgba(186, 230, 253, ${((1 - cycle) * 0.42 * k).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(rx, ry, rad, rad * 0.48, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // Dramatic storm lightning flash pulse
+      if (flash > 0.02) {
+        ctx.fillStyle = `rgba(218, 238, 255, ${(flash * 0.28).toFixed(3)})`;
+        ctx.fillRect(0, 0, canvasW, canvasH);
+      }
+    } else if (view.weather === 'snow') {
+      // Crisp glacial frost perimeter tint
+      const frostGrad = ctx.createRadialGradient(
+        canvasW * 0.5,
+        canvasH * 0.52,
+        Math.min(canvasW, canvasH) * 0.26,
+        canvasW * 0.5,
+        canvasH * 0.52,
+        Math.max(canvasW, canvasH) * 0.72
+      );
+      frostGrad.addColorStop(0, 'rgba(186, 224, 250, 0)');
+      frostGrad.addColorStop(1, `rgba(186, 224, 250, ${(0.18 * k).toFixed(3)})`);
+      ctx.fillStyle = frostGrad;
+      ctx.fillRect(0, 0, canvasW, canvasH);
+
+      // Soft multi-depth drifting foreground snow flurries
+      const flakeCount = Math.floor(96 * k);
+      for (let i = 0; i < flakeCount; i++) {
+        const seed = ((i + 73) * 2246822519) >>> 0;
+        const near = (seed & 3) === 0;
+        const fallSpeed = near ? 128 + (seed % 54) : 68 + (seed % 42);
+        const sway = Math.sin(t * (near ? 1.9 : 1.2) + (seed & 255)) * (near ? 28 : 16);
+        const x = ((((seed >>> 5) % canvasW) - t * (near ? 42 : 20) + sway) % canvasW + canvasW) % canvasW;
+        const y = ((((seed >>> 13) % canvasH) + t * fallSpeed) % canvasH + canvasH) % canvasH;
+        const rad = near ? 2.6 + (seed % 2) * 0.9 : 1.4 + (seed % 2) * 0.5;
+        ctx.fillStyle = near
+          ? `rgba(248, 252, 255, ${(0.82 * k).toFixed(3)})`
+          : `rgba(216, 236, 255, ${(0.52 * k).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(x, y, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (view.weather === 'fog') {
+      // Heavy outer atmospheric mist closing in around the player's visibility radius
+      const fogVignette = ctx.createRadialGradient(
+        canvasW * 0.5,
+        canvasH * 0.54,
+        Math.min(canvasW, canvasH) * 0.14,
+        canvasW * 0.5,
+        canvasH * 0.54,
+        Math.max(canvasW, canvasH) * 0.62
+      );
+      fogVignette.addColorStop(0, `rgba(148, 166, 178, ${(0.08 * k).toFixed(3)})`);
+      fogVignette.addColorStop(0.55, `rgba(142, 158, 170, ${(0.30 * k).toFixed(3)})`);
+      fogVignette.addColorStop(1, `rgba(130, 146, 158, ${(0.58 * k).toFixed(3)})`);
+      ctx.fillStyle = fogVignette;
+      ctx.fillRect(0, 0, canvasW, canvasH);
+
+      // Slow drifting layered mist cloud banks rolling across the isometric battlefield
+      for (let i = 0; i < 9; i++) {
+        const speed = 16 + (i % 3) * 10;
+        const dir = i % 2 === 0 ? 1 : -1;
+        const spanW = canvasW + 460;
+        const bx = (((i * 217 + t * speed * dir) % spanW) + spanW) % spanW - 230;
+        const by = (i / 9) * canvasH + Math.sin(t * 0.45 + i * 1.6) * 28;
+        const br = 150 + (i % 4) * 55;
+        const grad = ctx.createRadialGradient(bx, by, 10, bx, by, br);
+        grad.addColorStop(0, `rgba(186, 202, 212, ${(0.22 * k).toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(156, 174, 186, ${(0.11 * k).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(148, 166, 178, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(bx, by, br * 1.45, br * 0.62, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    ctx.restore();
   }
 
   private applyWallOcclusionOverRect(
@@ -1929,13 +2235,52 @@ export class IsometricHybridRenderer {
     ctx.save();
 
     if (insideInterior) {
-      // RPG CUTAWAY INTERIOR MODE: Roof lifts away cleanly to reveal ornate floor medallion + iconic 2.5D centerpiece!
+      // RPG CUTAWAY INTERIOR MODE: Roof lifts away cleanly to reveal sacred glowing sanctuary floor + iconic 2.5D centerpiece!
+      const [gR, gG, gB] = computeMonumentSacredGlowColor(monument);
       const rIn = monument.interiorRadius;
       const roofZ = groundZ + 2.35;
       const rcNW = proj(monument.x - rIn, monument.y - rIn, roofZ);
       const rcNE = proj(monument.x + rIn + 1, monument.y - rIn, roofZ);
       const rcSE = proj(monument.x + rIn + 1, monument.y + rIn + 1, roofZ);
       const rcSW = proj(monument.x - rIn, monument.y + rIn + 1, roofZ);
+
+      // Subtle warm ancient sanctuary light pool radiating across the entire interior hall
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.translate(cx, cy + 2 * s);
+      ctx.scale(1, 0.48);
+      const poolR = Math.max(92 * s, rIn * tileWPx * 0.96);
+      const poolGrad = ctx.createRadialGradient(0, 0, 6 * s, 0, 0, poolR);
+      poolGrad.addColorStop(0, `rgba(${gR},${gG},${gB},${(0.26 * pulse).toFixed(3)})`);
+      poolGrad.addColorStop(0.45, `rgba(${gR},${gG},${gB},${(0.12 * pulse).toFixed(3)})`);
+      poolGrad.addColorStop(1, `rgba(${gR},${gG},${gB},0)`);
+      ctx.fillStyle = poolGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, poolR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Delicate translucent rising sacred light shafts / sunbeams behind the sanctum centerpiece
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let b = -1; b <= 1; b++) {
+        const bx = cx + b * 24 * s + Math.sin(tSec * 0.8 + b * 1.9) * 3.5 * s;
+        const beamH = (76 - Math.abs(b) * 14) * s;
+        const beamW = (18 - Math.abs(b) * 3) * s;
+        const bGrad = ctx.createLinearGradient(bx, cy + 4 * s, bx, cy - beamH);
+        bGrad.addColorStop(0, `rgba(${gR},${gG},${gB},${((0.12 - Math.abs(b) * 0.025) * pulse).toFixed(3)})`);
+        bGrad.addColorStop(0.55, `rgba(${gR},${gG},${gB},${((0.05 - Math.abs(b) * 0.01) * pulse).toFixed(3)})`);
+        bGrad.addColorStop(1, `rgba(${gR},${gG},${gB},0)`);
+        ctx.fillStyle = bGrad;
+        ctx.beginPath();
+        ctx.moveTo(bx - beamW * 0.55, cy + 4 * s);
+        ctx.lineTo(bx + beamW * 0.55, cy + 4 * s);
+        ctx.lineTo(bx + beamW * 0.28, cy - beamH);
+        ctx.lineTo(bx - beamW * 0.28, cy - beamH);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
 
       // Subtle dashed architectural roofline cutaway frame
       ctx.save();
@@ -2177,7 +2522,37 @@ export class IsometricHybridRenderer {
       };
     }
 
-    // 1. EXTERIOR MODE: Radiant ground sightseeing halo & grand contact shadow
+    // 1. EXTERIOR MODE: Warm sacred light spilling gently from the 4 cardinal entrance archways + grand contact shadow
+    {
+      const [gR, gG, gB] = computeMonumentSacredGlowColor(monument);
+      const rArch = monument.interiorRadius + 0.4;
+      const archSpills: ReadonlyArray<[number, number]> = [
+        [monument.x + 0.5, monument.y + 0.5 + rArch],
+        [monument.x + 0.5, monument.y + 0.5 - rArch],
+        [monument.x + 0.5 + rArch, monument.y + 0.5],
+        [monument.x + 0.5 - rArch, monument.y + 0.5],
+      ];
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const [ax, ay] of archSpills) {
+        const apt = proj(ax, ay, groundZ + 0.08);
+        ctx.save();
+        ctx.translate(apt.x, apt.y);
+        ctx.scale(1, 0.52);
+        const spillR = tileWPx * 1.15;
+        const sg = ctx.createRadialGradient(0, 0, 2, 0, 0, spillR);
+        sg.addColorStop(0, `rgba(${gR},${gG},${gB},${(0.24 * pulse).toFixed(3)})`);
+        sg.addColorStop(0.5, `rgba(${gR},${gG},${gB},${(0.09 * pulse).toFixed(3)})`);
+        sg.addColorStop(1, `rgba(${gR},${gG},${gB},0)`);
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.arc(0, 0, spillR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
     ctx.fillStyle = 'rgba(4, 10, 14, 0.46)';
     ctx.beginPath();
     ctx.ellipse(cx, cy + 6 * s, 68 * s, 30 * s, 0, 0, Math.PI * 2);

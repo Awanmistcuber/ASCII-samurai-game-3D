@@ -29,7 +29,12 @@ import {
   isometricDirectionalInput,
 } from './isometric25d';
 import { IsometricHybridRenderer } from './isometricRenderer';
-import { isPointInsideMonumentInterior } from './monuments';
+import {
+  buildMonumentInteriorGlowLights,
+  isPointInsideMonumentInterior,
+  MonumentPoint,
+  sampleMonumentInteriorGlowMote,
+} from './monuments';
 import {
   angleToCompassDegrees,
   compassDegreesToCardinal,
@@ -215,7 +220,7 @@ export class SamuraiGameEngine {
   private skillFlash = 0;
   private burstFlash = 0;
 
-  // Input buffering & mouse look
+  // Input buffering, mouse look & mobile/tablet virtual controller state
   private readonly heldKeys = new Set<string>();
   private readonly justPressedKeys = new Set<string>();
   private attackBufferTimer = 0;
@@ -224,6 +229,11 @@ export class SamuraiGameEngine {
   private isDraggingLook = false;
   private lastPointerX = 0;
   private pointerDownMoved = false;
+  private lookPointerId: number | null = null;
+  private touchMoveX = 0;
+  private touchMoveY = 0;
+  private touchTurnRate = 0;
+  private orientationBlocked = false;
 
   // Title camera tour state
   private titleCamX = 127.0;
@@ -268,12 +278,14 @@ export class SamuraiGameEngine {
   private readonly pR = new Uint8Array(MAX_PARTICLES);
   private readonly pG = new Uint8Array(MAX_PARTICLES);
   private readonly pB = new Uint8Array(MAX_PARTICLES);
+  private readonly pGlow = new Uint8Array(MAX_PARTICLES);
   private particleCursor = 0;
 
   // Pre-allocated scratch buffers
   private dirtyScratch = new Uint32Array(272 * 128);
   private readonly visibleLightsScratch: LightSource[] = [];
   private ambientPetalTimer = 0;
+  private monumentGlowTimer = 0;
   private canvasW = 1280;
   private canvasH = 720;
 
@@ -285,6 +297,8 @@ export class SamuraiGameEngine {
   private readonly boundVisibility: () => void;
   private readonly boundMouseMove: (e: MouseEvent) => void;
   private readonly boundMouseUp: () => void;
+  private readonly boundPointerMove: (e: PointerEvent) => void;
+  private readonly boundPointerUp: (e: PointerEvent) => void;
 
   constructor(onHudUpdate: (snapshot: HudSnapshot) => void) {
     this.onHudUpdate = onHudUpdate;
@@ -327,6 +341,8 @@ export class SamuraiGameEngine {
     this.boundMouseUp = () => {
       this.isDraggingLook = false;
     };
+    this.boundPointerMove = this.handleTouchLookMove.bind(this);
+    this.boundPointerUp = this.handleTouchLookEnd.bind(this);
   }
 
   public mount(hostEl: HTMLElement): void {
@@ -351,7 +367,21 @@ export class SamuraiGameEngine {
 
     canvas.addEventListener('pointerdown', (e) => {
       this.ambientAudio.unlock(this.audio.getContext());
-      if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen) return;
+      if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
+
+      // Touch drag on open canvas: smooth 1P camera look (or 2.5D tap-to-aim) without interfering with multi-touch controls
+      if (e.pointerType === 'touch') {
+        if (this.viewMode === 'isometric') {
+          this.aimPlayerAtCanvasPoint(e.clientX, e.clientY);
+          return;
+        }
+        if (this.lookPointerId === null) {
+          this.lookPointerId = e.pointerId;
+          this.lastPointerX = e.clientX;
+        }
+        return;
+      }
+
       if (this.viewMode === 'isometric') {
         this.aimPlayerAtCanvasPoint(e.clientX, e.clientY);
         if (e.button === 0) {
@@ -379,6 +409,9 @@ export class SamuraiGameEngine {
     window.addEventListener('blur', this.boundBlur);
     window.addEventListener('mousemove', this.boundMouseMove);
     window.addEventListener('mouseup', this.boundMouseUp);
+    window.addEventListener('pointermove', this.boundPointerMove);
+    window.addEventListener('pointerup', this.boundPointerUp);
+    window.addEventListener('pointercancel', this.boundPointerUp);
     document.addEventListener('visibilitychange', this.boundVisibility);
 
     const params = new URLSearchParams(window.location.search);
@@ -584,6 +617,9 @@ export class SamuraiGameEngine {
     window.removeEventListener('blur', this.boundBlur);
     window.removeEventListener('mousemove', this.boundMouseMove);
     window.removeEventListener('mouseup', this.boundMouseUp);
+    window.removeEventListener('pointermove', this.boundPointerMove);
+    window.removeEventListener('pointerup', this.boundPointerUp);
+    window.removeEventListener('pointercancel', this.boundPointerUp);
     document.removeEventListener('visibilitychange', this.boundVisibility);
     if (document.pointerLockElement === this.canvas) {
       document.exitPointerLock?.();
@@ -635,6 +671,25 @@ export class SamuraiGameEngine {
     }
   }
 
+  private handleTouchLookMove(e: PointerEvent): void {
+    if (e.pointerType !== 'touch' || e.pointerId !== this.lookPointerId) return;
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) {
+      this.lookPointerId = null;
+      return;
+    }
+    if (this.viewMode === 'first-person') {
+      const dx = e.clientX - this.lastPointerX;
+      this.lastPointerX = e.clientX;
+      this.playerAngle += dx * 0.0068;
+    }
+  }
+
+  private handleTouchLookEnd(e: PointerEvent): void {
+    if (e.pointerId === this.lookPointerId) {
+      this.lookPointerId = null;
+    }
+  }
+
   private handleResize(): void {
     if (!this.hostEl || !this.canvas || !this.ctx) return;
     const rect = this.hostEl.getBoundingClientRect();
@@ -658,6 +713,80 @@ export class SamuraiGameEngine {
     this.heldKeys.clear();
     this.justPressedKeys.clear();
     this.isDraggingLook = false;
+    this.lookPointerId = null;
+    this.touchMoveX = 0;
+    this.touchMoveY = 0;
+    this.touchTurnRate = 0;
+  }
+
+  // --- Mobile & Tablet Virtual Controller API ---
+
+  public setOrientationBlocked(blocked: boolean): void {
+    if (this.orientationBlocked === blocked) return;
+    this.orientationBlocked = blocked;
+    if (blocked) {
+      this.clearAllInputs();
+    }
+  }
+
+  public setTouchMove(x: number, y: number): void {
+    this.touchMoveX = Math.max(-1, Math.min(1, x));
+    this.touchMoveY = Math.max(-1, Math.min(1, y));
+  }
+
+  public setTouchTurnRate(rate: number): void {
+    this.touchTurnRate = Math.max(-1.5, Math.min(1.5, rate));
+  }
+
+  public rotateCameraBy(deltaRad: number): void {
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
+    this.playerAngle += deltaRad;
+  }
+
+  public triggerAttack(): void {
+    this.ambientAudio.unlock(this.audio.getContext());
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
+    this.attackBufferTimer = 0.16;
+  }
+
+  public triggerSkill(): void {
+    this.ambientAudio.unlock(this.audio.getContext());
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
+    this.skillBufferTimer = 0.16;
+  }
+
+  public triggerBurst(): void {
+    this.ambientAudio.unlock(this.audio.getContext());
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
+    this.tryElementalBurst();
+  }
+
+  public triggerDashOrJump(): void {
+    this.ambientAudio.unlock(this.audio.getContext());
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
+    if (this.viewMode === 'isometric') {
+      const groundZNow = this.getGroundElevationAt(this.playerX, this.playerY);
+      if (this.playerZ <= groundZNow + 0.08 && this.plungeAirTimer <= 0) {
+        this.playerVz = 7.4;
+        this.audio.playDash();
+      } else {
+        this.dashBufferTimer = 0.14;
+      }
+    } else {
+      this.dashBufferTimer = 0.14;
+    }
+  }
+
+  public triggerDash(): void {
+    this.ambientAudio.unlock(this.audio.getContext());
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
+    this.dashBufferTimer = 0.14;
+  }
+
+  public triggerInteract(): void {
+    this.ambientAudio.unlock(this.audio.getContext());
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
+    this.tryInteract();
   }
 
   private setPhase(next: GamePhase): void {
@@ -1021,20 +1150,48 @@ export class SamuraiGameEngine {
   }
 
   public cycleWeather(): void {
+    // Explicitly cycling weather always ensures weatherEffects is enabled so visuals & audio work immediately
+    if (!this.settings.weatherEffects) {
+      this.settings = { ...this.settings, weatherEffects: true };
+      saveSettings(this.settings);
+    }
+    this.audio.unlock();
+    this.ambientAudio.unlock(this.audio.getContext());
+
     const next = cycleNextWeather(this.weatherState.current);
     this.weatherState.current = next;
-    this.weatherState.intensity = next === 'clear' ? 0 : 0.95;
+    this.weatherState.intensity = next === 'clear' ? 0 : 0.96;
     this.weatherState.timer = 45;
+    if (next === 'rain') {
+      // Immediate subtle storm arrival lightning pulse & thunder roll
+      this.weatherState.lightningFlash = 0.78;
+    } else {
+      this.weatherState.lightningFlash = 0;
+    }
+    if (next === 'snow') {
+      // Immediate visible frost/snow dusting that deepens further as snowfall continues
+      this.seasonState.snowBuildup = Math.max(this.seasonState.snowBuildup, 0.28);
+    } else if (this.seasonState.current !== 'winter') {
+      this.seasonState.snowBuildup = 0;
+    }
     const wm = getWeatherModifiers(next, 1);
     this.reactionBanner = {
       text: `WEATHER: ${wm.label.toUpperCase()}`,
       color: next === 'snow' ? '#bae6fd' : next === 'rain' ? '#60a5fa' : next === 'fog' ? '#cbd5e1' : '#f5d27a',
       timer: 1.5,
     };
+    this.terminal.invalidateAll();
     this.emitHud();
   }
 
   public cycleSeason(): void {
+    if (!this.settings.weatherEffects) {
+      this.settings = { ...this.settings, weatherEffects: true };
+      saveSettings(this.settings);
+    }
+    this.audio.unlock();
+    this.ambientAudio.unlock(this.audio.getContext());
+
     const next = cycleNextSeason(this.seasonState.current);
     this.seasonState.current = next;
     this.seasonState.progress = 0;
@@ -1042,21 +1199,25 @@ export class SamuraiGameEngine {
       this.seasonState.snowBuildup = Math.max(this.seasonState.snowBuildup, 0.68);
       this.weatherState.current = 'snow';
       this.weatherState.intensity = 0.92;
+      this.weatherState.lightningFlash = 0;
       this.weatherState.timer = 45;
     } else if (next === 'spring') {
       this.seasonState.snowBuildup = Math.min(this.seasonState.snowBuildup, 0.08);
       this.weatherState.current = 'clear';
       this.weatherState.intensity = 0;
+      this.weatherState.lightningFlash = 0;
       this.weatherState.timer = 45;
     } else if (next === 'summer') {
       this.seasonState.snowBuildup = 0;
       this.weatherState.current = 'clear';
       this.weatherState.intensity = 0;
+      this.weatherState.lightningFlash = 0;
       this.weatherState.timer = 45;
     } else if (next === 'autumn') {
       this.seasonState.snowBuildup = 0;
       this.weatherState.current = 'fog';
-      this.weatherState.intensity = 0.65;
+      this.weatherState.intensity = 0.85;
+      this.weatherState.lightningFlash = 0;
       this.weatherState.timer = 45;
     }
     const sc = getSeasonConfig(next);
@@ -1465,7 +1626,12 @@ export class SamuraiGameEngine {
 
     if (this.phase === 'title') {
       this.updateTitleBackdrop(dt);
-    } else if (this.phase === 'playing' && !this.worldMapOpen && !this.armoryOpen) {
+    } else if (
+      this.phase === 'playing' &&
+      !this.worldMapOpen &&
+      !this.armoryOpen &&
+      !this.orientationBlocked
+    ) {
       const FIXED_STEP = 1 / 60;
       this.simAccumulator = Math.min(this.simAccumulator + dt, 0.1);
       while (this.simAccumulator >= FIXED_STEP) {
@@ -1497,6 +1663,7 @@ export class SamuraiGameEngine {
     this.timeOfDay = 0.72 + Math.sin(this.elapsedSec * 0.06) * 0.03;
     this.updateParticles(dt);
     this.spawnAmbientWeather(dt, 0, this.titleCamX, this.titleCamY);
+    this.spawnMonumentInteriorGlow(dt, this.titleCamX, this.titleCamY);
     this.ambientAudio.update(
       dt,
       this.settings.weatherEffects ? this.weatherState.current : 'clear',
@@ -1632,6 +1799,7 @@ export class SamuraiGameEngine {
 
     const { biome } = this.world.getBiomeAndVariant(this.playerX, this.playerY);
     this.spawnAmbientWeather(dt, biome, this.playerX, this.playerY);
+    this.spawnMonumentInteriorGlow(dt, this.playerX, this.playerY);
     this.ambientAudio.update(
       dt,
       this.settings.weatherEffects ? this.weatherState.current : 'clear',
@@ -1717,15 +1885,18 @@ export class SamuraiGameEngine {
     let fwdX = Math.cos(this.playerAngle);
     let fwdY = Math.sin(this.playerAngle);
 
+    let inputMag = 1;
     if (this.viewMode === 'isometric') {
-      // Screen-aligned isometric WASD / Arrow movement mapped onto orthogonal world axes
-      let screenRight = 0;
-      let screenDown = 0;
+      // Screen-aligned isometric WASD / Arrow / Virtual Stick movement mapped onto orthogonal world axes
+      let screenRight = this.touchMoveX;
+      let screenDown = this.touchMoveY;
       if (this.heldKeys.has('KeyD') || this.heldKeys.has('ArrowRight')) screenRight += 1;
       if (this.heldKeys.has('KeyA') || this.heldKeys.has('ArrowLeft')) screenRight -= 1;
       if (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown')) screenDown += 1;
       if (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp')) screenDown -= 1;
 
+      const rawMag = Math.hypot(screenRight, screenDown);
+      inputMag = Math.min(1, rawMag);
       const isoDir = isometricDirectionalInput(screenRight, screenDown);
       ix = isoDir.dx;
       iy = isoDir.dy;
@@ -1740,24 +1911,29 @@ export class SamuraiGameEngine {
         fwdY = Math.sin(this.playerAngle);
       }
     } else {
-      // First-person Wolfenstein 3D Yaw Rotation (ArrowLeft / ArrowRight)
+      // First-person Wolfenstein 3D Yaw Rotation (ArrowLeft / ArrowRight / Virtual Turn)
       const turnSpeed = 2.45;
       if (this.heldKeys.has('ArrowLeft')) this.playerAngle -= turnSpeed * dt;
       if (this.heldKeys.has('ArrowRight')) this.playerAngle += turnSpeed * dt;
+      if (Math.abs(this.touchTurnRate) > 0.01) {
+        this.playerAngle += this.touchTurnRate * turnSpeed * dt;
+      }
 
       fwdX = Math.cos(this.playerAngle);
       fwdY = Math.sin(this.playerAngle);
       const rightX = -fwdY;
       const rightY = fwdX;
 
-      // First-person movement (W/S or Up/Down forward-back, A/D strafe left-right)
-      let moveFwd = 0;
-      let moveStrafe = 0;
+      // First-person movement (W/S or Up/Down or Left Stick Y forward-back, A/D or Left Stick X strafe)
+      let moveFwd = -this.touchMoveY;
+      let moveStrafe = this.touchMoveX;
       if (this.heldKeys.has('KeyW') || this.heldKeys.has('ArrowUp')) moveFwd += 1;
       if (this.heldKeys.has('KeyS') || this.heldKeys.has('ArrowDown')) moveFwd -= 1;
       if (this.heldKeys.has('KeyD')) moveStrafe += 1;
       if (this.heldKeys.has('KeyA')) moveStrafe -= 1;
 
+      const rawMag = Math.hypot(moveFwd, moveStrafe);
+      inputMag = Math.min(1, rawMag);
       ix = fwdX * moveFwd + rightX * moveStrafe;
       iy = fwdY * moveFwd + rightY * moveStrafe;
       iLen = Math.hypot(ix, iy);
@@ -1820,7 +1996,7 @@ export class SamuraiGameEngine {
       if (iLen > 0.001) {
         // Wading through waist-deep river current + seasonal snowdrifts/weather affect movement speed
         const waterDrag = inWater ? 0.56 : 1.0;
-        const moveSpeed = 6.8 * stanceCfg.speedBonus * waterDrag * seasonalSpeed;
+        const moveSpeed = 6.8 * stanceCfg.speedBonus * waterDrag * seasonalSpeed * Math.max(0.25, inputMag);
         const moved = this.movePlayerWithCollision(ix * moveSpeed * dt, iy * moveSpeed * dt);
         this.walkDistance += moved;
         this.footstepAccum += moved;
@@ -2896,6 +3072,7 @@ export class SamuraiGameEngine {
     // Clear any enemies/crocodiles inside the peaceful monument sanctuary
     this.enemies = this.enemies.filter((e) => !this.world.isInMonumentSanctuary(e.x, e.y, 3.0));
     this.crocodiles = this.crocodiles.filter((c) => !this.world.isInMonumentSanctuary(c.x, c.y, 3.0));
+    this.seedMonumentInteriorGlow(mon, 22);
     this.checkInteractables();
     this.emitHud();
   }
@@ -3196,7 +3373,9 @@ export class SamuraiGameEngine {
     z = 0.78,
     vz = -0.35,
     gravity = 0,
-    drag = 0
+    drag = 0,
+    isGlow = false,
+    initialAge = 0
   ): void {
     const idx = this.particleCursor;
     this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
@@ -3209,12 +3388,70 @@ export class SamuraiGameEngine {
     this.pVz[idx] = vz;
     this.pGravity[idx] = gravity;
     this.pDrag[idx] = drag;
-    this.pAge[idx] = 0;
+    this.pAge[idx] = initialAge;
     this.pLife[idx] = life;
     this.pChar[idx] = charCode;
     this.pR[idx] = r;
     this.pG[idx] = g;
     this.pB[idx] = b;
+    this.pGlow[idx] = isGlow ? 1 : 0;
+  }
+
+  private seedMonumentInteriorGlow(monument: MonumentPoint, count = 18): void {
+    for (let i = 0; i < count; i++) {
+      const m = sampleMonumentInteriorGlowMote(monument);
+      const preAge = Math.random() * m.life * 0.78;
+      this.spawnParticle(
+        m.x,
+        m.y,
+        m.vx,
+        m.vy,
+        m.life,
+        m.charCode,
+        m.r,
+        m.g,
+        m.b,
+        Math.min(2.05, m.z + m.vz * preAge * 0.45),
+        m.vz,
+        0,
+        0.15,
+        true,
+        preAge
+      );
+    }
+  }
+
+  private spawnMonumentInteriorGlow(dt: number, centerX: number, centerY: number): void {
+    this.monumentGlowTimer += dt;
+    if (this.monumentGlowTimer < 0.11) return;
+    this.monumentGlowTimer = 0;
+
+    for (let i = 0; i < this.world.monuments.length; i++) {
+      const mon = this.world.monuments[i];
+      const dist = Math.hypot(mon.x + 0.5 - centerX, mon.y + 0.5 - centerY);
+      if (dist > 26) continue;
+      const inside = isPointInsideMonumentInterior(centerX, centerY, mon);
+      const count = inside ? 2 : 1;
+      for (let k = 0; k < count; k++) {
+        const m = sampleMonumentInteriorGlowMote(mon);
+        this.spawnParticle(
+          m.x,
+          m.y,
+          m.vx,
+          m.vy,
+          m.life,
+          m.charCode,
+          m.r,
+          m.g,
+          m.b,
+          m.z,
+          m.vz,
+          0,
+          0.15,
+          true
+        );
+      }
+    }
   }
 
   private updateParticles(dt: number): void {
@@ -3227,6 +3464,7 @@ export class SamuraiGameEngine {
       this.pAge[i] += dt;
       if (this.pAge[i] >= this.pLife[i]) {
         this.pActive[i] = 0;
+        this.pGlow[i] = 0;
         continue;
       }
       const drag = this.pDrag[i];
@@ -3239,6 +3477,16 @@ export class SamuraiGameEngine {
       this.pX[i] += this.pVx[i] * dt;
       this.pY[i] += this.pVy[i] * dt;
       this.pZ[i] += this.pVz[i] * dt;
+
+      if (this.pGlow[i] === 1) {
+        // Gentle floating shimmer drift for sacred monument interior dust motes
+        this.pX[i] += Math.sin(this.elapsedSec * 1.35 + i * 1.7) * 0.14 * dt;
+        this.pY[i] += Math.cos(this.elapsedSec * 1.15 + i * 2.3) * 0.14 * dt;
+        if (this.pZ[i] > 2.15) {
+          this.pZ[i] = 2.15;
+          this.pVz[i] *= 0.4;
+        }
+      }
 
       // Soft ground bounce for falling burst shards & blood droplets
       if (this.pGravity[i] > 0 && this.pZ[i] < 0.05) {
@@ -3333,6 +3581,16 @@ export class SamuraiGameEngine {
       camY + 24,
       this.visibleLightsScratch
     );
+
+    // Subtle breathing sacred light emission inside nearby monument interiors (contrasts with darker outdoors)
+    for (let mi = 0; mi < this.world.monuments.length; mi++) {
+      const mon = this.world.monuments[mi];
+      if (Math.hypot(mon.x + 0.5 - camX, mon.y + 0.5 - camY) > 28) continue;
+      const monLights = buildMonumentInteriorGlowLights(mon, this.elapsedSec);
+      for (let li = 0; li < monLights.length; li++) {
+        this.visibleLightsScratch.push(monLights[li]);
+      }
+    }
 
     if (this.phase !== 'title') {
       const stCfg = STANCES[this.stance];
@@ -3453,6 +3711,7 @@ export class SamuraiGameEngine {
           r: this.pR,
           g: this.pG,
           b: this.pB,
+          glow: this.pGlow,
           count: MAX_PARTICLES,
         }
       );
@@ -3515,7 +3774,8 @@ export class SamuraiGameEngine {
         MAX_PARTICLES,
         this.phase === 'title' ? [] : this.crocodiles,
         this.pZ,
-        this.battleDecals
+        this.battleDecals,
+        this.pGlow
       );
 
       this.terminal.flushToCanvas(

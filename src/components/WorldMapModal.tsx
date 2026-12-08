@@ -393,33 +393,33 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-4"
+      className="fixed inset-0 z-30 flex items-center justify-center safe-inset-modal"
       style={{ backgroundColor: 'rgba(8, 7, 10, 0.84)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Realm Atlas Map"
     >
-      <div className="w-full max-w-[780px] border border-[#4a3e36] bg-[#110f14] text-[#ece4d6] p-5 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[#2e2724] pb-3 mb-4">
-          <div>
-            <h2 className="font-display text-xl font-bold tracking-wide text-[#f6eee0]">
+      <div className="w-full max-w-[780px] border border-[#4a3e36] bg-[#110f14] text-[#ece4d6] p-3.5 sm:p-5 shadow-2xl max-h-[92dvh] overflow-y-auto">
+        <div className="flex items-center justify-between gap-2 border-b border-[#2e2724] pb-2.5 sm:pb-3 mb-3 sm:mb-4">
+          <div className="min-w-0">
+            <h2 className="font-display text-base sm:text-xl font-bold tracking-wide text-[#f6eee0] truncate">
               Map {REALMS[atlasData.realmId].index}/10 · {REALMS[atlasData.realmId].name} — Atlas
             </h2>
-            <p className="text-xs font-terminal text-[#a89a86] tabular-nums mt-0.5">
-              {REALMS[atlasData.realmId].regionTag} · {biomeName} · Position ({playerX}, {playerY}) · {exploredPct}% Charted
+            <p className="text-[11px] sm:text-xs font-terminal text-[#a89a86] tabular-nums mt-0.5 truncate">
+              {REALMS[atlasData.realmId].regionTag} · {biomeName} · ({playerX}, {playerY}) · {exploredPct}% Charted
             </p>
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 bg-[#c84b44] hover:bg-[#dc5850] text-xs font-semibold text-[#fff8ef] cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[40px] px-4 py-1.5 bg-[#c84b44] hover:bg-[#dc5850] text-xs font-semibold text-[#fff8ef] cursor-pointer whitespace-nowrap shrink-0"
           >
             Close [Tab]
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-[minmax(0,460px)_1fr] gap-5 items-start">
+        <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,280px)_1fr] md:grid-cols-[minmax(0,460px)_1fr] gap-4 md:gap-5 items-start">
           {/* Crisp Visual Cartographic Canvas (Matching Minimap Style) */}
           <div className="relative bg-[#09080b] border border-[#3a312b] p-2">
             <div className="relative border border-[#2b2420] overflow-hidden leading-none">

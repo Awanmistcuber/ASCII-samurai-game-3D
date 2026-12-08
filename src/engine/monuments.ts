@@ -1,5 +1,5 @@
 import { REALMS, RealmId } from './realms';
-import { TileType } from './types';
+import { LightSource, TileType } from './types';
 
 export type MonumentCountry = 'Japan' | 'India';
 
@@ -2471,3 +2471,134 @@ export function sample3DMonumentCell(
 
   return null;
 }
+
+/**
+ * Computes each monument's signature warm sacred interior glow color by blending
+ * ancient golden sanctum radiance with the monument's architectural accent tint.
+ */
+export function computeMonumentSacredGlowColor(monument: MonumentPoint): [number, number, number] {
+  const [ar, ag, ab] = monument.accentRgb;
+  const r = Math.min(255, Math.round(255 * 0.56 + ar * 0.44));
+  const g = Math.min(255, Math.round(224 * 0.56 + ag * 0.44));
+  const b = Math.min(255, Math.round(146 * 0.56 + ab * 0.44));
+  return [r, g, b];
+}
+
+/**
+ * Emits subtle breathing sacred point lights inside a monument's interior hall
+ * (central sanctum core, 4 inner colonnade alcoves, and 4 cardinal archway thresholds)
+ * so both 3D First-Person and 2.5D Isometric interiors glow warmly against darker outdoors.
+ */
+export function buildMonumentInteriorGlowLights(
+  monument: MonumentPoint,
+  elapsedSec: number
+): LightSource[] {
+  const [gr, gg, gb] = computeMonumentSacredGlowColor(monument);
+  const cx = monument.x + 0.5;
+  const cy = monument.y + 0.5;
+  const rIn = monument.interiorRadius;
+  const phaseOffset = (monument.x * 0.37 + monument.y * 0.61) % (Math.PI * 2);
+  const coreBreath = 0.90 + 0.12 * Math.sin(elapsedSec * 1.65 + phaseOffset);
+  const alcoveBreath = 0.88 + 0.10 * Math.sin(elapsedSec * 2.1 + phaseOffset + 1.4);
+
+  const lights: LightSource[] = [
+    // Radiant central sanctum light (warm ancient shrine glow)
+    {
+      x: cx,
+      y: cy,
+      radius: rIn + 5.8,
+      r: gr,
+      g: gg,
+      b: gb,
+      intensity: 1.48 * coreBreath,
+      flicker: 0.06,
+    },
+  ];
+
+  // Four inner colonnade sanctuary glow pools
+  const alcoveOffset = Math.max(2.2, rIn - 2.1);
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      lights.push({
+        x: cx + sx * alcoveOffset,
+        y: cy + sy * alcoveOffset,
+        radius: 6.4,
+        r: Math.min(255, Math.round(gr * 0.96 + 10)),
+        g: Math.min(255, Math.round(gg * 0.92 + 8)),
+        b: Math.min(255, Math.round(gb * 0.88)),
+        intensity: 0.72 * alcoveBreath,
+        flicker: 0.08,
+      });
+    }
+  }
+
+  // Subtle warm light spilling gently through the 4 cardinal entrance archways
+  const archOffsets: ReadonlyArray<[number, number]> = [
+    [0, -rIn],
+    [0, rIn],
+    [-rIn, 0],
+    [rIn, 0],
+  ];
+  for (const [ox, oy] of archOffsets) {
+    lights.push({
+      x: cx + ox,
+      y: cy + oy,
+      radius: 4.8,
+      r: gr,
+      g: gg,
+      b: gb,
+      intensity: 0.54 * coreBreath,
+      flicker: 0.05,
+    });
+  }
+
+  return lights;
+}
+
+export interface MonumentGlowMoteSample {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  charCode: number;
+  r: number;
+  g: number;
+  b: number;
+}
+
+const SACRED_GLOW_GLYPHS = [42, 43, 46, 111, 58] as const; // '*', '+', '.', 'o', ':'
+
+/**
+ * Samples a gently rising luminous sacred dust/incense glow mote strictly inside
+ * a monument's enclosed interior hall for both 3D and 2.5D renderers.
+ */
+export function sampleMonumentInteriorGlowMote(
+  monument: MonumentPoint,
+  rng: () => number = Math.random
+): MonumentGlowMoteSample {
+  const span = Math.max(1.4, monument.interiorRadius - 0.85);
+  // Softly concentrate motes toward the sacred centerpiece while filling the entire hall
+  const radialBias = rng() < 0.45 ? 0.58 : 1.0;
+  const rx = (rng() * 2 - 1) * span * radialBias;
+  const ry = (rng() * 2 - 1) * span * radialBias;
+  const [gr, gg, gb] = computeMonumentSacredGlowColor(monument);
+  const brightMix = 0.78 + rng() * 0.22;
+
+  return {
+    x: monument.x + 0.5 + rx,
+    y: monument.y + 0.5 + ry,
+    z: 0.16 + rng() * 1.15,
+    vx: (rng() - 0.5) * 0.14,
+    vy: (rng() - 0.5) * 0.14,
+    vz: 0.16 + rng() * 0.18,
+    life: 2.8 + rng() * 2.0,
+    charCode: SACRED_GLOW_GLYPHS[Math.floor(rng() * SACRED_GLOW_GLYPHS.length)],
+    r: Math.min(255, Math.round(gr * brightMix + 28 * (1 - brightMix))),
+    g: Math.min(255, Math.round(gg * brightMix + 24 * (1 - brightMix))),
+    b: Math.min(255, Math.round(gb * brightMix + 20 * (1 - brightMix))),
+  };
+}
+

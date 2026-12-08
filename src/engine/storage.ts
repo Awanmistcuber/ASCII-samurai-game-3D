@@ -177,6 +177,10 @@ export function loadSettings(store: KeyValueStore | null = getDefaultStore()): G
         parsed.fontScale && ['compact', 'standard', 'large'].includes(parsed.fontScale)
           ? parsed.fontScale
           : DEFAULT_SETTINGS.fontScale,
+      touchControls:
+        parsed.touchControls && ['auto', 'on', 'off'].includes(parsed.touchControls)
+          ? parsed.touchControls
+          : DEFAULT_SETTINGS.touchControls,
       muted: typeof parsed.muted === 'boolean' ? parsed.muted : DEFAULT_SETTINGS.muted,
       volume:
         typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)

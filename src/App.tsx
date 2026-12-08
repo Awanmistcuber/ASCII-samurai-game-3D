@@ -3,7 +3,9 @@ import { ArmoryModal } from './components/ArmoryModal';
 import { GameOverModal } from './components/GameOverModal';
 import { HudOverlay } from './components/HudOverlay';
 import { PauseSettingsModal } from './components/PauseSettingsModal';
+import { RotateDeviceOverlay } from './components/RotateDeviceOverlay';
 import { TitleOverlay } from './components/TitleOverlay';
+import { TouchControllerOverlay } from './components/TouchControllerOverlay';
 import { WorldMapModal } from './components/WorldMapModal';
 import { SamuraiGameEngine } from './engine/gameEngine';
 import { RealmId, SwordId } from './engine/realms';
@@ -22,6 +24,10 @@ import {
   SaveSlotSummary,
 } from './engine/types';
 import { TOTAL_WORLD_TILES } from './engine/world';
+import {
+  resolveTouchControlsEnabled,
+  useViewportDevice,
+} from './hooks/useViewportDevice';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
@@ -111,6 +117,9 @@ export default function App() {
     listSaveSlots(SamuraiGameEngine.getBiomeForSeed)
   );
 
+  const device = useViewportDevice();
+  const touchControlsActive = resolveTouchControlsEnabled(settings.touchControls, device);
+
   const refreshSlots = useCallback(() => {
     setSaveSlots(listSaveSlots(SamuraiGameEngine.getBiomeForSeed));
   }, []);
@@ -132,6 +141,11 @@ export default function App() {
       engineRef.current = null;
     };
   }, [refreshSlots]);
+
+  // Freeze active combat simulation safely whenever a phone is held in portrait orientation
+  useEffect(() => {
+    engineRef.current?.setOrientationBlocked(device.needsLandscapeRotation);
+  }, [device.needsLandscapeRotation]);
 
   const latestSave = saveSlots
     .filter((s) => s.exists)
@@ -213,10 +227,12 @@ export default function App() {
 
   const handleCycleWeather = useCallback(() => {
     engineRef.current?.cycleWeather();
+    if (engineRef.current) setSettings({ ...engineRef.current.settings });
   }, []);
 
   const handleCycleSeason = useCallback(() => {
     engineRef.current?.cycleSeason();
+    if (engineRef.current) setSettings({ ...engineRef.current.settings });
   }, []);
 
   const handleSelectSword = useCallback((swordId: SwordId) => {
@@ -265,8 +281,42 @@ export default function App() {
     engineRef.current?.returnToTitle();
   }, [refreshSlots]);
 
+  // Mobile & Tablet virtual controller callbacks
+  const handleTouchMove = useCallback((x: number, y: number) => {
+    engineRef.current?.setTouchMove(x, y);
+  }, []);
+
+  const handleTouchTurnRate = useCallback((rate: number) => {
+    engineRef.current?.setTouchTurnRate(rate);
+  }, []);
+
+  const handleTouchAttack = useCallback(() => {
+    engineRef.current?.triggerAttack();
+  }, []);
+
+  const handleTouchSkill = useCallback(() => {
+    engineRef.current?.triggerSkill();
+  }, []);
+
+  const handleTouchBurst = useCallback(() => {
+    engineRef.current?.triggerBurst();
+  }, []);
+
+  const handleTouchDashOrJump = useCallback(() => {
+    engineRef.current?.triggerDashOrJump();
+  }, []);
+
+  const handleTouchInteract = useCallback(() => {
+    engineRef.current?.triggerInteract();
+  }, []);
+
+  const handleToggleTouchControls = useCallback(() => {
+    const nextMode = touchControlsActive ? 'off' : 'on';
+    handleUpdateSettings({ touchControls: nextMode });
+  }, [handleUpdateSettings, touchControlsActive]);
+
   return (
-    <main className="relative w-screen h-screen overflow-hidden bg-[#0b0a0d]">
+    <main className="relative w-screen h-dvh overflow-hidden bg-[#0b0a0d] touch-none">
       {/* Post-processing SVG Bloom Filter: extracts bright highlights via gamma threshold & screens dual-radius atmospheric halo over crisp ASCII */}
       <svg
         aria-hidden="true"
@@ -338,6 +388,8 @@ export default function App() {
           hasContinue={Boolean(latestSave)}
           latestSave={latestSave}
           bestScore={hud.bestScore}
+          touchControlsActive={touchControlsActive}
+          isCompactLandscape={device.isCompactLandscape}
           onStartNew={() => handleStartNew()}
           onContinue={handleContinue}
           onOpenSettings={() => {
@@ -351,6 +403,8 @@ export default function App() {
       {hud.phase === 'playing' && (
         <HudOverlay
           hud={hud}
+          touchControlsActive={touchControlsActive}
+          isCompactLandscape={device.isCompactLandscape}
           onSelectStance={handleSelectStance}
           onToggleMute={handleToggleMute}
           onToggleMap={handleToggleMap}
@@ -365,8 +419,36 @@ export default function App() {
           onTriggerPlunge={handleTriggerPlunge}
           onToggleViewMode={handleToggleViewMode}
           onTogglePause={handleTogglePause}
+          onInteract={handleTouchInteract}
+          onToggleTouchControls={handleToggleTouchControls}
         />
       )}
+
+      {/* Dual-Thumb Virtual Controller Overlay (Mobile & Tablet Touch Gameplay) */}
+      {hud.phase === 'playing' &&
+        touchControlsActive &&
+        !hud.worldMapOpen &&
+        !hud.armoryOpen &&
+        !device.needsLandscapeRotation && (
+          <TouchControllerOverlay
+            hud={hud}
+            isCompactLandscape={device.isCompactLandscape}
+            onMoveVector={handleTouchMove}
+            onTurnRate={handleTouchTurnRate}
+            onAttack={handleTouchAttack}
+            onSkill={handleTouchSkill}
+            onBurst={handleTouchBurst}
+            onDashOrJump={handleTouchDashOrJump}
+            onParry={handleTriggerParry}
+            onCyclone={handleTriggerCyclone}
+            onBladeWave={handleTriggerBladeWave}
+            onPlunge={handleTriggerPlunge}
+            onInteract={handleTouchInteract}
+            onSelectStance={handleSelectStance}
+            onCycleSword={handleCycleSword}
+            onToggleShield={handleToggleShield}
+          />
+        )}
 
       {/* Samurai Armory, 10 Realms Campaign & Hidden Quests Modal */}
       {hud.phase === 'playing' && hud.armoryOpen && (
@@ -435,6 +517,9 @@ export default function App() {
           onReturnToTitle={handleReturnToTitle}
         />
       )}
+
+      {/* Mandatory Landscape Orientation Gate on Portrait Mobile Devices */}
+      {device.needsLandscapeRotation && <RotateDeviceOverlay phase={hud.phase} />}
     </main>
   );
 }

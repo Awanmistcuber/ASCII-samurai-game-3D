@@ -77,50 +77,50 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-4"
+      className="fixed inset-0 z-30 flex items-center justify-center safe-inset-modal"
       style={{ backgroundColor: 'rgba(8, 7, 10, 0.88)' }}
       role="dialog"
       aria-modal="true"
       aria-label="Realms Campaign, Armory and Fighting Skills"
     >
-      <div className="w-full max-w-[900px] border border-[#4a3e36] bg-[#110f14] text-[#ece4d6] p-5 shadow-2xl max-h-[90vh] flex flex-col">
+      <div className="w-full max-w-[900px] border border-[#4a3e36] bg-[#110f14] text-[#ece4d6] p-3.5 sm:p-5 shadow-2xl max-h-[92dvh] flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#2e2724] pb-3 mb-3 shrink-0">
-          <div>
-            <h2 className="font-display text-xl font-bold tracking-wide text-[#f6eee0]">
+        <div className="flex items-center justify-between gap-2 border-b border-[#2e2724] pb-2.5 sm:pb-3 mb-2.5 sm:mb-3 shrink-0">
+          <div className="min-w-0">
+            <h2 className="font-display text-base sm:text-xl font-bold tracking-wide text-[#f6eee0] truncate">
               Campaign Realms ({unlockedRealms.length}/10) &amp; Samurai Armory
             </h2>
-            <p className="text-xs font-terminal text-[#a89a86] mt-0.5">
-              Complete each realm&apos;s shrines &amp; battle trials to unlock the next map · Toggle blades [C] &amp; Shield [B]
+            <p className="text-[11px] sm:text-xs font-terminal text-[#a89a86] mt-0.5 truncate">
+              Complete each realm&apos;s shrines &amp; battle trials to unlock the next map
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 bg-[#c84b44] hover:bg-[#dc5850] text-xs font-semibold text-[#fff8ef] cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[40px] px-4 py-1.5 bg-[#c84b44] hover:bg-[#dc5850] text-xs font-semibold text-[#fff8ef] cursor-pointer whitespace-nowrap shrink-0"
           >
             Close [I]
           </button>
         </div>
 
         {/* Clean Tab Bar */}
-        <div className="flex items-center gap-2 mb-4 border-b border-[#2a2320] pb-2.5 shrink-0">
+        <div className="flex items-center gap-2 mb-3 sm:mb-4 border-b border-[#2a2320] pb-2.5 shrink-0 overflow-x-auto">
           <button
             type="button"
             onClick={() => setTab('realms')}
-            className="px-3.5 py-1.5 border text-xs font-terminal font-semibold cursor-pointer"
+            className="min-h-[38px] px-3 sm:px-3.5 py-1.5 border text-xs font-terminal font-semibold cursor-pointer whitespace-nowrap shrink-0"
             style={{
               backgroundColor: tab === 'realms' ? 'rgba(42, 33, 38, 0.96)' : 'rgba(18, 15, 22, 0.8)',
               borderColor: tab === 'realms' ? '#f5d27a' : '#332b27',
               color: tab === 'realms' ? '#f9e9c4' : '#a89a86',
             }}
           >
-            10 Realms Campaign ({unlockedRealms.length}/10)
+            10 Realms ({unlockedRealms.length}/10)
           </button>
           <button
             type="button"
             onClick={() => setTab('armory')}
-            className="px-3.5 py-1.5 border text-xs font-terminal font-semibold cursor-pointer"
+            className="min-h-[38px] px-3 sm:px-3.5 py-1.5 border text-xs font-terminal font-semibold cursor-pointer whitespace-nowrap shrink-0"
             style={{
               backgroundColor: tab === 'armory' ? 'rgba(42, 33, 38, 0.96)' : 'rgba(18, 15, 22, 0.8)',
               borderColor: tab === 'armory' ? '#f5d27a' : '#332b27',
@@ -132,14 +132,14 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
           <button
             type="button"
             onClick={() => setTab('quests')}
-            className="px-3.5 py-1.5 border text-xs font-terminal font-semibold cursor-pointer"
+            className="min-h-[38px] px-3 sm:px-3.5 py-1.5 border text-xs font-terminal font-semibold cursor-pointer whitespace-nowrap shrink-0"
             style={{
               backgroundColor: tab === 'quests' ? 'rgba(42, 33, 38, 0.96)' : 'rgba(18, 15, 22, 0.8)',
               borderColor: tab === 'quests' ? '#f5d27a' : '#332b27',
               color: tab === 'quests' ? '#f9e9c4' : '#a89a86',
             }}
           >
-            Quests ({completedQuests.length}/{HIDDEN_QUESTS.length}) &amp; Fighting Skills
+            Quests ({completedQuests.length}/{HIDDEN_QUESTS.length}) &amp; Skills
           </button>
         </div>
 

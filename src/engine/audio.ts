@@ -21,6 +21,10 @@ export class SamuraiAudioSynth {
     return this.ctx;
   }
 
+  public unlock(): AudioContext | null {
+    return this.ensureContext();
+  }
+
   private ensureContext(): AudioContext | null {
     if (this.muted || this.volume <= 0.001) return null;
     if (typeof window === 'undefined') return null;

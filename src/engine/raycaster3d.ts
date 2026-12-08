@@ -4,6 +4,7 @@ import { getEnemySpriteScale, sampleEnemySpriteCell } from './enemySprites3d';
 import { getAmbientLight } from './lighting';
 import {
   MonumentPoint,
+  computeMonumentSacredGlowColor,
   findMonumentContaining,
   isPointInsideMonumentInterior,
   sample3DMonumentCell,
@@ -259,7 +260,8 @@ export class WolfensteinAsciiRenderer {
     particleCount: number,
     crocodiles: readonly CrocodileEntity[] = [],
     pZ?: Float32Array,
-    battleDecals?: BattleDecalSystem
+    battleDecals?: BattleDecalSystem,
+    pGlow?: Uint8Array
   ): void {
     const cols = terminal.cols;
     const rows = terminal.rows;
@@ -476,15 +478,17 @@ export class WolfensteinAsciiRenderer {
           continue;
         }
 
-        // Sun / Sacred Surya Solar Halo / Spectral Moon
+        // Sun / Sacred Surya Solar Halo / Spectral Moon (veiled/hidden behind heavy storm, snow, or dense fog clouds)
+        const overcastCover = weather !== 'clear' ? Math.min(1, weatherIntensity * 1.15) : 0;
         const sunRow = Math.floor(horizon * (isIndiaSky ? 0.30 : 0.34));
         const sunDist = Math.hypot(dSun * (cols / FOV_RAD) * 0.55, (row - sunRow) * 1.15);
         const sunRad = isIndiaSky || isCelestialSky ? 7.6 : 5.2;
-        if (sunDist < sunRad) {
+        if (sunDist < sunRad && overcastCover < 0.52) {
+          const sunFade = 1 - overcastCover * 1.3;
           const core = sunDist < (isIndiaSky ? 4.2 : 3.4);
-          const sr = isHauntedSky ? 132 : isIndiaSky ? 255 : isNight ? 240 : 255;
-          const sg = isHauntedSky ? 236 : isIndiaSky ? (core ? 242 : 178) : isNight ? 236 : isDuskOrDawn ? 148 : 246;
-          const sb = isHauntedSky ? 214 : isIndiaSky ? (core ? 132 : 52) : isNight ? 214 : isDuskOrDawn ? 98 : 196;
+          const sr = (isHauntedSky ? 132 : isIndiaSky ? 255 : isNight ? 240 : 255) * sunFade;
+          const sg = (isHauntedSky ? 236 : isIndiaSky ? (core ? 242 : 178) : isNight ? 236 : isDuskOrDawn ? 148 : 246) * sunFade;
+          const sb = (isHauntedSky ? 214 : isIndiaSky ? (core ? 132 : 52) : isNight ? 214 : isDuskOrDawn ? 98 : 196) * sunFade;
           terminal.setCell(
             col,
             row,
@@ -500,7 +504,7 @@ export class WolfensteinAsciiRenderer {
           continue;
         }
 
-        // Gradient micro-ASCII sky with drifting clouds & stars
+        // Gradient micro-ASCII sky with drifting clouds, storm decks & stars
         let r = skyTopR + (skyHorizR - skyTopR) * skyT * skyT;
         let g = skyTopG + (skyHorizG - skyTopG) * skyT * skyT;
         let b = skyTopB + (skyHorizB - skyTopB) * skyT * skyT;
@@ -509,20 +513,47 @@ export class WolfensteinAsciiRenderer {
         let fg = g + 18;
         let fb = b + 22;
 
-        // Soft animated cloud wisps in upper sky
+        // Soft animated cloud wisps (expand into rolling dark storm / snow / fog overcast decks during bad weather)
+        const cloudSpeed = weather === 'rain' ? 0.24 : weather === 'snow' ? 0.14 : 0.06;
         const cloudNoise =
-          Math.sin(rayAngle * 4.5 + tSec * 0.06 + row * 0.22) *
-          Math.cos(rayAngle * 9.2 - tSec * 0.04 + row * 0.14);
-        if (skyT > 0.18 && skyT < 0.72 && cloudNoise > 0.52) {
-          ch = cloudNoise > 0.72 ? 61 : 126; // '=' or '~'
-          fr = Math.min(255, r + (isDuskOrDawn ? 85 : 58));
-          fg = Math.min(255, g + (isDuskOrDawn ? 48 : 54));
-          fb = Math.min(255, b + (isDuskOrDawn ? 46 : 62));
-          r += 16;
-          g += 12;
-          b += 16;
-        } else if ((isNight || isDuskOrDawn) && skyT < 0.55) {
-          // Crisp starfield twinkling
+          Math.sin(rayAngle * 4.5 + tSec * cloudSpeed + row * 0.22) *
+          Math.cos(rayAngle * 9.2 - tSec * cloudSpeed * 0.7 + row * 0.14);
+        const cloudThreshold = 0.52 - overcastCover * 0.78;
+        if (skyT > (overcastCover > 0.35 ? 0.02 : 0.18) && skyT < (overcastCover > 0.35 ? 0.96 : 0.72) && cloudNoise > cloudThreshold) {
+          const denseCloud = cloudNoise > cloudThreshold + 0.28;
+          ch = denseCloud ? (weather === 'rain' ? 35 : 61) : 126; // '#' '=' or '~'
+          if (weather === 'rain' && overcastCover > 0.25) {
+            // Brooding slate-indigo storm clouds illuminated by lightning flashes
+            r = Math.min(255, r * 0.65 + 24 + lightningFlash * 95);
+            g = Math.min(255, g * 0.68 + 32 + lightningFlash * 102);
+            b = Math.min(255, b * 0.76 + 46 + lightningFlash * 118);
+            fr = Math.min(255, r + 34 + lightningFlash * 60);
+            fg = Math.min(255, g + 42 + lightningFlash * 65);
+            fb = Math.min(255, b + 58 + lightningFlash * 72);
+          } else if (weather === 'snow' && overcastCover > 0.25) {
+            r = Math.min(255, r * 0.55 + 88);
+            g = Math.min(255, g * 0.55 + 102);
+            b = Math.min(255, b * 0.55 + 122);
+            fr = Math.min(255, r + 52);
+            fg = Math.min(255, g + 56);
+            fb = Math.min(255, b + 64);
+          } else if (weather === 'fog' && overcastCover > 0.25) {
+            r = Math.min(255, r * 0.45 + 78);
+            g = Math.min(255, g * 0.45 + 88);
+            b = Math.min(255, b * 0.45 + 96);
+            fr = Math.min(255, r + 42);
+            fg = Math.min(255, g + 46);
+            fb = Math.min(255, b + 50);
+          } else {
+            fr = Math.min(255, r + (isDuskOrDawn ? 85 : 58));
+            fg = Math.min(255, g + (isDuskOrDawn ? 48 : 54));
+            fb = Math.min(255, b + (isDuskOrDawn ? 46 : 62));
+            r += 16;
+            g += 12;
+            b += 16;
+          }
+        } else if (overcastCover < 0.35 && (isNight || isDuskOrDawn) && skyT < 0.55) {
+          // Crisp starfield twinkling (hidden under storm/fog overcast)
           const starHash = ((Math.floor((rayAngle + 4) * 58) * 73856093) ^ (row * 19349663)) >>> 0;
           if ((starHash & 255) === 17) {
             ch = (starHash & 512) ? 42 : 46; // '*' or '.'
@@ -587,9 +618,11 @@ export class WolfensteinAsciiRenderer {
           tile === TileType.MonumentArch;
         let floorEmissive = false;
         let floorBoldInit = 0;
+        let floorMon: MonumentPoint | null = null;
 
         if (isMonumentInteriorTile) {
           const mon = findMonumentContaining(wx + 0.5, wy + 0.5, world.monuments, 2);
+          floorMon = mon;
           if (mon) {
             const mf = sampleMonumentFloorCell(
               mon.architecture,
@@ -905,6 +938,18 @@ export class WolfensteinAsciiRenderer {
           lb = Math.max(1.05, lb);
         }
 
+        // Subtle warm ancient sanctuary floor radiance contrasting with darker outdoors
+        if (isMonumentInteriorTile && floorMon) {
+          const dMon = Math.hypot(wx + fx - (floorMon.x + 0.5), wy + fy - (floorMon.y + 0.5));
+          const radGlow = Math.max(0, 1 - dMon / (floorMon.interiorRadius + 1.6));
+          const breath = 0.90 + 0.10 * Math.sin(tSec * 1.65 + floorMon.x * 0.4);
+          const [gr, gg, gb] = computeMonumentSacredGlowColor(floorMon);
+          const strength = (0.16 + radGlow * radGlow * 0.36) * breath;
+          lr = Math.min(1.65, lr + (gr / 255) * strength);
+          lg = Math.min(1.65, lg + (gg / 255) * strength);
+          lb = Math.min(1.55, lb + (gb / 255) * strength * 0.86);
+        }
+
         const outFr = fr * lr * fogFactor + fogR * (1 - fogFactor);
         const outFg = fg * lg * fogFactor + fogG * (1 - fogFactor);
         const outFb = fb * lb * fogFactor + fogB * (1 - fogFactor);
@@ -973,9 +1018,19 @@ export class WolfensteinAsciiRenderer {
             nearCeilingMon.accentRgb,
             tSec
           );
-          const litR = cs.emissive ? 1.12 : Math.max(0.76, ambient.r + 0.24);
-          const litG = cs.emissive ? 1.10 : Math.max(0.74, ambient.g + 0.22);
-          const litB = cs.emissive ? 1.06 : Math.max(0.70, ambient.b + 0.20);
+          const [cGr, cGg, cGb] = computeMonumentSacredGlowColor(nearCeilingMon);
+          const ceilDistCenter = Math.hypot(
+            wx + fx - (nearCeilingMon.x + 0.5),
+            wy + fy - (nearCeilingMon.y + 0.5)
+          );
+          const oculusGlow =
+            Math.max(0, 1 - ceilDistCenter / (nearCeilingMon.interiorRadius + 0.8)) *
+            (0.90 + 0.10 * Math.sin(tSec * 1.65 + nearCeilingMon.x * 0.4));
+          const vaultBoost = 0.14 + oculusGlow * oculusGlow * 0.42;
+
+          const litR = (cs.emissive ? 1.18 : Math.max(0.76, ambient.r + 0.24)) + (cGr / 255) * vaultBoost;
+          const litG = (cs.emissive ? 1.15 : Math.max(0.74, ambient.g + 0.22)) + (cGg / 255) * vaultBoost;
+          const litB = (cs.emissive ? 1.08 : Math.max(0.70, ambient.b + 0.20)) + (cGb / 255) * vaultBoost * 0.88;
 
           const outFr = cs.r * litR * fogFactor + fogR * (1 - fogFactor);
           const outFg = cs.g * litG * fogFactor + fogG * (1 - fogFactor);
@@ -1050,6 +1105,14 @@ export class WolfensteinAsciiRenderer {
       const wallMon = isMonWall
         ? findMonumentContaining(hit.mapX + 0.5, hit.mapY + 0.5, world.monuments, 3)
         : null;
+      if (isMonWall && wallMon && isPointInsideMonumentInterior(view.camX, view.camY, wallMon)) {
+        // Warm bounced sanctuary light along interior monument walls
+        const [wGr, wGg, wGb] = computeMonumentSacredGlowColor(wallMon);
+        const wallBreath = 0.90 + 0.10 * Math.sin(tSec * 1.65 + wallMon.x * 0.4);
+        lr = Math.min(1.68, lr + (wGr / 255) * 0.26 * wallBreath);
+        lg = Math.min(1.65, lg + (wGg / 255) * 0.24 * wallBreath);
+        lb = Math.min(1.55, lb + (wGb / 255) * 0.18 * wallBreath);
+      }
       const hasWallBlood =
         !isMonWall &&
         battleDecals !== undefined &&
@@ -1452,20 +1515,74 @@ export class WolfensteinAsciiRenderer {
       const row = Math.floor(horizon - (worldHeight * rows) / transformY);
       if (row < 0 || row >= rows) continue;
 
-      const fade = Math.max(0.12, 1 - lifeFrac * lifeFrac * 0.85);
+      const isGlowMote = pGlow !== undefined && pGlow[i] === 1;
+      const clampedFrac = Math.max(0, Math.min(1, lifeFrac));
+      const fade = isGlowMote
+        ? Math.sin(clampedFrac * Math.PI) * (0.76 + 0.24 * Math.sin(tSec * 3.8 + i * 1.9))
+        : Math.max(0.12, 1 - clampedFrac * clampedFrac * 0.85);
+      if (fade <= 0.04) continue;
+
       const idx = row * cols + col;
-      terminal.setCell(
-        col,
-        row,
-        pChar[i],
-        pR[i] * fade,
-        pG[i] * fade,
-        pB[i] * fade,
-        terminal.back.bgR[idx],
-        terminal.back.bgG[idx],
-        terminal.back.bgB[idx],
-        1
-      );
+      const baseBgR = terminal.back.bgR[idx];
+      const baseBgG = terminal.back.bgG[idx];
+      const baseBgB = terminal.back.bgB[idx];
+
+      if (isGlowMote) {
+        // Subtle luminous ASCII halo on the mote cell and soft 1-cell radiant spillover
+        const haloR = pR[i] * fade;
+        const haloG = pG[i] * fade;
+        const haloB = pB[i] * fade;
+        terminal.setCell(
+          col,
+          row,
+          pChar[i],
+          Math.min(255, haloR * 1.15 + 24 * fade),
+          Math.min(255, haloG * 1.12 + 20 * fade),
+          Math.min(255, haloB * 1.08 + 12 * fade),
+          Math.min(255, baseBgR + haloR * 0.30),
+          Math.min(255, baseBgG + haloG * 0.28),
+          Math.min(255, baseBgB + haloB * 0.22),
+          1
+        );
+        const spill = 0.11 * fade;
+        const nOffsets: ReadonlyArray<[number, number]> = [
+          [col - 1, row],
+          [col + 1, row],
+          [col, row - 1],
+          [col, row + 1],
+        ];
+        for (let n = 0; n < 4; n++) {
+          const nc = nOffsets[n][0];
+          const nr = nOffsets[n][1];
+          if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+          const nIdx = nr * cols + nc;
+          terminal.setCell(
+            nc,
+            nr,
+            terminal.back.chars[nIdx],
+            Math.min(255, terminal.back.fgR[nIdx] + pR[i] * spill),
+            Math.min(255, terminal.back.fgG[nIdx] + pG[i] * spill),
+            Math.min(255, terminal.back.fgB[nIdx] + pB[i] * spill),
+            Math.min(255, terminal.back.bgR[nIdx] + pR[i] * spill * 0.9),
+            Math.min(255, terminal.back.bgG[nIdx] + pG[i] * spill * 0.85),
+            Math.min(255, terminal.back.bgB[nIdx] + pB[i] * spill * 0.72),
+            terminal.back.bold[nIdx]
+          );
+        }
+      } else {
+        terminal.setCell(
+          col,
+          row,
+          pChar[i],
+          pR[i] * fade,
+          pG[i] * fade,
+          pB[i] * fade,
+          baseBgR,
+          baseBgG,
+          baseBgB,
+          1
+        );
+      }
     }
 
     // ------------------------------------------------------------------
@@ -2053,9 +2170,47 @@ export class WolfensteinAsciiRenderer {
     const minRow = Math.max(0, startY);
     const maxRow = Math.min(rows - 1, endY);
 
-    const litR = Math.max(insideInterior ? 0.88 : 0.78, lr);
-    const litG = Math.max(insideInterior ? 0.86 : 0.78, lg);
-    const litB = Math.max(insideInterior ? 0.82 : 0.76, lb);
+    const litR = Math.max(insideInterior ? 0.92 : 0.78, lr);
+    const litG = Math.max(insideInterior ? 0.90 : 0.78, lg);
+    const litB = Math.max(insideInterior ? 0.85 : 0.76, lb);
+
+    // Soft sacred radiant aura behind the interior centerpiece in 3D view
+    if (insideInterior) {
+      const [gR, gG, gB] = computeMonumentSacredGlowColor(monument);
+      const auraPulse = 0.86 + 0.14 * Math.sin(tSec * 2.1 + monument.x * 0.5);
+      const auraCenterX = screenX;
+      const auraCenterY = startY + sprH * 0.54;
+      const auraRx = Math.max(6, sprW * 0.72);
+      const auraRy = Math.max(6, sprH * 0.66);
+      const aMinC = Math.max(0, Math.floor(auraCenterX - auraRx));
+      const aMaxC = Math.min(cols - 1, Math.ceil(auraCenterX + auraRx));
+      const aMinR = Math.max(0, Math.floor(auraCenterY - auraRy));
+      const aMaxR = Math.min(rows - 1, Math.ceil(auraCenterY + auraRy));
+
+      for (let col = aMinC; col <= aMaxC; col++) {
+        if (depth >= this.zBuffer[col]) continue;
+        const dxN = (col - auraCenterX) / auraRx;
+        for (let row = aMinR; row <= aMaxR; row++) {
+          const dyN = (row - auraCenterY) / auraRy;
+          const dSq = dxN * dxN + dyN * dyN;
+          if (dSq >= 1) continue;
+          const falloff = (1 - dSq) * (1 - dSq) * 0.24 * auraPulse * fog;
+          const idx = row * cols + col;
+          terminal.setCell(
+            col,
+            row,
+            terminal.back.chars[idx],
+            Math.min(255, terminal.back.fgR[idx] + gR * falloff * 0.9),
+            Math.min(255, terminal.back.fgG[idx] + gG * falloff * 0.86),
+            Math.min(255, terminal.back.fgB[idx] + gB * falloff * 0.72),
+            Math.min(255, terminal.back.bgR[idx] + gR * falloff),
+            Math.min(255, terminal.back.bgG[idx] + gG * falloff * 0.92),
+            Math.min(255, terminal.back.bgB[idx] + gB * falloff * 0.76),
+            terminal.back.bold[idx]
+          );
+        }
+      }
+    }
 
     for (let col = minCol; col <= maxCol; col++) {
       const zCol = this.zBuffer[col];
@@ -2326,13 +2481,36 @@ export class WolfensteinAsciiRenderer {
     const k = Math.max(0, Math.min(1, intensity));
 
     if (weather === 'rain') {
-      // Two parallax depth layers of fast slanted rain streaks + lower puddle splashes
-      const nearDrops = Math.floor(cols * rows * 0.011 * k);
-      const farDrops = Math.floor(cols * rows * 0.008 * k);
+      // Dramatic lightning bolt crack across the upper sky on active storm flashes
+      if (lightningFlash > 0.42) {
+        const boltSeed = Math.floor(tSec * 2.5);
+        let bCol = Math.floor(cols * (0.22 + ((boltSeed * 37) % 56) / 100));
+        const boltEnd = Math.floor(rows * 0.46);
+        for (let r = 1; r < boltEnd; r++) {
+          bCol = Math.max(2, Math.min(cols - 3, bCol + (((r + boltSeed) % 3) - 1)));
+          const bIdx = r * cols + bCol;
+          terminal.setCell(
+            bCol,
+            r,
+            r % 2 === 0 ? 47 : 92,
+            255,
+            255,
+            255,
+            Math.min(255, terminal.back.bgR[bIdx] + 120 * lightningFlash),
+            Math.min(255, terminal.back.bgG[bIdx] + 135 * lightningFlash),
+            Math.min(255, terminal.back.bgB[bIdx] + 165 * lightningFlash),
+            1
+          );
+        }
+      }
+
+      // Two rich parallax depth layers of fast slanted rain streaks + lower puddle splashes
+      const nearDrops = Math.floor(cols * rows * 0.022 * k);
+      const farDrops = Math.floor(cols * rows * 0.015 * k);
 
       for (let i = 0; i < farDrops; i++) {
         const seed = (i * 2654435761) >>> 0;
-        const speed = 36 + (seed % 18);
+        const speed = 38 + (seed % 18);
         const row = Math.floor(((seed % rows) + tSec * speed) % rows);
         const col = Math.floor((((seed >>> 8) % cols) - tSec * speed * 0.28 + cols * 64) % cols);
         const idx = row * cols + col;
@@ -2340,19 +2518,19 @@ export class WolfensteinAsciiRenderer {
           col,
           row,
           39, // '\'' fine distant rain streak
-          132 + lightningFlash * 95,
-          172 + lightningFlash * 72,
-          218 + lightningFlash * 34,
-          terminal.back.bgR[idx],
-          terminal.back.bgG[idx],
-          terminal.back.bgB[idx],
+          Math.min(255, 148 + lightningFlash * 95),
+          Math.min(255, 188 + lightningFlash * 66),
+          Math.min(255, 234 + lightningFlash * 21),
+          terminal.back.bgR[idx] * 0.9 + 6,
+          terminal.back.bgG[idx] * 0.9 + 12,
+          terminal.back.bgB[idx] * 0.9 + 22,
           0
         );
       }
 
       for (let i = 0; i < nearDrops; i++) {
         const seed = ((i + 911) * 1597334677) >>> 0;
-        const speed = 58 + (seed % 26);
+        const speed = 62 + (seed % 26);
         const row = Math.floor(((seed % rows) + tSec * speed) % rows);
         const col = Math.floor((((seed >>> 9) % cols) - tSec * speed * 0.34 + cols * 64) % cols);
         const isSlash = (seed & 3) !== 0;
@@ -2362,98 +2540,113 @@ export class WolfensteinAsciiRenderer {
           col,
           row,
           ch,
-          184 + lightningFlash * 70,
-          218 + lightningFlash * 36,
-          252,
-          terminal.back.bgR[idx] * 0.85 + 14,
-          terminal.back.bgG[idx] * 0.85 + 22,
-          terminal.back.bgB[idx] * 0.85 + 36,
+          Math.min(255, 198 + lightningFlash * 56),
+          Math.min(255, 230 + lightningFlash * 25),
+          255,
+          Math.min(255, terminal.back.bgR[idx] * 0.82 + 16),
+          Math.min(255, terminal.back.bgG[idx] * 0.82 + 28),
+          Math.min(255, terminal.back.bgB[idx] * 0.82 + 46),
           1
         );
-        // Trailing drop streak one cell above-right for dramatic motion
+        // Two-cell trailing drop streak above-right for vivid rainfall motion
         if (row > 0 && col + 1 < cols) {
           const idx2 = (row - 1) * cols + (col + 1);
           terminal.setCell(
             col + 1,
             row - 1,
             47,
-            136 + lightningFlash * 80,
-            176 + lightningFlash * 60,
-            224,
+            Math.min(255, 154 + lightningFlash * 80),
+            Math.min(255, 196 + lightningFlash * 55),
+            242,
             terminal.back.bgR[idx2],
             terminal.back.bgG[idx2],
             terminal.back.bgB[idx2],
             0
           );
         }
-        // Ground raindrop splashes near bottom 22% of screen
-        if (row > rows * 0.78 && (seed & 7) === 0 && col > 1 && col < cols - 2) {
+        if (row > 1 && col + 2 < cols && (seed & 1) === 0) {
+          const idx3 = (row - 2) * cols + (col + 2);
+          terminal.setCell(
+            col + 2,
+            row - 2,
+            39,
+            122,
+            168,
+            218,
+            terminal.back.bgR[idx3],
+            terminal.back.bgG[idx3],
+            terminal.back.bgB[idx3],
+            0
+          );
+        }
+        // Ground raindrop splashes near bottom 28% of screen
+        if (row > rows * 0.72 && (seed & 3) === 0 && col > 1 && col < cols - 2) {
           const splashIdx = row * cols + col;
           terminal.setCell(
             col,
             row,
             111, // 'o' splash ripple
-            210,
-            238,
+            218,
+            244,
             255,
             terminal.back.bgR[splashIdx],
             terminal.back.bgG[splashIdx],
             terminal.back.bgB[splashIdx],
-            0
+            1
           );
         }
       }
     } else if (weather === 'snow') {
-      // Multi-depth gently wind-drifting snowflakes ('*' '+' '.' ',')
-      const flakeCount = Math.floor(cols * rows * 0.017 * k);
+      // Rich multi-depth wind-drifting snowflakes ('*' '+' '.' ',')
+      const flakeCount = Math.floor(cols * rows * 0.028 * k);
       for (let i = 0; i < flakeCount; i++) {
         const seed = (i * 2246822519) >>> 0;
         const near = (seed & 3) === 0;
-        const fallSpeed = near ? 13 + (seed % 8) : 7 + (seed % 6);
-        const sway = Math.sin(tSec * (near ? 2.1 : 1.3) + (seed & 255)) * (near ? 4.2 : 2.2);
+        const fallSpeed = near ? 14 + (seed % 8) : 7 + (seed % 6);
+        const sway = Math.sin(tSec * (near ? 2.1 : 1.3) + (seed & 255)) * (near ? 4.6 : 2.4);
         const row = Math.floor(((seed % rows) + tSec * fallSpeed) % rows);
-        const col = Math.floor((((seed >>> 8) % cols) + sway - tSec * (near ? 4.5 : 2.2) + cols * 64) % cols);
+        const col = Math.floor((((seed >>> 8) % cols) + sway - tSec * (near ? 4.8 : 2.4) + cols * 64) % cols);
         const idx = row * cols + col;
         const ch = near ? ((seed & 4) ? 42 : 43) : ((seed & 4) ? 46 : 44); // '*' '+' '.' ','
         terminal.setCell(
           col,
           row,
           ch,
-          near ? 248 : 204,
-          near ? 252 : 226,
+          near ? 252 : 216,
+          near ? 254 : 234,
           255,
-          terminal.back.bgR[idx] * 0.88 + (near ? 20 : 10),
-          terminal.back.bgG[idx] * 0.88 + (near ? 24 : 14),
-          terminal.back.bgB[idx] * 0.88 + (near ? 32 : 18),
+          Math.min(255, terminal.back.bgR[idx] * 0.85 + (near ? 28 : 14)),
+          Math.min(255, terminal.back.bgG[idx] * 0.85 + (near ? 34 : 18)),
+          Math.min(255, terminal.back.bgB[idx] * 0.85 + (near ? 44 : 24)),
           near ? 1 : 0
         );
       }
     } else if (weather === 'fog') {
-      // Rolling multi-band atmospheric ASCII mist banks drifting across horizon & mid-ground
-      const mistStart = Math.floor(rows * 0.14);
-      const mistEnd = Math.floor(rows * 0.88);
-      for (let row = mistStart; row < mistEnd; row += 2) {
+      // Thick rolling multi-band atmospheric ASCII mist banks across horizon & mid-ground
+      const mistStart = Math.floor(rows * 0.08);
+      const mistEnd = Math.floor(rows * 0.92);
+      for (let row = mistStart; row < mistEnd; row += 1) {
         const vNorm = (row - mistStart) / Math.max(1, mistEnd - mistStart);
-        const bandDensity = Math.sin(vNorm * Math.PI) * k;
-        if (bandDensity < 0.15) continue;
-        const rowPhase = tSec * (0.45 + (row % 3) * 0.22) + row * 0.31;
-        for (let col = (row & 1); col < cols; col += 3) {
-          const wisp = Math.sin(col * 0.065 + rowPhase) * Math.cos(col * 0.032 - rowPhase * 0.65 + row * 0.12);
-          if (wisp < 0.34 - bandDensity * 0.24) continue;
+        const bandDensity = (0.35 + 0.65 * Math.sin(vNorm * Math.PI)) * k;
+        if (bandDensity < 0.14) continue;
+        const rowPhase = tSec * (0.48 + (row % 3) * 0.22) + row * 0.27;
+        for (let col = (row & 1); col < cols; col += 2) {
+          const wisp = Math.sin(col * 0.062 + rowPhase) * Math.cos(col * 0.031 - rowPhase * 0.65 + row * 0.11);
+          if (wisp < 0.16 - bandDensity * 0.32) continue;
           const idx = row * cols + col;
-          const dense = wisp > 0.64;
-          const ch = dense ? 126 : wisp > 0.48 ? 58 : 46; // '~' ':' '.'
-          const blend = (dense ? 0.42 : 0.24) * k;
+          const dense = wisp > 0.48;
+          const ch = dense ? 126 : wisp > 0.26 ? 58 : 46; // '~' ':' '.'
+          const blend = Math.min(0.72, (dense ? 0.56 : 0.34) * k);
           terminal.setCell(
             col,
             row,
             ch,
-            174 + (dense ? 24 : 0),
-            188 + (dense ? 22 : 0),
-            198 + (dense ? 20 : 0),
-            terminal.back.bgR[idx] * (1 - blend) + 128 * blend,
-            terminal.back.bgG[idx] * (1 - blend) + 140 * blend,
-            terminal.back.bgB[idx] * (1 - blend) + 150 * blend,
+            188 + (dense ? 24 : 0),
+            202 + (dense ? 22 : 0),
+            212 + (dense ? 20 : 0),
+            terminal.back.bgR[idx] * (1 - blend) + 138 * blend,
+            terminal.back.bgG[idx] * (1 - blend) + 150 * blend,
+            terminal.back.bgB[idx] * (1 - blend) + 162 * blend,
             0
           );
         }

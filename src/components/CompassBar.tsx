@@ -5,6 +5,7 @@ interface CompassBarProps {
   degrees: number;
   cardinal: string;
   shrineBearings: CompassMarker[];
+  compact?: boolean;
 }
 
 const VISIBLE_SPAN_DEG = 144; // +/- 72 deg visible across the compass tape
@@ -44,6 +45,7 @@ export const CompassBar: React.FC<CompassBarProps> = ({
   degrees,
   cardinal,
   shrineBearings,
+  compact = false,
 }) => {
   const paddedDeg = String(((Math.round(degrees) % 360) + 360) % 360).padStart(3, '0');
 
@@ -74,7 +76,11 @@ export const CompassBar: React.FC<CompassBarProps> = ({
     >
       {/* Horizon Compass Tape */}
       <div
-        className="relative w-[272px] sm:w-[312px] h-[34px] border border-[#3d332d] overflow-hidden"
+        className={`relative border border-[#3d332d] overflow-hidden ${
+          compact
+            ? 'w-[148px] sm:w-[208px] lg:w-[272px] h-[28px] sm:h-[32px]'
+            : 'w-[216px] sm:w-[272px] lg:w-[312px] h-[34px]'
+        }`}
         style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
       >
         {/* Subtle top-edge horizon rule */}

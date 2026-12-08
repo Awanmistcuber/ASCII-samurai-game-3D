@@ -126,13 +126,13 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-4"
+      className="fixed inset-0 z-30 flex items-center justify-center safe-inset-modal"
       style={{ backgroundColor: 'rgba(8, 7, 10, 0.86)' }}
       role="dialog"
       aria-modal="true"
       aria-label={outcome.victory ? 'Realm Purified Victory' : 'Samurai Fallen'}
     >
-      <div className="w-full max-w-[500px] border border-[#4a3e36] bg-[#131116] text-[#ece4d6] p-6 shadow-2xl">
+      <div className="w-full max-w-[500px] border border-[#4a3e36] bg-[#131116] text-[#ece4d6] p-4 sm:p-6 shadow-2xl max-h-[92dvh] overflow-y-auto">
         {/* Top Banner: Realm & Outcome Heading */}
         <div className="flex items-center justify-between gap-2 text-[11px] font-terminal tracking-widest text-[#b5a794] mb-1">
           <span>

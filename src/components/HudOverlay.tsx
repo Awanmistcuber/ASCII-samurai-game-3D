@@ -6,6 +6,8 @@ import { Minimap } from './Minimap';
 
 interface HudOverlayProps {
   hud: HudSnapshot;
+  touchControlsActive: boolean;
+  isCompactLandscape: boolean;
   onSelectStance: (stance: ElementType) => void;
   onToggleMute: () => void;
   onToggleMap: () => void;
@@ -20,12 +22,16 @@ interface HudOverlayProps {
   onTriggerPlunge: () => void;
   onToggleViewMode: () => void;
   onTogglePause: () => void;
+  onInteract: () => void;
+  onToggleTouchControls: () => void;
 }
 
 const STANCE_ORDER: ElementType[] = ['kaze', 'hi', 'rai'];
 
 export const HudOverlay: React.FC<HudOverlayProps> = ({
   hud,
+  touchControlsActive,
+  isCompactLandscape,
   onSelectStance,
   onToggleMute,
   onToggleMap,
@@ -40,6 +46,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onTriggerPlunge,
   onToggleViewMode,
   onTogglePause,
+  onInteract,
+  onToggleTouchControls,
 }) => {
   const activeSword = SWORDS[hud.equippedSword];
   const activeRealm = REALMS[hud.realmId];
@@ -50,9 +58,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const activeCfg = STANCES[hud.stance];
   const burstReady = hud.energy >= activeCfg.burstEnergyCost;
   const lowHp = hpPct <= 30;
+  const compactTop = isCompactLandscape || touchControlsActive;
 
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-4 md:p-5">
+    <div
+      className={`fixed inset-0 z-10 pointer-events-none flex flex-col justify-between ${
+        isCompactLandscape ? 'safe-inset-hud-compact' : 'safe-inset-hud'
+      }`}
+    >
       {/* Subtle critical low-HP peripheral vignette (no backdrop-filter) */}
       {lowHp && (
         <div
@@ -81,31 +94,35 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       )}
 
       {/* Top Perimeter Clusters */}
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex items-start justify-between gap-2 md:gap-4">
         {/* Top-Left: Samurai Vitality, Stamina, Ki & Camera Perspective Mode Badge */}
         <div className="flex flex-col items-start gap-1.5">
           <div
-            className="px-3.5 py-2.5 border border-[#3d332d] min-w-[238px]"
+            className={`border border-[#3d332d] ${
+              compactTop
+                ? 'px-2.5 py-1.5 min-w-[154px] sm:min-w-[196px] lg:min-w-[238px]'
+                : 'px-3.5 py-2.5 min-w-[238px]'
+            }`}
             style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
           >
-          <div className="flex items-baseline justify-between mb-1.5">
-            <div className="flex items-center gap-2">
-              <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+          <div className="flex items-baseline justify-between mb-1">
+            <div className="flex items-center gap-1.5">
+              <svg viewBox="0 0 24 24" className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" aria-hidden="true">
                 <circle cx="12" cy="12" r="10" fill="#1b1418" stroke="#c84b44" strokeWidth="2" />
                 <path d="M6 17 L17 6 L19 8 L8 19 Z" fill="#f3e6cf" />
               </svg>
-              <span className="text-[11px] font-semibold tracking-wider text-[#b7a994]">
-                LV.{hud.level} SAMURAI
+              <span className="text-[10px] sm:text-[11px] font-semibold tracking-wider text-[#b7a994] whitespace-nowrap">
+                LV.{hud.level}{compactTop ? '' : ' SAMURAI'}
               </span>
             </div>
-            <span className="font-terminal text-sm font-bold tabular-nums text-[#f5ece0] hud-stroke">
+            <span className="font-terminal text-xs sm:text-sm font-bold tabular-nums text-[#f5ece0] hud-stroke">
               {hud.hp}
-              <span className="text-xs font-normal text-[#9b8d79]">/{hud.maxHp}</span>
+              <span className="text-[10px] sm:text-xs font-normal text-[#9b8d79]">/{hud.maxHp}</span>
             </span>
           </div>
 
           {/* HP Bar with delayed trailing ghost damage bar */}
-          <div className="relative h-2.5 w-full bg-[#241c1e] overflow-hidden mb-1.5 border border-[#3a2a2d]">
+          <div className="relative h-2 sm:h-2.5 w-full bg-[#241c1e] overflow-hidden mb-1 sm:mb-1.5 border border-[#3a2a2d]">
             <div
               className="absolute inset-y-0 left-0 bg-[#e6a45c] transition-transform duration-150 origin-left"
               style={{ width: '100%', transform: `scaleX(${trailPct / 100})` }}
@@ -121,9 +138,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </div>
 
           {/* Stamina & Ki Energy compact dual gauges */}
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 gap-2">
             <div>
-              <div className="flex justify-between text-[10px] font-terminal text-[#9d9180] mb-0.5">
+              <div className="flex justify-between text-[9px] sm:text-[10px] font-terminal text-[#9d9180] mb-0.5">
                 <span>STAM</span>
                 <span className="tabular-nums">{hud.stamina}</span>
               </div>
@@ -135,8 +152,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </div>
             </div>
             <div>
-              <div className="flex justify-between text-[10px] font-terminal text-[#9d9180] mb-0.5">
-                <span>KI {burstReady ? 'READY' : ''}</span>
+              <div className="flex justify-between text-[9px] sm:text-[10px] font-terminal text-[#9d9180] mb-0.5">
+                <span>KI{!compactTop && burstReady ? ' READY' : ''}</span>
                 <span className="tabular-nums" style={{ color: burstReady ? activeCfg.colorHex : undefined }}>
                   {hud.energy}
                 </span>
@@ -165,7 +182,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               onToggleViewMode();
             }}
             title="Toggle First-Person 3D Raycast / Isometric 2.5D Hybrid [T]"
-            className="pointer-events-auto px-3 py-1 border font-terminal text-[11px] flex items-center gap-2 cursor-pointer transition-colors"
+            className={`pointer-events-auto border font-terminal flex items-center gap-1.5 sm:gap-2 cursor-pointer transition-colors whitespace-nowrap ${
+              compactTop
+                ? 'min-h-[34px] px-2.5 py-1 text-[10px] sm:text-[11px]'
+                : 'px-3 py-1 text-[11px]'
+            }`}
             style={{
               backgroundColor:
                 hud.viewMode === 'isometric'
@@ -180,61 +201,85 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 color: hud.viewMode === 'isometric' ? '#5eead4' : '#e5c896',
               }}
             >
-              {hud.viewMode === 'isometric' ? '[2.5D ISOMETRIC]' : '[1P RAYCAST]'}
+              {hud.viewMode === 'isometric'
+                ? compactTop
+                  ? '2.5D ISO'
+                  : '[2.5D ISOMETRIC]'
+                : compactTop
+                  ? '1P 3D'
+                  : '[1P RAYCAST]'}
             </span>
-            <span className="text-[#9e907d]">[T]</span>
-            {hud.viewMode === 'isometric' ? (
-              <span className="text-[#93c5fd] tabular-nums">
-                Z:{hud.playerZ.toFixed(1)} · Space Jump
-              </span>
-            ) : (
-              <span className="text-[#8e8070]">2.5D Hybrid</span>
-            )}
+            {!compactTop && <span className="text-[#9e907d]">[T]</span>}
+            {!compactTop &&
+              (hud.viewMode === 'isometric' ? (
+                <span className="text-[#93c5fd] tabular-nums">
+                  Z:{hud.playerZ.toFixed(1)} · Space Jump
+                </span>
+              ) : (
+                <span className="text-[#8e8070]">2.5D Hybrid</span>
+              ))}
+            {compactTop && <span className="text-[#9e907d]">Switch</span>}
           </button>
 
-          {/* Active Monument Sightseeing Guide Plaque (when exploring a huge iconic landmark) */}
+          {/* Active Monument Sightseeing Guide Plaque (compact on phone landscape so left joystick stays clear) */}
           {hud.activeMonument && (
             <div
               data-testid="monument-plaque-card"
-              className="px-3.5 py-2.5 border border-[#d6b26f] max-w-[300px]"
+              className={`border border-[#d6b26f] ${
+                isCompactLandscape
+                  ? 'px-2.5 py-1.5 max-w-[205px]'
+                  : 'px-3.5 py-2.5 max-w-[260px] lg:max-w-[300px]'
+              }`}
               style={{ backgroundColor: 'rgba(13, 11, 16, 0.90)' }}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-display text-xs font-bold tracking-wide text-[#fef08a] truncate">
+                <span className="font-display text-[11px] sm:text-xs font-bold tracking-wide text-[#fef08a] truncate">
                   ★ {hud.activeMonument.name}
                 </span>
-                <span className="font-terminal text-[10px] text-[#5eead4] shrink-0">
+                <span className="font-terminal text-[9.5px] sm:text-[10px] text-[#5eead4] shrink-0">
                   {hud.activeMonument.cityTag}
                 </span>
               </div>
-              <p className="text-[11px] font-terminal text-[#e5d8c5] mt-0.5">
-                {hud.activeMonument.tagline}
-              </p>
+              {!isCompactLandscape && (
+                <p className="text-[11px] font-terminal text-[#e5d8c5] mt-0.5">
+                  {hud.activeMonument.tagline}
+                </p>
+              )}
               {hud.activeMonument.inPeaceSanctuary && (
-                <div className="mt-1.5 px-2 py-0.5 border border-[#2d7a72] text-[9.5px] font-terminal font-bold tracking-wider text-[#5eead4] bg-[#092124]/80">
+                <div className="mt-1 px-1.5 py-0.5 border border-[#2d7a72] text-[9px] sm:text-[9.5px] font-terminal font-bold tracking-wider text-[#5eead4] bg-[#092124]/80 truncate">
                   {hud.activeMonument.isInsideInterior
-                    ? 'PEACEFUL SANCTUARY · INSIDE HALL'
-                    : 'PEACEFUL SANCTUARY · WALK INSIDE ARCH'}
+                    ? 'SANCTUARY · INSIDE HALL'
+                    : 'SANCTUARY · WALK INSIDE'}
                 </div>
               )}
-              <p className="text-[10.5px] leading-snug text-[#bfb2a0] mt-1.5 border-t border-[#322922] pt-1.5">
-                {hud.activeMonument.touristFact}
-              </p>
+              {!isCompactLandscape && (
+                <p className="text-[10.5px] leading-snug text-[#bfb2a0] mt-1.5 border-t border-[#322922] pt-1.5">
+                  {hud.activeMonument.touristFact}
+                </p>
+              )}
             </div>
           )}
         </div>
 
         {/* Top-Center: Live Horizon Compass Bar & transient Elemental Reaction banner (true viewport center) */}
-        <div className="fixed top-4 md:top-5 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2 pointer-events-none">
+        <div
+          className="fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-none"
+          style={{
+            top: isCompactLandscape
+              ? 'calc(10px + env(safe-area-inset-top, 0px))'
+              : 'calc(20px + env(safe-area-inset-top, 0px))',
+          }}
+        >
           <CompassBar
             degrees={hud.compassDegrees}
             cardinal={hud.compassCardinal}
             shrineBearings={hud.shrineBearings}
+            compact={compactTop}
           />
 
           {hud.reactionBanner && (
             <div
-              className="px-4 py-1.5 border text-sm font-display font-bold tracking-widest hud-stroke"
+              className="px-3 sm:px-4 py-1 sm:py-1.5 border text-xs sm:text-sm font-display font-bold tracking-widest hud-stroke whitespace-nowrap"
               style={{
                 backgroundColor: 'rgba(13, 11, 15, 0.88)',
                 borderColor: hud.reactionBanner.color,
@@ -246,89 +291,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           )}
         </div>
 
-        {/* Top-Right: Realm, Weather, Shrine Progress, Score & Utility Buttons */}
-        <div className="flex items-start gap-2.5">
-          <div
-            className="px-3 py-2 border border-[#3d332d] text-right pointer-events-auto max-w-[300px]"
-            style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
-          >
-            <div className="flex items-center justify-end gap-1.5 leading-tight">
-              <span className="font-terminal text-[10px] text-[#9e907d] shrink-0">
-                MAP {hud.realmIndex}/{hud.totalRealms}
-              </span>
-              <span
-                className="text-xs font-semibold tracking-wide truncate"
-                style={{ color: activeRealm.accentHex }}
-              >
-                {hud.realmName}
-              </span>
-            </div>
-            <div className="flex items-center justify-end gap-1.5 text-[10px] font-terminal text-[#b8aa96] tabular-nums mt-0.5 flex-wrap">
-              <span className="text-[#f3eadc] truncate max-w-[125px]">{hud.biomeName}</span>
-              <span className="text-[#5a4e44]">·</span>
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onCycleSeason();
-                }}
-                title="Cycle Season [N] (Spring / Summer / Autumn / Winter)"
-                className="hover:text-[#ffffff] underline decoration-dotted underline-offset-2 cursor-pointer shrink-0 font-semibold"
-                style={{ color: hud.seasonAccentHex }}
-              >
-                {hud.seasonLabel} [N]
-              </button>
-              <span className="text-[#5a4e44]">·</span>
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onCycleWeather();
-                }}
-                title="Cycle Weather [V]"
-                className="text-[#c6dff2] hover:text-[#ffffff] underline decoration-dotted underline-offset-2 cursor-pointer shrink-0"
-              >
-                {hud.weatherLabel} [V]
-              </button>
-            </div>
-            {(hud.footingLabel !== 'Normal' || hud.snowBuildup >= 0.15) && (
-              <div className="flex items-center justify-end gap-2 text-[10px] font-terminal tabular-nums mt-0.5">
-                {hud.snowBuildup >= 0.15 && (
-                  <span className="text-[#bae6fd]">
-                    Snow {Math.round(hud.snowBuildup * 100)}%
-                  </span>
-                )}
-                {hud.footingLabel !== 'Normal' && (
-                  <span
-                    style={{
-                      color: hud.moveSpeedMultiplier >= 1 ? '#86efac' : '#fca5a5',
-                    }}
-                  >
-                    {hud.footingLabel}
-                  </span>
-                )}
-              </div>
-            )}
-            <div className="flex items-center justify-end gap-2.5 mt-1 text-[11px] font-terminal tabular-nums flex-wrap">
-              {hud.completedRealms.includes(hud.realmId) ? (
-                <span className="text-[#5eead4]">REALM MASTERED · NEXT OPEN [I]</span>
-              ) : (
-                <span className="text-[#e8b878]">
-                  Shrines {hud.shrinesAttuned}/{hud.realmRequiredShrines} · Foes {hud.realmKills}/{hud.realmRequiredKills}
-                </span>
-              )}
-              <span className="text-[#fde047]">
-                ★ {hud.monumentsDiscovered}/{hud.totalMonuments}
-              </span>
-              <span className="text-[#d9cfc0]">Score {hud.score.toLocaleString()}</span>
-            </div>
-          </div>
-
-          {/* Compact square utility controls */}
-          <div className="flex flex-col gap-1.5 pointer-events-auto">
-            <div className="flex items-center gap-1.5">
+        {/* Top-Right: Utility Buttons & Realm/Weather Readout (stacks cleanly below icons on mobile/tablet so center CompassBar is always unobstructed) */}
+        <div className="flex flex-col items-end gap-1.5 xl:flex-row xl:items-start xl:gap-2.5">
+          {/* Compact square utility controls (>= 40px tap targets on touch) */}
+          <div className="order-1 xl:order-2 flex flex-col items-end gap-1.5 pointer-events-auto">
+            <div className="flex items-center gap-1 sm:gap-1.5">
               <button
                 type="button"
                 tabIndex={-1}
@@ -338,7 +305,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   e.currentTarget.blur();
                   onToggleArmory();
                 }}
-                className="w-9 h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#f5d27a] text-[#f5d27a] cursor-pointer"
+                className="w-10 h-10 lg:w-9 lg:h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#f5d27a] text-[#f5d27a] cursor-pointer"
                 style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
               >
                 <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
@@ -355,7 +322,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   e.currentTarget.blur();
                   onToggleMute();
                 }}
-                className="w-9 h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer"
+                className="w-10 h-10 lg:w-9 lg:h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer"
                 style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
               >
                 <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
@@ -377,12 +344,38 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   e.currentTarget.blur();
                   onToggleMap();
                 }}
-                className="w-9 h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer"
+                className="w-10 h-10 lg:w-9 lg:h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer"
                 style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
               >
                 <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z" />
                   <path d="M9 4v14M15 6v14" />
+                </svg>
+              </button>
+
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-label={touchControlsActive ? 'Hide Touch Controller' : 'Show Touch Controller'}
+                title={touchControlsActive ? 'Hide Touch Controller' : 'Show Touch Controller'}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleTouchControls();
+                }}
+                className="w-10 h-10 lg:w-9 lg:h-9 flex items-center justify-center border cursor-pointer"
+                style={{
+                  backgroundColor: touchControlsActive
+                    ? 'rgba(32, 26, 22, 0.92)'
+                    : 'rgba(13, 11, 15, 0.86)',
+                  borderColor: touchControlsActive ? '#e5c896' : '#3d332d',
+                  color: touchControlsActive ? '#f5d27a' : '#c8baa6',
+                }}
+              >
+                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.9">
+                  <rect x="2.5" y="7" width="19" height="10" rx="4" />
+                  <path d="M7.5 10v4M5.5 12h4" strokeLinecap="round" />
+                  <circle cx="15.5" cy="11" r="1" fill="currentColor" stroke="none" />
+                  <circle cx="17.8" cy="13" r="1" fill="currentColor" stroke="none" />
                 </svg>
               </button>
 
@@ -395,7 +388,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   e.currentTarget.blur();
                   onTogglePause();
                 }}
-                className="w-9 h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer"
+                className="w-10 h-10 lg:w-9 lg:h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer"
                 style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
               >
                 <svg viewBox="0 0 24 24" className="w-4 h-4" fill="currentColor">
@@ -405,31 +398,164 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Realm, Season/Weather & Progress Card */}
+          <div
+            className={`order-2 xl:order-1 border border-[#3d332d] text-right pointer-events-auto ${
+              isCompactLandscape
+                ? 'px-2 py-1 max-w-[216px]'
+                : 'px-2.5 py-1.5 xl:px-3 xl:py-2 max-w-[228px] xl:max-w-[300px]'
+            }`}
+            style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
+          >
+            <div className="flex items-center justify-end gap-1.5 leading-tight">
+              <span className="font-terminal text-[9.5px] sm:text-[10px] text-[#9e907d] shrink-0">
+                {hud.realmIndex}/{hud.totalRealms}
+              </span>
+              <span
+                className="text-[11px] sm:text-xs font-semibold tracking-wide truncate"
+                style={{ color: activeRealm.accentHex }}
+              >
+                {hud.realmName}
+              </span>
+            </div>
+
+            {isCompactLandscape ? (
+              <div className="flex items-center justify-end gap-1.5 text-[9.5px] font-terminal tabular-nums mt-0.5 whitespace-nowrap">
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onCycleSeason();
+                  }}
+                  className="underline decoration-dotted underline-offset-2 cursor-pointer font-semibold"
+                  style={{ color: hud.seasonAccentHex }}
+                >
+                  {hud.seasonLabel}
+                </button>
+                <span className="text-[#5a4e44]">·</span>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onCycleWeather();
+                  }}
+                  className="text-[#c6dff2] underline decoration-dotted underline-offset-2 cursor-pointer"
+                >
+                  {hud.weatherLabel}
+                </button>
+                <span className="text-[#5a4e44]">·</span>
+                <span className="text-[#fde047]">★{hud.monumentsDiscovered}/{hud.totalMonuments}</span>
+                <span className="text-[#d9cfc0]">{hud.score.toLocaleString()}</span>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-end gap-1.5 text-[10px] font-terminal text-[#b8aa96] tabular-nums mt-0.5 flex-wrap">
+                  <span className="text-[#f3eadc] truncate max-w-[115px]">{hud.biomeName}</span>
+                  <span className="text-[#5a4e44]">·</span>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onCycleSeason();
+                    }}
+                    title="Cycle Season [N] (Spring / Summer / Autumn / Winter)"
+                    className="hover:text-[#ffffff] underline decoration-dotted underline-offset-2 cursor-pointer shrink-0 font-semibold"
+                    style={{ color: hud.seasonAccentHex }}
+                  >
+                    {hud.seasonLabel} [N]
+                  </button>
+                  <span className="text-[#5a4e44]">·</span>
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onCycleWeather();
+                    }}
+                    title="Cycle Weather [V]"
+                    className="text-[#c6dff2] hover:text-[#ffffff] underline decoration-dotted underline-offset-2 cursor-pointer shrink-0"
+                  >
+                    {hud.weatherLabel} [V]
+                  </button>
+                </div>
+                {(hud.footingLabel !== 'Normal' || hud.snowBuildup >= 0.15) && (
+                  <div className="flex items-center justify-end gap-2 text-[10px] font-terminal tabular-nums mt-0.5">
+                    {hud.snowBuildup >= 0.15 && (
+                      <span className="text-[#bae6fd]">
+                        Snow {Math.round(hud.snowBuildup * 100)}%
+                      </span>
+                    )}
+                    {hud.footingLabel !== 'Normal' && (
+                      <span
+                        style={{
+                          color: hud.moveSpeedMultiplier >= 1 ? '#86efac' : '#fca5a5',
+                        }}
+                      >
+                        {hud.footingLabel}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <div className="flex items-center justify-end gap-2 mt-1 text-[10.5px] xl:text-[11px] font-terminal tabular-nums flex-wrap">
+                  {hud.completedRealms.includes(hud.realmId) ? (
+                    <span className="text-[#5eead4]">REALM MASTERED</span>
+                  ) : (
+                    <span className="text-[#e8b878]">
+                      Shrines {hud.shrinesAttuned}/{hud.realmRequiredShrines} · Foes {hud.realmKills}/{hud.realmRequiredKills}
+                    </span>
+                  )}
+                  <span className="text-[#fde047]">
+                    ★ {hud.monumentsDiscovered}/{hud.totalMonuments}
+                  </span>
+                  <span className="text-[#d9cfc0]">Score {hud.score.toLocaleString()}</span>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Bottom-Left: Live Local Minimap */}
-      <div className="fixed bottom-4 left-4 md:bottom-5 md:left-5 pointer-events-auto">
-        <Minimap
-          minimap={hud.minimap}
-          playerX={hud.playerX}
-          playerY={hud.playerY}
-          onToggleMap={onToggleMap}
-        />
-      </div>
+      {/* Bottom-Left: Live Local Minimap (desktop / keyboard mode only — touch mode uses Top-Right Atlas icon so Left Joystick stays clear) */}
+      {!touchControlsActive && (
+        <div
+          className="fixed pointer-events-auto"
+          style={{
+            bottom: 'calc(20px + env(safe-area-inset-bottom, 0px))',
+            left: 'calc(24px + env(safe-area-inset-left, 0px))',
+          }}
+        >
+          <Minimap
+            minimap={hud.minimap}
+            playerX={hud.playerX}
+            playerY={hud.playerY}
+            onToggleMap={onToggleMap}
+          />
+        </div>
+      )}
 
-      {/* Bottom Perimeter: Interact Prompt + Stance Selector & Live Ability Cooldowns */}
-      <div className="flex flex-col items-center gap-2 md:pl-[168px]">
-        {hud.interactPrompt && (
-          <div
-            className="px-4 py-1.5 border border-[#d6b26f] text-xs font-terminal font-semibold text-[#f9e9c4] hud-stroke"
-            style={{ backgroundColor: 'rgba(15, 13, 16, 0.90)' }}
-          >
-            {hud.interactPrompt}
-          </div>
-        )}
+      {/* Bottom Perimeter: Desktop Stance Selector & Live Ability Cooldowns (hidden when dual-thumb touch controller is active) */}
+      {!touchControlsActive && (
+        <div className="flex flex-col items-center gap-2 md:pl-[168px]">
+          {hud.interactPrompt && (
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onInteract();
+              }}
+              className="pointer-events-auto px-4 py-1.5 border border-[#d6b26f] text-xs font-terminal font-semibold text-[#f9e9c4] hud-stroke cursor-pointer"
+              style={{ backgroundColor: 'rgba(15, 13, 16, 0.90)' }}
+            >
+              {hud.interactPrompt}
+            </button>
+          )}
 
-        <div className="flex flex-wrap items-center justify-center gap-1.5 pointer-events-auto">
+          <div className="flex flex-wrap items-center justify-center gap-1.5 pointer-events-auto">
           {STANCE_ORDER.map((id) => {
             const cfg = STANCES[id];
             const active = hud.stance === id;
@@ -622,6 +748,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </button>
         </div>
       </div>
+      )}
     </div>
   );
 };

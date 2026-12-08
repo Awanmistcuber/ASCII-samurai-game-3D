@@ -157,6 +157,7 @@ export const TERMINAL_THEMES: Record<TerminalThemeId, TerminalTheme> = {
 
 export type LightingQuality = 'raycast' | 'fast';
 export type FontScale = 'compact' | 'standard' | 'large';
+export type TouchControlsMode = 'auto' | 'on' | 'off';
 
 export interface GameSettings {
   theme: TerminalThemeId;
@@ -165,6 +166,7 @@ export interface GameSettings {
   bloom: boolean;
   weatherEffects: boolean;
   fontScale: FontScale;
+  touchControls: TouchControlsMode;
   muted: boolean;
   volume: number;
 }
@@ -176,6 +178,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   bloom: true,
   weatherEffects: true,
   fontScale: 'standard',
+  touchControls: 'auto',
   muted: false,
   volume: 0.55,
 };

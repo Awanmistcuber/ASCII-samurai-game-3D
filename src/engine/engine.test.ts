@@ -10,6 +10,8 @@ import {
 import {
   MONUMENT_CATALOG,
   MonumentArchitecture,
+  buildMonumentInteriorGlowLights,
+  computeMonumentSacredGlowColor,
   getRealmCountry,
   isPointInMonumentSanctuary,
   isPointInsideMonumentInterior,
@@ -18,6 +20,7 @@ import {
   sampleMonumentCeilingCell,
   sampleMonumentCompoundTile,
   sampleMonumentFloorCell,
+  sampleMonumentInteriorGlowMote,
   sampleMonumentWallTexture,
 } from './monuments';
 import {
@@ -920,10 +923,17 @@ test('seasonal weather cycle updates seasons, snow buildup, movement speed, and 
   stepSeasonState(season, weather, 5.0, () => 0.5);
   assert.ok(season.snowBuildup > snowBefore + 0.3, 'winter snowfall should build up snow blanket');
 
-  // Movement speed impact: spring tailwind faster than deep winter snow
+  // Movement speed impact: spring tailwind faster than deep winter snow, and active rain/fog slow footing even in spring
   const springMove = computeMovementSpeedMultiplier('spring', 'clear', 0, 0);
+  const springRainMove = computeMovementSpeedMultiplier('spring', 'rain', 1.0, 0);
+  const springFogMove = computeMovementSpeedMultiplier('spring', 'fog', 1.0, 0);
   const winterDeepSnowMove = computeMovementSpeedMultiplier('winter', 'snow', 1.0, 0.9);
   assert.ok(springMove.multiplier > 1.0, 'spring clear weather should give subtle tailwind boost');
+  assert.ok(springMove.label.includes('+'), 'positive tailwind should format with + sign');
+  assert.ok(springRainMove.multiplier < 0.96, 'storm rain should visibly slow footing even in spring');
+  assert.ok(springRainMove.label.includes('Slick Rain') && springRainMove.label.includes('-'));
+  assert.ok(springFogMove.multiplier < 0.98, 'dense fog should slow footing even in spring');
+  assert.ok(springFogMove.label.includes('Dense Mist') && springFogMove.label.includes('-'));
   assert.ok(
     winterDeepSnowMove.multiplier < 0.82,
     'winter snowfall + deep snow buildup should noticeably slow movement speed'
@@ -1383,6 +1393,37 @@ test('all monuments have huge walk-inside 3D buildings with walls, arches, floor
         );
       }
     }
+  }
+});
+
+test('monument interiors emit warm breathing sacred light sources and gently rising interior-only glow motes', () => {
+  const world = new ProceduralWorld(777888, 'swarna-mandir');
+  const mon = world.monuments[0];
+  assert.ok(mon, 'realm must have a primary monument');
+
+  const [gr, gg, gb] = computeMonumentSacredGlowColor(mon);
+  assert.ok(gr >= 180 && gg >= 150 && gb >= 80, 'sacred glow color must be warm and luminous');
+
+  const lightsT0 = buildMonumentInteriorGlowLights(mon, 0);
+  const lightsT1 = buildMonumentInteriorGlowLights(mon, 1.0);
+  assert.equal(lightsT0.length, 9, 'expected 1 central sanctum light + 4 alcove lights + 4 archway spill lights');
+  assert.ok(lightsT0[0].intensity > 1.0, 'central sanctum light should softly radiate strong interior warmth');
+  assert.notEqual(
+    lightsT0[0].intensity,
+    lightsT1[0].intensity,
+    'sacred interior light intensity should breathe gently over time'
+  );
+
+  for (let i = 0; i < 40; i++) {
+    const mote = sampleMonumentInteriorGlowMote(mon);
+    assert.equal(
+      isPointInsideMonumentInterior(mote.x, mote.y, mon),
+      true,
+      'sacred glow motes must stay strictly inside the monument interior hall'
+    );
+    assert.ok(mote.vz > 0, 'sacred glow motes must gently float upward');
+    assert.ok(mote.life >= 2.5, 'sacred glow motes should linger softly');
+    assert.ok(mote.charCode >= 33 && mote.charCode <= 126, 'glow mote glyph must be printable ASCII');
   }
 });
 

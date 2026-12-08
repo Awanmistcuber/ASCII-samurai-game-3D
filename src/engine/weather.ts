@@ -221,31 +221,32 @@ export function computeMovementSpeedMultiplier(
   // Deepening snowdrifts noticeably slow strides regardless of whether flakes are currently falling
   mult -= snow * 0.16;
 
-  // Active weather footing modifiers
+  // Active weather footing modifiers (clear, tangible traversal impact)
   if (weather === 'snow') {
-    mult -= 0.08 * k;
+    mult -= 0.14 * k;
   } else if (weather === 'rain') {
-    mult -= 0.07 * k;
+    mult -= 0.13 * k;
   } else if (weather === 'fog') {
-    mult -= 0.04 * k;
+    mult -= 0.10 * k;
   }
 
-  mult = Math.max(0.7, Math.min(1.12, Number(mult.toFixed(3))));
+  mult = Math.max(0.68, Math.min(1.12, Number(mult.toFixed(3))));
   const pct = Math.round((mult - 1) * 100);
+  const pctStr = pct > 0 ? `+${pct}%` : `${pct}%`;
 
   let label = 'Normal';
   if (snow >= 0.55) {
-    label = `Deep Snow (${pct}%)`;
+    label = `Deep Snow (${pctStr})`;
   } else if (snow >= 0.2) {
-    label = `Snowdrifts (${pct}%)`;
+    label = `Snowdrifts (${pctStr})`;
   } else if (weather === 'rain' && k >= 0.35) {
-    label = `Slick Rain (${pct}%)`;
+    label = `Slick Rain (${pctStr})`;
   } else if (weather === 'fog' && k >= 0.35) {
-    label = `Dense Mist (${pct}%)`;
+    label = `Dense Mist (${pctStr})`;
   } else if (pct > 2) {
-    label = `Spring Breeze (+${pct}%)`;
+    label = `Spring Breeze (${pctStr})`;
   } else if (pct < -2) {
-    label = `${cfg.shortLabel} Wind (${pct}%)`;
+    label = `${cfg.shortLabel} Wind (${pctStr})`;
   }
 
   return { multiplier: mult, label };

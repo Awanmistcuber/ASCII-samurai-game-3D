@@ -79,7 +79,9 @@ export class AsciiTerminalBuffer {
     fontScale: FontScale
   ): { cols: number; rows: number; cellW: number; cellH: number } {
     // Fixed crisp bitmap glyph cell size (6x8 px native), scaled cleanly to viewport
-    const targetCols = fontScale === 'compact' ? 256 : fontScale === 'large' ? 176 : 220;
+    const baseCols = fontScale === 'compact' ? 256 : fontScale === 'large' ? 176 : 220;
+    const targetCols =
+      viewportWidth < 960 ? Math.round(baseCols * (viewportWidth < 740 ? 0.72 : 0.8)) : baseCols;
     const aspect = viewportHeight / Math.max(1, viewportWidth);
     const cellW = GLYPH_W + 1; // 6px
     const cellH = GLYPH_H + 1; // 8px

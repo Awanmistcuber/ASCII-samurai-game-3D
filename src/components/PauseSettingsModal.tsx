@@ -6,6 +6,7 @@ import {
   SaveSlotSummary,
   TERMINAL_THEMES,
   TerminalThemeId,
+  TouchControlsMode,
 } from '../engine/types';
 
 interface PauseSettingsModalProps {
@@ -83,13 +84,13 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-4"
+      className="fixed inset-0 z-30 flex items-center justify-center safe-inset-modal"
       style={{ backgroundColor: 'rgba(8, 7, 10, 0.80)' }}
       role="dialog"
       aria-modal="true"
       aria-label={isFromTitle ? 'Settings and Saves' : 'Game Paused'}
     >
-      <div className="w-full max-w-2xl border border-[#4a3e36] bg-[#131116] text-[#ece4d6] p-6 shadow-2xl max-h-[90vh] overflow-y-auto">
+      <div className="w-full max-w-2xl border border-[#4a3e36] bg-[#131116] text-[#ece4d6] p-4 sm:p-6 shadow-2xl max-h-[92dvh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#2e2724] pb-4 mb-5">
           <div>
@@ -358,6 +359,35 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
                   {settings.muted ? 'MUTED' : `${Math.round(settings.volume * 100)}%`}
                 </span>
               </button>
+            </div>
+
+            {/* Virtual Touch Gamepad Mode */}
+            <div>
+              <span className="block text-xs font-semibold text-[#cfc2ae] mb-2">
+                On-Screen Touch Controller
+              </span>
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'auto', label: 'Auto (Touch)' },
+                    { id: 'on', label: 'Always On' },
+                    { id: 'off', label: 'Off' },
+                  ] as Array<{ id: TouchControlsMode; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ touchControls: opt.id })}
+                    className={`min-h-[40px] px-2.5 py-2 text-xs font-medium border cursor-pointer whitespace-nowrap ${
+                      settings.touchControls === opt.id
+                        ? 'bg-[#261f23] border-[#c84b44] text-[#fff6ea]'
+                        : 'bg-[#18151b] border-[#312a27] text-[#b4a796]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Procedural World Seed Generator */}
