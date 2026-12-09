@@ -77,76 +77,82 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center safe-inset-modal"
+      className="fixed inset-0 z-30 flex items-center justify-center safe-inset-modal overflow-hidden"
       style={{ backgroundColor: 'rgba(8, 7, 10, 0.88)' }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       role="dialog"
       aria-modal="true"
       aria-label="Realms Campaign, Armory and Fighting Skills"
     >
-      <div className="w-full max-w-[900px] border border-[#4a3e36] bg-[#110f14] text-[#ece4d6] p-3.5 sm:p-5 shadow-2xl max-h-[92dvh] flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-[#2e2724] pb-2.5 sm:pb-3 mb-2.5 sm:mb-3 shrink-0">
+      <div className="w-full max-w-[900px] max-h-full flex flex-col border border-[#4a3e36] bg-[#110f14] text-[#ece4d6] shadow-2xl overflow-hidden">
+        {/* Pinned Header */}
+        <div className="shrink-0 flex items-center justify-between gap-2.5 border-b border-[#2e2724] px-3 py-2 sm:px-5 sm:py-3.5 bg-[#110f14]">
           <div className="min-w-0">
-            <h2 className="font-display text-base sm:text-xl font-bold tracking-wide text-[#f6eee0] truncate">
-              Campaign Realms ({unlockedRealms.length}/10) &amp; Samurai Armory
+            <h2 className="font-display text-sm sm:text-lg md:text-xl font-bold tracking-wide text-[#f6eee0] truncate">
+              Campaign Realms ({unlockedRealms.length}/10) &amp; Armory
             </h2>
-            <p className="text-[11px] sm:text-xs font-terminal text-[#a89a86] mt-0.5 truncate">
+            <p className="text-[10px] sm:text-xs font-terminal text-[#a89a86] mt-0.5 truncate">
               Complete each realm&apos;s shrines &amp; battle trials to unlock the next map
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] px-4 py-1.5 bg-[#c84b44] hover:bg-[#dc5850] text-xs font-semibold text-[#fff8ef] cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[36px] sm:min-h-[40px] px-3 sm:px-4 py-1.5 bg-[#c84b44] hover:bg-[#dc5850] active:bg-[#b23d37] text-xs font-semibold text-[#fff8ef] cursor-pointer whitespace-nowrap shrink-0"
           >
-            Close [I]
+            Close<span className="hidden sm:inline"> [I]</span>
           </button>
         </div>
 
-        {/* Clean Tab Bar */}
-        <div className="flex items-center gap-2 mb-3 sm:mb-4 border-b border-[#2a2320] pb-2.5 shrink-0 overflow-x-auto">
+        {/* Responsive Tab Bar — all 3 tabs visible without horizontal cutoff on small devices */}
+        <div className="shrink-0 grid grid-cols-3 sm:flex sm:items-center gap-1.5 sm:gap-2 px-3 py-2 sm:px-5 sm:py-2.5 border-b border-[#2a2320] bg-[#110f14]">
           <button
             type="button"
             onClick={() => setTab('realms')}
-            className="min-h-[38px] px-3 sm:px-3.5 py-1.5 border text-xs font-terminal font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[36px] sm:min-h-[38px] px-2 sm:px-3.5 py-1.5 border text-[11px] sm:text-xs font-terminal font-semibold cursor-pointer whitespace-nowrap text-center truncate"
             style={{
               backgroundColor: tab === 'realms' ? 'rgba(42, 33, 38, 0.96)' : 'rgba(18, 15, 22, 0.8)',
               borderColor: tab === 'realms' ? '#f5d27a' : '#332b27',
               color: tab === 'realms' ? '#f9e9c4' : '#a89a86',
             }}
           >
-            10 Realms ({unlockedRealms.length}/10)
+            <span className="hidden sm:inline">10 </span>Realms ({unlockedRealms.length}/10)
           </button>
           <button
             type="button"
             onClick={() => setTab('armory')}
-            className="min-h-[38px] px-3 sm:px-3.5 py-1.5 border text-xs font-terminal font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[36px] sm:min-h-[38px] px-2 sm:px-3.5 py-1.5 border text-[11px] sm:text-xs font-terminal font-semibold cursor-pointer whitespace-nowrap text-center truncate"
             style={{
               backgroundColor: tab === 'armory' ? 'rgba(42, 33, 38, 0.96)' : 'rgba(18, 15, 22, 0.8)',
               borderColor: tab === 'armory' ? '#f5d27a' : '#332b27',
               color: tab === 'armory' ? '#f9e9c4' : '#a89a86',
             }}
           >
-            Arsenal &amp; Shield ({unlockedSwords.length}/{SWORD_ORDER.length})
+            Arsenal<span className="hidden sm:inline"> &amp; Shield</span> ({unlockedSwords.length}/{SWORD_ORDER.length})
           </button>
           <button
             type="button"
             onClick={() => setTab('quests')}
-            className="min-h-[38px] px-3 sm:px-3.5 py-1.5 border text-xs font-terminal font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[36px] sm:min-h-[38px] px-2 sm:px-3.5 py-1.5 border text-[11px] sm:text-xs font-terminal font-semibold cursor-pointer whitespace-nowrap text-center truncate"
             style={{
               backgroundColor: tab === 'quests' ? 'rgba(42, 33, 38, 0.96)' : 'rgba(18, 15, 22, 0.8)',
               borderColor: tab === 'quests' ? '#f5d27a' : '#332b27',
               color: tab === 'quests' ? '#f9e9c4' : '#a89a86',
             }}
           >
-            Quests ({completedQuests.length}/{HIDDEN_QUESTS.length}) &amp; Skills
+            Quests ({completedQuests.length}/{HIDDEN_QUESTS.length})<span className="hidden md:inline"> &amp; Skills</span>
           </button>
         </div>
 
-        {/* Scrollable Tab Body */}
-        <div className="overflow-y-auto pr-1 flex-1">
+        {/* Smooth Touch-Scrollable Tab Body */}
+        <div
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3 sm:p-4 md:p-5"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
           {tab === 'realms' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-2.5 pb-1">
               {REALM_ORDER.map((rId) => {
                 const r = REALMS[rId];
                 const isCurrent = rId === realmId;
@@ -157,7 +163,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                 return (
                   <div
                     key={rId}
-                    className="px-3 py-2 border flex flex-col justify-between gap-1.5"
+                    className="px-2.5 py-2 sm:px-3 sm:py-2.5 border flex flex-col justify-between gap-1.5 min-w-0"
                     style={{
                       backgroundColor: isCurrent
                         ? 'rgba(30, 25, 36, 0.95)'
@@ -168,10 +174,10 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                       opacity: isUnlocked ? 1 : 0.7,
                     }}
                   >
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start justify-between gap-2 min-w-0">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-terminal text-[10px] font-bold text-[#9e907d]">
+                        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                          <span className="font-terminal text-[10px] font-bold text-[#9e907d] shrink-0">
                             {String(r.index).padStart(2, '0')}/10
                           </span>
                           <span
@@ -190,7 +196,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         type="button"
                         disabled={isCurrent || !isUnlocked}
                         onClick={() => isUnlocked && onWarpRealm(rId)}
-                        className="px-2.5 py-1 border font-terminal text-[10px] font-semibold cursor-pointer disabled:cursor-not-allowed shrink-0"
+                        className="min-h-[30px] px-2.5 py-1 border font-terminal text-[10px] font-semibold cursor-pointer disabled:cursor-not-allowed shrink-0"
                         style={{
                           borderColor: isCurrent
                             ? '#4a3e36'
@@ -217,8 +223,11 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                       <span className="text-[#c8baa6]">Foes:</span> {foePreview}
                     </div>
 
-                    <div className="flex items-center justify-between text-[10px] font-terminal pt-1 border-t border-[#26201e]">
-                      <span style={{ color: isDone ? '#5eead4' : isUnlocked ? '#e8b878' : '#857869' }}>
+                    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] font-terminal pt-1 border-t border-[#26201e]">
+                      <span
+                        className="min-w-0"
+                        style={{ color: isDone ? '#5eead4' : isUnlocked ? '#e8b878' : '#857869' }}
+                      >
                         {isDone
                           ? 'MASTERED'
                           : isCurrent
@@ -227,7 +236,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                               ? `Trial: ${r.requiredShrines} Shrine(s) & ${r.requiredKills} Foes`
                               : `Unlock: Master Realm ${r.index - 1}`}
                       </span>
-                      <span className="text-[#7f7364]">Tier {r.difficultyTier.toFixed(1)}</span>
+                      <span className="text-[#7f7364] shrink-0">Tier {r.difficultyTier.toFixed(1)}</span>
                     </div>
                   </div>
                 );
@@ -236,8 +245,8 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
           )}
 
           {tab === 'armory' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4 md:gap-5 pb-1">
+              <div className="min-w-0">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
                   Forged Katana Blades ({unlockedSwords.length}/{SWORD_ORDER.length})
                 </h3>
@@ -252,7 +261,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         type="button"
                         disabled={!unlocked}
                         onClick={() => unlocked && onSelectSword(id)}
-                        className="w-full text-left px-3 py-2.5 border transition-colors flex items-center justify-between gap-3 cursor-pointer disabled:cursor-not-allowed"
+                        className="w-full text-left px-2.5 py-2 sm:px-3 sm:py-2.5 border transition-colors flex items-center justify-between gap-2.5 sm:gap-3 cursor-pointer disabled:cursor-not-allowed"
                         style={{
                           backgroundColor: active
                             ? 'rgba(32, 26, 36, 0.96)'
@@ -263,23 +272,23 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                           opacity: unlocked ? 1 : 0.62,
                         }}
                       >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                             <span
                               className="inline-block w-2.5 h-2.5 shrink-0"
                               style={{ backgroundColor: unlocked ? def.colorHex : '#574e47' }}
                             />
                             <span
-                              className="text-xs font-semibold"
+                              className="text-xs font-semibold truncate"
                               style={{ color: unlocked ? def.colorHex : '#8d8070' }}
                             >
                               {def.name}
                             </span>
-                            <span className="font-terminal text-[10px] text-[#9b8d79]">
+                            <span className="font-terminal text-[10px] text-[#9b8d79] shrink-0">
                               ({def.japaneseName})
                             </span>
                           </div>
-                          <p className="text-[11px] text-[#afa18d] mt-0.5 truncate">
+                          <p className="text-[11px] text-[#afa18d] mt-0.5 leading-snug">
                             {unlocked ? def.summary : 'Locked — Discover its Hidden Relic Altar'}
                           </p>
                         </div>
@@ -295,7 +304,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-4">
+              <div className="min-w-0 space-y-3.5 sm:space-y-4">
                 <div>
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
                     Defensive Relic
@@ -304,7 +313,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                     type="button"
                     disabled={!shieldUnlocked}
                     onClick={() => shieldUnlocked && onToggleShield()}
-                    className="w-full text-left px-3 py-3 border transition-colors flex items-center justify-between gap-3 cursor-pointer disabled:cursor-not-allowed"
+                    className="w-full text-left px-2.5 py-2.5 sm:px-3 sm:py-3 border transition-colors flex items-start sm:items-center justify-between gap-2.5 sm:gap-3 cursor-pointer disabled:cursor-not-allowed"
                     style={{
                       backgroundColor:
                         shieldUnlocked && shieldActive
@@ -314,18 +323,18 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                       opacity: shieldUnlocked ? 1 : 0.62,
                     }}
                   >
-                    <div>
+                    <div className="min-w-0">
                       <div className="text-xs font-semibold text-[#f3dfb8]">
                         Shogun Ward Shield
                       </div>
-                      <p className="text-[11px] text-[#afa18d] mt-0.5">
+                      <p className="text-[11px] text-[#afa18d] mt-0.5 leading-snug">
                         {shieldUnlocked
                           ? 'Blocks 45% of all incoming enemy & crocodile damage. Toggle anytime [B].'
                           : 'Locked — Cross the crocodile river SE in Sakura Edo for "Aegis of the Shogun".'}
                       </p>
                     </div>
                     <span
-                      className="px-2.5 py-1 border font-terminal text-[11px] font-bold shrink-0"
+                      className="px-2 sm:px-2.5 py-1 border font-terminal text-[10px] sm:text-[11px] font-bold shrink-0"
                       style={{
                         borderColor: shieldUnlocked && shieldActive ? '#e5c896' : '#463c35',
                         color: shieldUnlocked && shieldActive ? '#f7e5bc' : '#8d8070',
@@ -341,7 +350,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
                     Samurai Combat Controls
                   </h3>
-                  <div className="space-y-1.5 text-[11px] font-terminal text-[#b8aa96]">
+                  <div className="space-y-1.5 text-[11px] font-terminal text-[#b8aa96] leading-snug">
                     <div><span className="text-[#f5d27a]">[LMB / J]</span> 3-Hit Katana Combo (Kesagiri → Gyakugesa → Cross Finisher)</div>
                     <div><span className="text-[#fde047]">[R / RMB]</span> Perfect Parry Guard &amp; 1.85x Riposte Counter</div>
                     <div><span className="text-[#5eead4]">[X]</span> 360° Cyclone Slash · <span className="text-[#f97316]">[G]</span> Piercing Blade Wave · <span className="text-[#c084fc]">[H]</span> Sky Plunge</div>
@@ -353,8 +362,8 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
           )}
 
           {tab === 'quests' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4 md:gap-5 pb-1">
+              <div className="min-w-0">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
                   Realm Hidden Quests ({completedQuests.length}/{HIDDEN_QUESTS.length})
                 </h3>
@@ -365,15 +374,15 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                     return (
                       <div
                         key={q.id}
-                        className="px-3 py-2 border"
+                        className="px-2.5 py-2 sm:px-3 border min-w-0"
                         style={{
                           backgroundColor: done ? 'rgba(20, 32, 28, 0.78)' : 'rgba(18, 15, 22, 0.84)',
                           borderColor: done ? '#3b7a6b' : '#2d2623',
                         }}
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
                           <span
-                            className="text-xs font-semibold"
+                            className="text-xs font-semibold min-w-0"
                             style={{ color: done ? '#5eead4' : '#f2e6d4' }}
                           >
                             {q.title}
@@ -385,7 +394,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                             {done ? 'CLAIMED' : q.rewardLabel}
                           </span>
                         </div>
-                        <div className="text-[10px] font-terminal mt-0.5" style={{ color: realmDef.accentHex }}>
+                        <div className="text-[10px] font-terminal mt-0.5 truncate" style={{ color: realmDef.accentHex }}>
                           Map {realmDef.index}/10 · {realmDef.name}
                         </div>
                         <p className="text-[11px] text-[#a79986] mt-0.5 leading-snug">
@@ -397,22 +406,22 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                 </div>
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
                   Mastered Fighting Techniques
                 </h3>
-                <div className="space-y-2.5">
+                <div className="space-y-2 sm:space-y-2.5">
                   {FIGHTING_SKILLS.map((sk) => (
                     <div
                       key={sk.key}
-                      className="p-3 border border-[#322a26] bg-[#16131b]"
+                      className="p-2.5 sm:p-3 border border-[#322a26] bg-[#16131b] min-w-0"
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                         <span className="text-xs font-semibold" style={{ color: sk.color }}>
                           {sk.name}
                         </span>
                         <span
-                          className="px-2 py-0.5 border font-terminal text-[10px] font-bold"
+                          className="px-1.5 sm:px-2 py-0.5 border font-terminal text-[10px] font-bold shrink-0"
                           style={{ borderColor: sk.color, color: sk.color }}
                         >
                           [{sk.key}]

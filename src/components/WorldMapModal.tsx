@@ -73,17 +73,22 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hoveredShrineId, setHoveredShrineId] = useState<number | null>(null);
   const [hoveredMonumentId, setHoveredMonumentId] = useState<string | null>(null);
+  const [selectedShrineId, setSelectedShrineId] = useState<number | null>(null);
+  const [selectedMonumentId, setSelectedMonumentId] = useState<string | null>(null);
   const exploredPct = Math.round((exploredCount / 256) * 100);
 
+  const activeMonumentId = hoveredMonumentId ?? selectedMonumentId;
+  const activeShrineId = hoveredShrineId ?? selectedShrineId;
+
   const targetMonument =
-    hoveredMonumentId !== null
-      ? atlasData.monuments.find((m) => m.id === hoveredMonumentId) ?? null
+    activeMonumentId !== null
+      ? atlasData.monuments.find((m) => m.id === activeMonumentId) ?? null
       : null;
 
-  // Pick highlighted shrine: hovered shrine, or nearest unattuned shrine
+  // Pick highlighted shrine: hovered/tapped shrine, or nearest unattuned shrine
   let targetShrine: ShrinePoint | null = null;
-  if (hoveredShrineId !== null) {
-    targetShrine = shrines.find((s) => s.id === hoveredShrineId) ?? null;
+  if (activeShrineId !== null && hoveredMonumentId === null) {
+    targetShrine = shrines.find((s) => s.id === activeShrineId) ?? null;
   } else if (!targetMonument) {
     let bestDist = Infinity;
     for (const s of shrines) {
@@ -393,19 +398,23 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center safe-inset-modal"
+      className="fixed inset-0 z-30 flex items-center justify-center safe-inset-modal overflow-hidden"
       style={{ backgroundColor: 'rgba(8, 7, 10, 0.84)' }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       role="dialog"
       aria-modal="true"
       aria-label="Realm Atlas Map"
     >
-      <div className="w-full max-w-[780px] border border-[#4a3e36] bg-[#110f14] text-[#ece4d6] p-3.5 sm:p-5 shadow-2xl max-h-[92dvh] overflow-y-auto">
-        <div className="flex items-center justify-between gap-2 border-b border-[#2e2724] pb-2.5 sm:pb-3 mb-3 sm:mb-4">
+      <div className="w-full max-w-[820px] max-h-full flex flex-col border border-[#4a3e36] bg-[#110f14] text-[#ece4d6] shadow-2xl overflow-hidden">
+        {/* Pinned Header — always accessible while scrolling on mobile & small screens */}
+        <div className="shrink-0 flex items-center justify-between gap-2.5 border-b border-[#2e2724] px-3 py-2.5 sm:px-5 sm:py-3.5 bg-[#110f14]">
           <div className="min-w-0">
-            <h2 className="font-display text-base sm:text-xl font-bold tracking-wide text-[#f6eee0] truncate">
+            <h2 className="font-display text-sm sm:text-lg md:text-xl font-bold tracking-wide text-[#f6eee0] truncate">
               Map {REALMS[atlasData.realmId].index}/10 · {REALMS[atlasData.realmId].name} — Atlas
             </h2>
-            <p className="text-[11px] sm:text-xs font-terminal text-[#a89a86] tabular-nums mt-0.5 truncate">
+            <p className="text-[10px] sm:text-xs font-terminal text-[#a89a86] tabular-nums mt-0.5 truncate">
               {REALMS[atlasData.realmId].regionTag} · {biomeName} · ({playerX}, {playerY}) · {exploredPct}% Charted
             </p>
           </div>
@@ -413,223 +422,237 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[40px] px-4 py-1.5 bg-[#c84b44] hover:bg-[#dc5850] text-xs font-semibold text-[#fff8ef] cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[36px] sm:min-h-[40px] px-3 sm:px-4 py-1.5 bg-[#c84b44] hover:bg-[#dc5850] active:bg-[#b23d37] text-xs font-semibold text-[#fff8ef] cursor-pointer whitespace-nowrap shrink-0"
           >
-            Close [Tab]
+            Close<span className="hidden sm:inline"> [Tab]</span>
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,280px)_1fr] md:grid-cols-[minmax(0,460px)_1fr] gap-4 md:gap-5 items-start">
-          {/* Crisp Visual Cartographic Canvas (Matching Minimap Style) */}
-          <div className="relative bg-[#09080b] border border-[#3a312b] p-2">
-            <div className="relative border border-[#2b2420] overflow-hidden leading-none">
-              <canvas
-                ref={canvasRef}
-                width={CANVAS_PX}
-                height={CANVAS_PX}
-                className="block w-full aspect-square"
-                aria-label="Interactive Realm Atlas terrain map"
-              />
+        {/* Smooth Touch-Scrollable Body */}
+        <div
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3 sm:p-4 md:p-5"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
+          <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,min(250px,calc(100dvh-150px)))_1fr] md:grid-cols-[minmax(0,min(340px,calc(100dvh-150px)))_1fr] lg:grid-cols-[minmax(0,min(440px,calc(100dvh-160px)))_1fr] gap-3.5 sm:gap-4 md:gap-5 items-start">
+            {/* Crisp Visual Cartographic Canvas (Responsive across portrait, compact landscape, tablet & desktop) */}
+            <div className="w-full max-w-[380px] sm:max-w-none mx-auto sm:sticky sm:top-0 relative bg-[#09080b] border border-[#3a312b] p-1.5 sm:p-2">
+              <div className="relative border border-[#2b2420] overflow-hidden leading-none">
+                <canvas
+                  ref={canvasRef}
+                  width={CANVAS_PX}
+                  height={CANVAS_PX}
+                  className="block w-full aspect-square touch-pan-y"
+                  aria-label="Interactive Realm Atlas terrain map"
+                />
 
-              {/* Crisp Cardinal Rim Labels */}
-              <span
-                aria-hidden="true"
-                className="absolute top-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 font-terminal text-[10px] font-bold leading-none text-[#f0645a] border border-[#3d332d]"
-                style={{ backgroundColor: 'rgba(13, 11, 15, 0.90)' }}
-              >
-                N
-              </span>
-              <span
-                aria-hidden="true"
-                className="absolute bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 font-terminal text-[10px] font-semibold leading-none text-[#c8bba7] border border-[#2f2824]"
-                style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
-              >
-                S
-              </span>
-              <span
-                aria-hidden="true"
-                className="absolute left-1.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 font-terminal text-[10px] font-semibold leading-none text-[#c8bba7] border border-[#2f2824]"
-                style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
-              >
-                W
-              </span>
-              <span
-                aria-hidden="true"
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 font-terminal text-[10px] font-semibold leading-none text-[#c8bba7] border border-[#2f2824]"
-                style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
-              >
-                E
-              </span>
-            </div>
+                {/* Crisp Cardinal Rim Labels */}
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 font-terminal text-[10px] font-bold leading-none text-[#f0645a] border border-[#3d332d]"
+                  style={{ backgroundColor: 'rgba(13, 11, 15, 0.90)' }}
+                >
+                  N
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-1.5 left-1/2 -translate-x-1/2 px-1.5 py-0.5 font-terminal text-[10px] font-semibold leading-none text-[#c8bba7] border border-[#2f2824]"
+                  style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
+                >
+                  S
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="absolute left-1.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 font-terminal text-[10px] font-semibold leading-none text-[#c8bba7] border border-[#2f2824]"
+                  style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
+                >
+                  W
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 font-terminal text-[10px] font-semibold leading-none text-[#c8bba7] border border-[#2f2824]"
+                  style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
+                >
+                  E
+                </span>
+              </div>
 
-            <div className="mt-1.5 flex items-center justify-between text-[10px] font-terminal text-[#9c8e7b] px-0.5">
-              <span>Bright = Charted · Dim = Unexplored</span>
-              <span className="tabular-nums">Hover monument or shrine to route</span>
-            </div>
-          </div>
-
-          {/* Visual Legend & Interactive Shrine Checklist */}
-          <div className="space-y-4 text-xs">
-            <div>
-              <h3 className="font-semibold text-[#e5d8c5] mb-2">Map Legend</h3>
-              <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 font-terminal text-[11px] text-[#c2b5a2]">
-                <div className="flex items-center gap-2">
-                  <svg viewBox="0 0 12 12" className="w-3 h-3 shrink-0" aria-hidden="true">
-                    <polygon points="11,6 2,2 4.5,6 2,10" fill="#f7efe0" stroke="#0d0b0f" strokeWidth="1" />
-                  </svg>
-                  <span>Samurai</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-block w-2.5 h-2.5 rotate-45 bg-[#f43f5e] border border-[#fde68a] shrink-0" />
-                  <span>Unattuned</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-block w-2.5 h-2.5 rotate-45 bg-[#5eead4] border border-[#0d2e2a] shrink-0" />
-                  <span>Purified</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-block w-2.5 h-2.5 bg-[#dfd0bc] border-t-2 border-[#b43f37] shrink-0" />
-                  <span>Castle Wall</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-block w-2.5 h-2.5 bg-[#837567] shrink-0" />
-                  <span>Stone Road</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-block w-2.5 h-2.5 bg-[#24609c] shrink-0" />
-                  <span>Kamo River</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-block w-2.5 h-2.5 bg-[#df86ae] shrink-0" />
-                  <span>Sakura Vale</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-block w-2.5 h-2.5 bg-[#3cb368] shrink-0" />
-                  <span>Bamboo</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-block w-2.5 h-2.5 bg-[#462b2c] border border-[#6e4648] shrink-0" />
-                  <span>Terraces</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-block w-2.5 h-2.5 bg-[#e0532c] shrink-0" />
-                  <span>Ash Caldera</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#7dd3fc] border border-[#ffffff] shrink-0" />
-                  <span>Realm Portal</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-block w-2.5 h-2.5 rotate-45 bg-[#facc15] border border-[#fffbeb] shrink-0" />
-                  <span>Hidden Relic</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex w-3 h-3 items-center justify-center text-[#fde047] font-bold leading-none shrink-0">
-                    ★
-                  </span>
-                  <span>Monument</span>
-                </div>
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] font-terminal text-[#9c8e7b] px-0.5">
+                <span>Bright = Charted · Dim = Unexplored</span>
+                <span className="tabular-nums">Tap or hover landmark to route</span>
               </div>
             </div>
 
-            <div className="border-t border-[#2d2623] pt-3">
-              <h3 className="font-semibold text-[#fde68a] mb-2">Iconic Tourist Monuments</h3>
-              <ul className="space-y-1.5 text-[11px]">
-                {atlasData.monuments.map((m) => {
-                  const dist = Math.round(Math.hypot(m.x - playerX, m.y - playerY));
-                  const isTarget = targetMonument?.id === m.id;
-                  return (
-                    <li
-                      key={m.id}
-                      onMouseEnter={() => setHoveredMonumentId(m.id)}
-                      onMouseLeave={() => setHoveredMonumentId(null)}
-                      className="px-2 py-1.5 border transition-colors cursor-default"
-                      style={{
-                        backgroundColor: isTarget
-                          ? 'rgba(42, 34, 22, 0.95)'
-                          : 'rgba(18, 15, 22, 0.78)',
-                        borderColor: isTarget
-                          ? '#fde047'
-                          : m.discovered
-                            ? '#2d6a62'
-                            : '#3a3026',
-                      }}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className={m.discovered ? 'text-[#5eead4]' : 'text-[#fde047]'}>
-                            ★
-                          </span>
-                          <span
-                            className={`font-semibold truncate ${
-                              m.discovered ? 'text-[#5eead4]' : 'text-[#fef3c7]'
-                            }`}
-                          >
-                            {m.name}
+            {/* Visual Legend & Interactive Monument/Shrine Checklist */}
+            <div className="min-w-0 space-y-3.5 sm:space-y-4 text-xs pb-1">
+              <div>
+                <h3 className="font-semibold text-[#e5d8c5] mb-2">Map Legend</h3>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 font-terminal text-[11px] text-[#c2b5a2]">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <svg viewBox="0 0 12 12" className="w-3 h-3 shrink-0" aria-hidden="true">
+                      <polygon points="11,6 2,2 4.5,6 2,10" fill="#f7efe0" stroke="#0d0b0f" strokeWidth="1" />
+                    </svg>
+                    <span className="truncate">Samurai</span>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="inline-block w-2.5 h-2.5 rotate-45 bg-[#f43f5e] border border-[#fde68a] shrink-0" />
+                    <span className="truncate">Unattuned</span>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="inline-block w-2.5 h-2.5 rotate-45 bg-[#5eead4] border border-[#0d2e2a] shrink-0" />
+                    <span className="truncate">Purified</span>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="inline-block w-2.5 h-2.5 bg-[#dfd0bc] border-t-2 border-[#b43f37] shrink-0" />
+                    <span className="truncate">Castle Wall</span>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="inline-block w-2.5 h-2.5 bg-[#837567] shrink-0" />
+                    <span className="truncate">Stone Road</span>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="inline-block w-2.5 h-2.5 bg-[#24609c] shrink-0" />
+                    <span className="truncate">Kamo River</span>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="inline-block w-2.5 h-2.5 bg-[#df86ae] shrink-0" />
+                    <span className="truncate">Sakura Vale</span>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="inline-block w-2.5 h-2.5 bg-[#3cb368] shrink-0" />
+                    <span className="truncate">Bamboo</span>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="inline-block w-2.5 h-2.5 bg-[#462b2c] border border-[#6e4648] shrink-0" />
+                    <span className="truncate">Terraces</span>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="inline-block w-2.5 h-2.5 bg-[#e0532c] shrink-0" />
+                    <span className="truncate">Ash Caldera</span>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#7dd3fc] border border-[#ffffff] shrink-0" />
+                    <span className="truncate">Realm Portal</span>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="inline-block w-2.5 h-2.5 rotate-45 bg-[#facc15] border border-[#fffbeb] shrink-0" />
+                    <span className="truncate">Hidden Relic</span>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="inline-flex w-3 h-3 items-center justify-center text-[#fde047] font-bold leading-none shrink-0">
+                      ★
+                    </span>
+                    <span className="truncate">Monument</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-[#2d2623] pt-3">
+                <h3 className="font-semibold text-[#fde68a] mb-2">Iconic Tourist Monuments</h3>
+                <ul className="space-y-1.5 text-[11px]">
+                  {atlasData.monuments.map((m) => {
+                    const dist = Math.round(Math.hypot(m.x - playerX, m.y - playerY));
+                    const isTarget = targetMonument?.id === m.id;
+                    return (
+                      <li
+                        key={m.id}
+                        onMouseEnter={() => setHoveredMonumentId(m.id)}
+                        onMouseLeave={() => setHoveredMonumentId(null)}
+                        onClick={() => {
+                          setSelectedShrineId(null);
+                          setSelectedMonumentId((prev) => (prev === m.id ? null : m.id));
+                        }}
+                        className="px-2.5 py-2 sm:px-2 sm:py-1.5 border transition-colors cursor-pointer select-none"
+                        style={{
+                          backgroundColor: isTarget
+                            ? 'rgba(42, 34, 22, 0.95)'
+                            : 'rgba(18, 15, 22, 0.78)',
+                          borderColor: isTarget
+                            ? '#fde047'
+                            : m.discovered
+                              ? '#2d6a62'
+                              : '#3a3026',
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <span className={m.discovered ? 'text-[#5eead4]' : 'text-[#fde047]'}>
+                              ★
+                            </span>
+                            <span
+                              className={`font-semibold truncate ${
+                                m.discovered ? 'text-[#5eead4]' : 'text-[#fef3c7]'
+                              }`}
+                            >
+                              {m.name}
+                            </span>
+                          </div>
+                          <span className="font-terminal tabular-nums text-[10px] text-[#b9aa96] shrink-0">
+                            {m.discovered ? 'VISITED' : `${dist}m`}
                           </span>
                         </div>
-                        <span className="font-terminal tabular-nums text-[10px] text-[#b9aa96] shrink-0">
-                          {m.discovered ? 'VISITED' : `${dist}m`}
-                        </span>
-                      </div>
-                      <p className="text-[10px] font-terminal text-[#9c8e7b] truncate mt-0.5">
-                        {m.cityTag} · {m.tagline}
-                      </p>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
+                        <p className="text-[10px] font-terminal text-[#9c8e7b] truncate mt-0.5">
+                          {m.cityTag} · {m.tagline}
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
 
-            <div className="border-t border-[#2d2623] pt-3">
-              <h3 className="font-semibold text-[#e5d8c5] mb-2">Sacred Torii Shrines</h3>
-              <ul className="space-y-1.5 text-[11px]">
-                {shrines.map((s, idx) => {
-                  const dist = Math.round(Math.hypot(s.x - playerX, s.y - playerY));
-                  const isTarget = targetShrine?.id === s.id;
-                  return (
-                    <li
-                      key={s.id}
-                      onMouseEnter={() => setHoveredShrineId(s.id)}
-                      onMouseLeave={() => setHoveredShrineId(null)}
-                      className="flex items-center justify-between gap-2 px-2 py-1.5 border transition-colors cursor-default"
-                      style={{
-                        backgroundColor: isTarget
-                          ? 'rgba(34, 28, 36, 0.95)'
-                          : 'rgba(18, 15, 22, 0.7)',
-                        borderColor: isTarget
-                          ? s.attuned
-                            ? '#5eead4'
-                            : '#d8b46c'
-                          : '#2a2320',
-                      }}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="w-4 h-4 flex items-center justify-center font-terminal text-[10px] font-bold shrink-0 border"
-                          style={{
-                            borderColor: s.attuned ? '#5eead4' : '#c84b44',
-                            color: s.attuned ? '#5eead4' : '#fde68a',
-                            backgroundColor: '#0e0c11',
-                          }}
-                        >
-                          {idx + 1}
+              <div className="border-t border-[#2d2623] pt-3">
+                <h3 className="font-semibold text-[#e5d8c5] mb-2">Sacred Torii Shrines</h3>
+                <ul className="space-y-1.5 text-[11px]">
+                  {shrines.map((s, idx) => {
+                    const dist = Math.round(Math.hypot(s.x - playerX, s.y - playerY));
+                    const isTarget = targetShrine?.id === s.id;
+                    return (
+                      <li
+                        key={s.id}
+                        onMouseEnter={() => setHoveredShrineId(s.id)}
+                        onMouseLeave={() => setHoveredShrineId(null)}
+                        onClick={() => {
+                          setSelectedMonumentId(null);
+                          setSelectedShrineId((prev) => (prev === s.id ? null : s.id));
+                        }}
+                        className="flex items-center justify-between gap-2 px-2.5 py-2 sm:px-2 sm:py-1.5 border transition-colors cursor-pointer select-none"
+                        style={{
+                          backgroundColor: isTarget
+                            ? 'rgba(34, 28, 36, 0.95)'
+                            : 'rgba(18, 15, 22, 0.7)',
+                          borderColor: isTarget
+                            ? s.attuned
+                              ? '#5eead4'
+                              : '#d8b46c'
+                            : '#2a2320',
+                        }}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-4 h-4 flex items-center justify-center font-terminal text-[10px] font-bold shrink-0 border"
+                            style={{
+                              borderColor: s.attuned ? '#5eead4' : '#c84b44',
+                              color: s.attuned ? '#5eead4' : '#fde68a',
+                              backgroundColor: '#0e0c11',
+                            }}
+                          >
+                            {idx + 1}
+                          </span>
+                          <span
+                            className={`truncate ${
+                              s.attuned ? 'text-[#5eead4]' : 'text-[#efe5d5]'
+                            }`}
+                          >
+                            {s.name}
+                          </span>
+                        </div>
+                        <span className="font-terminal tabular-nums text-[10px] text-[#a39482] shrink-0">
+                          {s.attuned ? 'PURE' : `${dist}m`}
                         </span>
-                        <span
-                          className={`truncate ${
-                            s.attuned ? 'text-[#5eead4]' : 'text-[#efe5d5]'
-                          }`}
-                        >
-                          {s.name}
-                        </span>
-                      </div>
-                      <span className="font-terminal tabular-nums text-[10px] text-[#a39482] shrink-0">
-                        {s.attuned ? 'PURE' : `${dist}m`}
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
             </div>
           </div>
         </div>
