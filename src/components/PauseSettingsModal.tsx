@@ -25,6 +25,13 @@ interface PauseSettingsModalProps {
   onExportSave: () => string;
   onImportSave: (json: string) => boolean;
   onUpdateSettings: (partial: Partial<GameSettings>) => void;
+  onOpenBestiary: () => void;
+  bestiarySummary?: {
+    defeatedUnique: number;
+    totalEnemies: number;
+    biomes: number;
+    legends: number;
+  };
 }
 
 const THEME_IDS: TerminalThemeId[] = ['edo-ink', 'midnight', 'amber-crt', 'jade-crt'];
@@ -45,6 +52,8 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
   onExportSave,
   onImportSave,
   onUpdateSettings,
+  onOpenBestiary,
+  bestiarySummary,
 }) => {
   const [tab, setTab] = useState<'saves' | 'settings'>(isFromTitle ? 'settings' : 'saves');
   const [seedInput, setSeedInput] = useState(String(currentSeed));
@@ -84,20 +93,20 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center safe-inset-modal"
+      className="fixed inset-0 z-30 flex items-center justify-center safe-inset-modal overflow-hidden"
       style={{ backgroundColor: 'rgba(8, 7, 10, 0.80)' }}
       role="dialog"
       aria-modal="true"
       aria-label={isFromTitle ? 'Settings and Saves' : 'Game Paused'}
     >
-      <div className="w-full max-w-2xl border border-[#4a3e36] bg-[#131116] text-[#ece4d6] p-4 sm:p-6 shadow-2xl max-h-[92dvh] overflow-y-auto">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#2e2724] pb-4 mb-5">
-          <div>
-            <h2 className="font-display text-2xl font-bold tracking-wide text-[#f6eee0]">
+      <div className="w-full max-w-2xl max-h-full flex flex-col border border-[#4a3e36] bg-[#131116] text-[#ece4d6] shadow-2xl overflow-hidden">
+        {/* Pinned Header */}
+        <div className="shrink-0 flex items-center justify-between gap-2.5 border-b border-[#2e2724] px-3.5 py-2.5 sm:px-6 sm:py-4 bg-[#131116]">
+          <div className="min-w-0">
+            <h2 className="font-display text-lg sm:text-2xl font-bold tracking-wide text-[#f6eee0] truncate">
               {isFromTitle ? 'Configuration & Saves' : 'Paused'}
             </h2>
-            <p className="text-xs font-terminal text-[#9c8e7b] mt-1 tabular-nums">
+            <p className="text-[10px] sm:text-xs font-terminal text-[#9c8e7b] mt-0.5 tabular-nums truncate">
               World Seed {currentSeed} · {totalTiles.toLocaleString()} Tiles · {loadedChunks} Active Chunks
             </p>
           </div>
@@ -105,37 +114,54 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 bg-[#c84b44] hover:bg-[#dc5850] text-[#fff8ef] text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0"
+            className="min-h-[36px] sm:min-h-[40px] px-3.5 sm:px-4 py-1.5 sm:py-2 bg-[#c84b44] hover:bg-[#dc5850] text-[#fff8ef] text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0"
           >
             {isFromTitle ? 'Back to Title' : 'Resume'}
           </button>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="flex items-center gap-2 mb-5">
+        {/* Navigation Tabs + Bestiary & Lore Compendium Access */}
+        <div className="shrink-0 flex flex-wrap items-center gap-1.5 sm:gap-2 px-3.5 py-2.5 sm:px-6 sm:py-3 border-b border-[#2a2320] bg-[#131116]">
           <button
             type="button"
             onClick={() => setTab('saves')}
-            className={`px-4 py-2 text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0 border ${
+            className={`min-h-[36px] px-3 sm:px-4 py-1.5 text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0 border ${
               tab === 'saves'
                 ? 'bg-[#251f23] border-[#c84b44] text-[#f8f0e3]'
                 : 'bg-[#17141a] border-[#312a27] text-[#a99c8a] hover:text-[#ece4d6]'
             }`}
           >
-            Save & Load Progress
+            Save &amp; Load
           </button>
           <button
             type="button"
             onClick={() => setTab('settings')}
-            className={`px-4 py-2 text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0 border ${
+            className={`min-h-[36px] px-3 sm:px-4 py-1.5 text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0 border ${
               tab === 'settings'
                 ? 'bg-[#251f23] border-[#c84b44] text-[#f8f0e3]'
                 : 'bg-[#17141a] border-[#312a27] text-[#a99c8a] hover:text-[#ece4d6]'
             }`}
           >
-            Terminal & Lighting Settings
+            Settings
+          </button>
+          <button
+            type="button"
+            onClick={onOpenBestiary}
+            className="min-h-[36px] px-3 sm:px-4 py-1.5 text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0 border border-[#8c7040] bg-[#211b18] hover:bg-[#2d241e] text-[#f5d27a] sm:ml-auto"
+          >
+            Bestiary &amp; Lore
+            {bestiarySummary ? (
+              <span className="ml-1.5 font-terminal text-[10px] text-[#d8c49a] tabular-nums">
+                ({bestiarySummary.defeatedUnique}/{bestiarySummary.totalEnemies})
+              </span>
+            ) : null}
           </button>
         </div>
+
+        <div
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3.5 sm:p-6"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
 
         {feedback && (
           <div className="mb-4 px-3 py-2 bg-[#1e1a1c] border border-[#6e5a44] text-xs font-terminal text-[#f1d9a8]">
@@ -441,6 +467,7 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
             </button>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

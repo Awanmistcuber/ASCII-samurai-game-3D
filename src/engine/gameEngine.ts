@@ -7,6 +7,11 @@ import {
   getDeathBurstStyle,
 } from './battleEffects';
 import {
+  BestiaryId,
+  CompendiumProgress,
+  mergeCompendiumProgress,
+} from './compendium';
+import {
   computeAttackDamage,
   computeFightingSkillDamage,
   createEnemy,
@@ -83,9 +88,11 @@ import {
 import {
   SAVE_VERSION,
   loadBestScore,
+  loadCompendiumProgress,
   loadFromSlot,
   loadSettings,
   saveBestScore,
+  saveCompendiumProgress,
   saveSettings,
   saveToSlot,
 } from './storage';
@@ -246,6 +253,7 @@ export class SamuraiGameEngine {
   private bestScore = 0;
   private enemiesDefeated = 0;
   private reactionsTriggered = 0;
+  private compendium: CompendiumProgress = loadCompendiumProgress();
   private nextEnemyId = 1;
   private enemySpawnTimer = 1.2;
   private reactionBanner: { text: string; color: string; timer: number } | null = null;
@@ -999,6 +1007,11 @@ export class SamuraiGameEngine {
     this.enemiesDefeated = data.stats.enemiesDefeated;
     this.reactionsTriggered = data.stats.reactionsTriggered;
     this.playTime = data.stats.playTime;
+    if (data.compendium) {
+      this.compendium = mergeCompendiumProgress(this.compendium, data.compendium);
+      saveCompendiumProgress(this.compendium);
+    }
+    this.recordBiomeDiscovered(this.world.getBiomeAndVariant(this.playerX, this.playerY).biome);
 
     this.pendingDefeat = false;
     this.outcome = null;
@@ -1061,7 +1074,45 @@ export class SamuraiGameEngine {
         reactionsTriggered: this.reactionsTriggered,
         playTime: Math.round(this.playTime),
       },
+      compendium: this.getCompendiumProgress(),
     };
+  }
+
+  public getCompendiumProgress(): CompendiumProgress {
+    return {
+      defeatedCounts: { ...this.compendium.defeatedCounts },
+      discoveredBiomes: [...this.compendium.discoveredBiomes],
+      shrinesPurified: this.compendium.shrinesPurified,
+      reactionsTriggered: this.compendium.reactionsTriggered,
+      monumentsDiscovered: [...this.compendium.monumentsDiscovered],
+      relicsClaimed: this.compendium.relicsClaimed,
+      realmsMastered: this.compendium.realmsMastered,
+    };
+  }
+
+  private recordEnemyDefeat(id: BestiaryId): void {
+    const prev = this.compendium.defeatedCounts[id] ?? 0;
+    this.compendium.defeatedCounts = {
+      ...this.compendium.defeatedCounts,
+      [id]: prev + 1,
+    };
+    saveCompendiumProgress(this.compendium);
+  }
+
+  private recordBiomeDiscovered(biome: BiomeId): void {
+    if (!this.compendium.discoveredBiomes.includes(biome)) {
+      this.compendium.discoveredBiomes = [...this.compendium.discoveredBiomes, biome].sort(
+        (a, b) => a - b
+      );
+      saveCompendiumProgress(this.compendium);
+    }
+  }
+
+  private recordMonumentDiscoveredInCompendium(monId: string): void {
+    if (!this.compendium.monumentsDiscovered.includes(monId)) {
+      this.compendium.monumentsDiscovered = [...this.compendium.monumentsDiscovered, monId];
+      saveCompendiumProgress(this.compendium);
+    }
   }
 
   public saveGameToSlot(slot: number): boolean {
@@ -1357,6 +1408,11 @@ export class SamuraiGameEngine {
           this.finalizeOutcome(true);
         }
       }
+      this.compendium.realmsMastered = Math.max(
+        this.compendium.realmsMastered,
+        this.campaign.completedRealms.length
+      );
+      saveCompendiumProgress(this.compendium);
       this.saveGameToSlot(0);
     }
   }
@@ -1383,6 +1439,11 @@ export class SamuraiGameEngine {
       color: res.colorHex,
       timer: 2.5,
     };
+    this.compendium.relicsClaimed = Math.max(
+      this.compendium.relicsClaimed,
+      this.armory.completedQuests.length
+    );
+    saveCompendiumProgress(this.compendium);
     this.checkRealmProgression();
     this.saveGameToSlot(0);
     this.emitHud();
@@ -2407,6 +2468,7 @@ export class SamuraiGameEngine {
       );
       this.crocodiles.splice(index, 1);
       this.enemiesDefeated++;
+      this.recordEnemyDefeat('crocodile');
       this.score += 160;
       this.grantXp(28);
       this.playerEnergy = Math.min(this.playerMaxEnergy, this.playerEnergy + 14);
@@ -2437,6 +2499,11 @@ export class SamuraiGameEngine {
       if (reaction) {
         triggeredReaction = true;
         this.reactionsTriggered++;
+        this.compendium.reactionsTriggered = Math.max(
+          this.compendium.reactionsTriggered + 1,
+          this.reactionsTriggered
+        );
+        saveCompendiumProgress(this.compendium);
         totalDamage += reaction.bonusDamage;
         enemy.appliedElement = null;
         enemy.elementTimer = 0;
@@ -2630,6 +2697,7 @@ export class SamuraiGameEngine {
     enemy.koTimer = 0.26;
     enemy.hasAttackToken = false;
     this.enemiesDefeated++;
+    this.recordEnemyDefeat(enemy.archetype);
     const realmId = this.world.realmId;
     const curStats = this.campaign.realmStats[realmId] ?? { shrinesPurified: 0, kills: 0, questClaimed: false };
     this.campaign.realmStats[realmId] = { ...curStats, kills: curStats.kills + 1 };
@@ -3079,12 +3147,14 @@ export class SamuraiGameEngine {
 
   private checkInteractables(): void {
     this.interactPrompt = null;
+    this.recordBiomeDiscovered(this.world.getBiomeAndVariant(this.playerX, this.playerY).biome);
 
     // Auto-discover huge iconic monuments when the player enters their grand compound
     const insideMon = this.world.getMonumentAt(this.playerX, this.playerY);
     const nextActiveId = insideMon ? insideMon.id : null;
     if (insideMon && !insideMon.discovered) {
       this.world.markMonumentDiscovered(insideMon.id);
+      this.recordMonumentDiscoveredInCompendium(insideMon.id);
       this.score += 300;
       this.grantXp(50);
       this.audio.playShrineChime();
@@ -3154,6 +3224,7 @@ export class SamuraiGameEngine {
       if (Math.hypot(m.x + 0.5 - this.playerX, m.y + 0.5 - this.playerY) <= 4.8) {
         if (!m.discovered) {
           this.world.markMonumentDiscovered(m.id);
+          this.recordMonumentDiscoveredInCompendium(m.id);
           this.score += 300;
           this.grantXp(50);
         }
@@ -3177,6 +3248,8 @@ export class SamuraiGameEngine {
         const wasAttuned = sh.attuned;
         if (!wasAttuned) {
           this.world.markShrineAttuned(sh.id);
+          this.compendium.shrinesPurified += 1;
+          saveCompendiumProgress(this.compendium);
           this.score += 500;
           this.grantXp(80);
           this.reactionBanner = { text: `${sh.name.toUpperCase()} PURIFIED`, color: '#5eead4', timer: 2.0 };

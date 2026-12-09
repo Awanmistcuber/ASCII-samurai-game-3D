@@ -361,6 +361,7 @@ export interface SaveGameData {
     reactionsTriggered: number;
     playTime: number;
   };
+  compendium?: import('./compendium').CompendiumProgress;
 }
 
 export interface DefeatCause {

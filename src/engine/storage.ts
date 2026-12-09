@@ -1,4 +1,11 @@
 import {
+  BESTIARY_ORDER,
+  BestiaryId,
+  CompendiumProgress,
+  createInitialCompendiumProgress,
+  mergeCompendiumProgress,
+} from './compendium';
+import {
   HIDDEN_QUESTS,
   HiddenQuestId,
   REALM_ORDER,
@@ -18,6 +25,7 @@ import {
 export const SAVE_VERSION = 1;
 const SETTINGS_KEY = 'kaze_no_ken_settings_v1';
 const BEST_SCORE_KEY = 'kaze_no_ken_best_score_v1';
+const COMPENDIUM_KEY = 'kaze_no_ken_compendium_v1';
 const SLOT_PREFIX = 'kaze_no_ken_save_slot_';
 
 export interface KeyValueStore {
@@ -155,7 +163,72 @@ export function validateSaveData(raw: unknown): SaveGameData | null {
       reactionsTriggered: Math.max(0, Number(stats.reactionsTriggered ?? 0)),
       playTime: Math.max(0, Number(stats.playTime ?? 0)),
     },
+    compendium: parseCompendiumRaw(obj.compendium),
   };
+}
+
+function parseCompendiumRaw(raw: unknown): CompendiumProgress | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const c = raw as Record<string, unknown>;
+  const defeatedCounts: Partial<Record<BestiaryId, number>> = {};
+  if (c.defeatedCounts && typeof c.defeatedCounts === 'object') {
+    const rawCounts = c.defeatedCounts as Record<string, unknown>;
+    for (const id of BESTIARY_ORDER) {
+      const n = Math.floor(Number(rawCounts[id] ?? 0));
+      if (Number.isFinite(n) && n > 0) {
+        defeatedCounts[id] = n;
+      }
+    }
+  }
+  const discoveredBiomes: BiomeId[] = Array.isArray(c.discoveredBiomes)
+    ? Array.from(
+        new Set(
+          c.discoveredBiomes
+            .map(Number)
+            .filter((b): b is BiomeId => Number.isInteger(b) && b >= 0 && b <= 4)
+        )
+      )
+    : [0];
+  if (!discoveredBiomes.includes(0)) discoveredBiomes.unshift(0);
+  const monumentsDiscovered: string[] = Array.isArray(c.monumentsDiscovered)
+    ? Array.from(new Set(c.monumentsDiscovered.map(String).filter(Boolean)))
+    : [];
+  return {
+    defeatedCounts,
+    discoveredBiomes: discoveredBiomes.sort((a, b) => a - b),
+    shrinesPurified: Math.max(0, Math.floor(Number(c.shrinesPurified ?? 0)) || 0),
+    reactionsTriggered: Math.max(0, Math.floor(Number(c.reactionsTriggered ?? 0)) || 0),
+    monumentsDiscovered,
+    relicsClaimed: Math.max(0, Math.floor(Number(c.relicsClaimed ?? 0)) || 0),
+    realmsMastered: Math.max(0, Math.floor(Number(c.realmsMastered ?? 0)) || 0),
+  };
+}
+
+export function loadCompendiumProgress(
+  store: KeyValueStore | null = getDefaultStore()
+): CompendiumProgress {
+  const base = createInitialCompendiumProgress();
+  if (!store) return base;
+  try {
+    const raw = store.getItem(COMPENDIUM_KEY);
+    if (!raw) return base;
+    const parsed = parseCompendiumRaw(JSON.parse(raw));
+    return parsed ? mergeCompendiumProgress(base, parsed) : base;
+  } catch {
+    return base;
+  }
+}
+
+export function saveCompendiumProgress(
+  progress: CompendiumProgress,
+  store: KeyValueStore | null = getDefaultStore()
+): void {
+  if (!store) return;
+  try {
+    store.setItem(COMPENDIUM_KEY, JSON.stringify(progress));
+  } catch {
+    // Ignore quota errors
+  }
 }
 
 export function loadSettings(store: KeyValueStore | null = getDefaultStore()): GameSettings {

@@ -8,6 +8,15 @@ import {
   getDeathBurstStyle,
 } from './battleEffects';
 import {
+  BESTIARY_ENTRIES,
+  BESTIARY_ORDER,
+  BIOME_LORE_ENTRIES,
+  SAMURAI_LEGENDS,
+  countUnlockedLegends,
+  createInitialCompendiumProgress,
+  mergeCompendiumProgress,
+} from './compendium';
+import {
   MONUMENT_CATALOG,
   MonumentArchitecture,
   buildMonumentInteriorGlowLights,
@@ -56,8 +65,10 @@ import {
 } from './combat';
 import {
   KeyValueStore,
+  loadCompendiumProgress,
   loadFromSlot,
   loadSettings,
+  saveCompendiumProgress,
   parseSaveImport,
   saveSettings,
   saveToSlot,
@@ -1426,6 +1437,55 @@ test('monument interiors emit warm breathing sacred light sources and gently ris
     assert.ok(mote.charCode >= 33 && mote.charCode <= 126, 'glow mote glyph must be printable ASCII');
   }
 });
+
+test('ASCII Bestiary, Biome Lore, and Samurai Legends track discoveries and persist cleanly', () => {
+  assert.equal(BESTIARY_ORDER.length, 19, 'all 18 enemy archetypes plus river crocodile should be cataloged');
+  for (const id of BESTIARY_ORDER) {
+    const entry = BESTIARY_ENTRIES[id];
+    assert.ok(entry && entry.name.length > 0 && entry.lore.length > 20 && entry.tactic.length > 10);
+    assert.ok(entry.hp > 0 && entry.damage > 0);
+  }
+
+  assert.equal(BIOME_LORE_ENTRIES.length, 5, 'all 5 core biomes should have lore & ASCII panoramas');
+  for (const biome of BIOME_LORE_ENTRIES) {
+    assert.ok(biome.asciiArt.length >= 6, `${biome.name} should include multi-line ASCII art`);
+  }
+
+  // Starting state has 2 intro legends unlocked and Sakura Vale discovered
+  const initial = createInitialCompendiumProgress();
+  assert.deepEqual(initial.discoveredBiomes, [0]);
+  assert.equal(countUnlockedLegends(initial), 2);
+
+  // Recording milestones unlocks all 8 samurai legends and persists via KeyValueStore
+  const mem = new Map<string, string>();
+  const store: KeyValueStore = {
+    getItem: (k) => mem.get(k) ?? null,
+    setItem: (k, v) => mem.set(k, v),
+    removeItem: (k) => {
+      mem.delete(k);
+    },
+  };
+
+  const progressed = mergeCompendiumProgress(initial, {
+    defeatedCounts: { ashigaru: 3, kitsune: 1, crocodile: 2 },
+    discoveredBiomes: [0, 1, 2],
+    shrinesPurified: 2,
+    reactionsTriggered: 4,
+    monumentsDiscovered: ['himeji-castle'],
+    relicsClaimed: 1,
+    realmsMastered: 1,
+  });
+  assert.equal(countUnlockedLegends(progressed), SAMURAI_LEGENDS.length, 'all 8 legends should unlock once milestones are met');
+
+  saveCompendiumProgress(progressed, store);
+  const loaded = loadCompendiumProgress(store);
+  assert.equal(loaded.defeatedCounts.ashigaru, 3);
+  assert.equal(loaded.defeatedCounts.crocodile, 2);
+  assert.deepEqual(loaded.discoveredBiomes, [0, 1, 2]);
+  assert.equal(loaded.shrinesPurified, 2);
+  assert.equal(loaded.monumentsDiscovered[0], 'himeji-castle');
+});
+
 
 
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArmoryModal } from './components/ArmoryModal';
+import { BestiaryLoreModal } from './components/BestiaryLoreModal';
 import { GameOverModal } from './components/GameOverModal';
 import { HudOverlay } from './components/HudOverlay';
 import { PauseSettingsModal } from './components/PauseSettingsModal';
@@ -7,6 +8,7 @@ import { RotateDeviceOverlay } from './components/RotateDeviceOverlay';
 import { TitleOverlay } from './components/TitleOverlay';
 import { TouchControllerOverlay } from './components/TouchControllerOverlay';
 import { WorldMapModal } from './components/WorldMapModal';
+import { BESTIARY_ORDER, countUnlockedLegends } from './engine/compendium';
 import { SamuraiGameEngine } from './engine/gameEngine';
 import { RealmId, SwordId } from './engine/realms';
 import {
@@ -113,6 +115,13 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [titleSettingsOpen, setTitleSettingsOpen] = useState(false);
+  const [bestiaryOpen, setBestiaryOpen] = useState(false);
+
+  useEffect(() => {
+    if (hud.phase === 'playing' || hud.phase === 'gameover') {
+      setBestiaryOpen(false);
+    }
+  }, [hud.phase]);
   const [saveSlots, setSaveSlots] = useState<SaveSlotSummary[]>(() =>
     listSaveSlots(SamuraiGameEngine.getBiomeForSeed)
   );
@@ -486,6 +495,7 @@ export default function App() {
 
       {/* Pause / Save / Configuration Modal */}
       {(hud.phase === 'paused' || (hud.phase === 'title' && titleSettingsOpen)) &&
+        !bestiaryOpen &&
         engineRef.current && (
           <PauseSettingsModal
             isFromTitle={hud.phase === 'title'}
@@ -506,6 +516,32 @@ export default function App() {
             onExportSave={handleExportSave}
             onImportSave={handleImportSave}
             onUpdateSettings={handleUpdateSettings}
+            onOpenBestiary={() => setBestiaryOpen(true)}
+            bestiarySummary={(() => {
+              const p = engineRef.current.getCompendiumProgress();
+              return {
+                defeatedUnique: BESTIARY_ORDER.filter((id) => (p.defeatedCounts[id] ?? 0) > 0).length,
+                totalEnemies: BESTIARY_ORDER.length,
+                biomes: p.discoveredBiomes.length,
+                legends: countUnlockedLegends(p),
+              };
+            })()}
+          />
+        )}
+
+      {/* ASCII Bestiary & Lore Compendium Modal (Opened from Pause Menu / Settings) */}
+      {(hud.phase === 'paused' || (hud.phase === 'title' && titleSettingsOpen)) &&
+        bestiaryOpen &&
+        engineRef.current && (
+          <BestiaryLoreModal
+            progress={engineRef.current.getCompendiumProgress()}
+            fromTitle={hud.phase === 'title'}
+            onBack={() => setBestiaryOpen(false)}
+            onCloseAll={() => {
+              setBestiaryOpen(false);
+              if (hud.phase === 'title') setTitleSettingsOpen(false);
+              else handleTogglePause();
+            }}
           />
         )}
 
