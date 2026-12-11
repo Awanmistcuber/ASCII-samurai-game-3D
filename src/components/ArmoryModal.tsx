@@ -329,7 +329,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                       </div>
                       <p className="text-[11px] text-[#afa18d] mt-0.5 leading-snug">
                         {shieldUnlocked
-                          ? 'Blocks 45% of all incoming enemy & crocodile damage. Toggle anytime [B].'
+                          ? 'Blocks 45% of all incoming enemy & crocodile damage. Toggle anytime [V].'
                           : 'Locked — Cross the crocodile river SE in Sakura Edo for "Aegis of the Shogun".'}
                       </p>
                     </div>
@@ -351,10 +351,10 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                     Samurai Combat Controls
                   </h3>
                   <div className="space-y-1.5 text-[11px] font-terminal text-[#b8aa96] leading-snug">
-                    <div><span className="text-[#f5d27a]">[LMB / J]</span> 3-Hit Katana Combo (Kesagiri → Gyakugesa → Cross Finisher)</div>
-                    <div><span className="text-[#fde047]">[R / RMB]</span> Perfect Parry Guard &amp; 1.85x Riposte Counter</div>
-                    <div><span className="text-[#5eead4]">[X]</span> 360° Cyclone Slash · <span className="text-[#f97316]">[G]</span> Piercing Blade Wave · <span className="text-[#c084fc]">[H]</span> Sky Plunge</div>
-                    <div><span className="text-[#93c5fd]">[1/2/3]</span> Switch Stances · <span className="text-[#93c5fd]">[E]</span> Stance Skill · <span className="text-[#93c5fd]">[Q]</span> Elemental Burst</div>
+                    <div><span className="text-[#f5d27a]">[LMB / J]</span> 3-Hit Katana Combo · <span className="text-[#fde047]">[RMB / K]</span> Perfect Parry &amp; 1.85x Riposte</div>
+                    <div><span className="text-[#f97316]">[R]</span> Blade Wave · <span className="text-[#c084fc]">[B]</span> Sky Plunge · <span className="text-[#5eead4]">[N]</span> 360° Cyclone Slash</div>
+                    <div><span className="text-[#93c5fd]">[1/2/3]</span> Stances · <span className="text-[#93c5fd]">[4 / Scroll]</span> Swords · <span className="text-[#e5c896]">[V]</span> Ward Shield</div>
+                    <div><span className="text-[#93c5fd]">[E / L]</span> Skill · <span className="text-[#93c5fd]">[Q / ;]</span> Burst · <span className="text-[#d6cab7]">[M]</span> 1P/2.5D · <span className="text-[#d6cab7]">[,]</span> Bestiary</div>
                   </div>
                 </div>
               </div>

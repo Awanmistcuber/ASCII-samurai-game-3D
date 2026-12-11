@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArmoryModal } from './components/ArmoryModal';
 import { BestiaryLoreModal } from './components/BestiaryLoreModal';
+import { ControlsGuideModal } from './components/ControlsGuideModal';
 import { GameOverModal } from './components/GameOverModal';
 import { HudOverlay } from './components/HudOverlay';
 import { PauseSettingsModal } from './components/PauseSettingsModal';
@@ -116,12 +117,20 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [titleSettingsOpen, setTitleSettingsOpen] = useState(false);
   const [bestiaryOpen, setBestiaryOpen] = useState(false);
+  const [bestiaryDirectFromPlay, setBestiaryDirectFromPlay] = useState(false);
+  const [controlsGuideMode, setControlsGuideMode] = useState<'launch' | 'reference' | null>(null);
 
   useEffect(() => {
-    if (hud.phase === 'playing' || hud.phase === 'gameover') {
+    if (hud.phase === 'gameover') {
       setBestiaryOpen(false);
+      setBestiaryDirectFromPlay(false);
+      setControlsGuideMode(null);
+    } else if (hud.phase === 'paused') {
+      setBestiaryDirectFromPlay(false);
+      setControlsGuideMode((prev) => (prev === 'launch' ? null : prev));
     }
   }, [hud.phase]);
+
   const [saveSlots, setSaveSlots] = useState<SaveSlotSummary[]>(() =>
     listSaveSlots(SamuraiGameEngine.getBiomeForSeed)
   );
@@ -156,20 +165,60 @@ export default function App() {
     engineRef.current?.setOrientationBlocked(device.needsLandscapeRotation);
   }, [device.needsLandscapeRotation]);
 
+  // Pause live combat safely whenever the start-of-game Controls Briefing or direct [,] Bestiary is open
+  useEffect(() => {
+    const overlayActive =
+      hud.phase === 'playing' &&
+      (controlsGuideMode !== null || (bestiaryOpen && bestiaryDirectFromPlay));
+    engineRef.current?.setOverlayPaused(overlayActive);
+  }, [hud.phase, controlsGuideMode, bestiaryOpen, bestiaryDirectFromPlay]);
+
   const latestSave = saveSlots
     .filter((s) => s.exists)
     .sort((a, b) => b.savedAt - a.savedAt)[0] ?? null;
 
   const handleStartNew = useCallback((seed?: number) => {
     setTitleSettingsOpen(false);
+    setBestiaryOpen(false);
+    setBestiaryDirectFromPlay(false);
     engineRef.current?.startNewGame(seed);
+    setControlsGuideMode('launch');
   }, []);
 
   const handleContinue = useCallback(() => {
     if (!latestSave) return;
     setTitleSettingsOpen(false);
+    setBestiaryOpen(false);
+    setBestiaryDirectFromPlay(false);
     engineRef.current?.loadGameFromSlot(latestSave.slot);
+    setControlsGuideMode('launch');
   }, [latestSave]);
+
+  // Wire engine keyboard callbacks (Title Enter/Space -> Controls Briefing, [,] -> Bestiary, Enter/Esc -> Dismiss)
+  useEffect(() => {
+    engineRef.current?.setUiHandlers({
+      onRequestStart: () => {
+        setTitleSettingsOpen(false);
+        setBestiaryOpen(false);
+        setBestiaryDirectFromPlay(false);
+        engineRef.current?.startNewGame();
+        setControlsGuideMode('launch');
+      },
+      onToggleBestiary: () => {
+        setControlsGuideMode(null);
+        setBestiaryOpen((prev) => {
+          const next = !prev;
+          setBestiaryDirectFromPlay(next);
+          return next;
+        });
+      },
+      onDismissOverlay: () => {
+        setControlsGuideMode(null);
+        setBestiaryOpen(false);
+        setBestiaryDirectFromPlay(false);
+      },
+    });
+  }, []);
 
   const handleSaveSlot = useCallback(
     (slot: number) => {
@@ -181,7 +230,10 @@ export default function App() {
 
   const handleLoadSlot = useCallback((slot: number) => {
     setTitleSettingsOpen(false);
+    setBestiaryOpen(false);
+    setBestiaryDirectFromPlay(false);
     engineRef.current?.loadGameFromSlot(slot);
+    setControlsGuideMode('launch');
   }, []);
 
   const handleDeleteSlot = useCallback(
@@ -202,9 +254,12 @@ export default function App() {
       const parsed = parseSaveImport(json);
       if (!parsed || !engineRef.current) return false;
       setTitleSettingsOpen(false);
+      setBestiaryOpen(false);
+      setBestiaryDirectFromPlay(false);
       engineRef.current.loadGameData(parsed);
       engineRef.current.saveGameToSlot(0);
       refreshSlots();
+      setControlsGuideMode('launch');
       return true;
     },
     [refreshSlots]
@@ -438,6 +493,8 @@ export default function App() {
         touchControlsActive &&
         !hud.worldMapOpen &&
         !hud.armoryOpen &&
+        controlsGuideMode === null &&
+        !(bestiaryOpen && bestiaryDirectFromPlay) &&
         !device.needsLandscapeRotation && (
           <TouchControllerOverlay
             hud={hud}
@@ -496,6 +553,7 @@ export default function App() {
       {/* Pause / Save / Configuration Modal */}
       {(hud.phase === 'paused' || (hud.phase === 'title' && titleSettingsOpen)) &&
         !bestiaryOpen &&
+        controlsGuideMode === null &&
         engineRef.current && (
           <PauseSettingsModal
             isFromTitle={hud.phase === 'title'}
@@ -516,7 +574,11 @@ export default function App() {
             onExportSave={handleExportSave}
             onImportSave={handleImportSave}
             onUpdateSettings={handleUpdateSettings}
-            onOpenBestiary={() => setBestiaryOpen(true)}
+            onOpenBestiary={() => {
+              setBestiaryDirectFromPlay(false);
+              setBestiaryOpen(true);
+            }}
+            onOpenControls={() => setControlsGuideMode('reference')}
             bestiarySummary={(() => {
               const p = engineRef.current.getCompendiumProgress();
               return {
@@ -529,21 +591,38 @@ export default function App() {
           />
         )}
 
-      {/* ASCII Bestiary & Lore Compendium Modal (Opened from Pause Menu / Settings) */}
-      {(hud.phase === 'paused' || (hud.phase === 'title' && titleSettingsOpen)) &&
+      {/* ASCII Bestiary & Lore Compendium Modal (Pause Menu, Title Settings, or Direct [,] Shortcut) */}
+      {(hud.phase === 'paused' ||
+        (hud.phase === 'title' && titleSettingsOpen) ||
+        (hud.phase === 'playing' && bestiaryDirectFromPlay)) &&
         bestiaryOpen &&
+        controlsGuideMode === null &&
         engineRef.current && (
           <BestiaryLoreModal
             progress={engineRef.current.getCompendiumProgress()}
             fromTitle={hud.phase === 'title'}
-            onBack={() => setBestiaryOpen(false)}
+            onBack={() => {
+              setBestiaryOpen(false);
+              setBestiaryDirectFromPlay(false);
+            }}
             onCloseAll={() => {
               setBestiaryOpen(false);
+              setBestiaryDirectFromPlay(false);
               if (hud.phase === 'title') setTitleSettingsOpen(false);
-              else handleTogglePause();
+              else if (hud.phase === 'paused') handleTogglePause();
             }}
           />
         )}
+
+      {/* PC & Mobile Controls Layout Guide (Shown on Game Start & Accessible Anytime from Pause) */}
+      {controlsGuideMode !== null && !device.needsLandscapeRotation && (
+        <ControlsGuideModal
+          defaultPlatform={touchControlsActive ? 'mobile' : 'pc'}
+          mode={controlsGuideMode}
+          isCompactLandscape={device.isCompactLandscape}
+          onContinue={() => setControlsGuideMode(null)}
+        />
+      )}
 
       {/* Victory / Defeat Outcome Modal */}
       {hud.phase === 'gameover' && hud.outcome && (

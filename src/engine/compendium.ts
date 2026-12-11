@@ -173,7 +173,7 @@ export const BESTIARY_ENTRIES: Record<BestiaryId, BestiaryEntry> = {
     accentHex: '#e07a5f',
     habitat: 'Sakura Edo Valley, Castles & Stone Roads',
     lore: 'Conscripted foot soldiers bound to a fallen warlord by crimson seal-scrolls. Even in undeath they march in tight lacquered ranks, thrusting bamboo-shafted yari spears toward any living blade.',
-    tactic: 'Punish their brief spear windup with a Wind (Kaze) combo or Perfect Parry [R] to shatter their stance instantly.',
+    tactic: 'Punish their brief spear windup with a Wind (Kaze) combo or Perfect Parry [RMB/K] to shatter their stance instantly.',
     unlockHint: 'Defeat an Ashigaru Spearman patrolling Edo courtyards and roads.',
   }),
   ronin: buildArchetypeEntry('ronin', {
@@ -184,7 +184,7 @@ export const BESTIARY_ENTRIES: Record<BestiaryId, BestiaryEntry> = {
     accentHex: '#f43f5e',
     habitat: 'Sakura Edo Valley, Frost Peaks & Castle Ruins',
     lore: 'Masterless swordsmen whose katanas drank cursed smoke from the shattered shrines. They coil low beneath woven sedge hats before exploding forward in a blinding iaijutsu lunge.',
-    tactic: 'Watch for their crouched telegraph; sidestep with Dash [Space] or meet the lunge with Perfect Parry [R] for a 1.85x Riposte.',
+    tactic: 'Watch for their crouched telegraph; sidestep with Dash [Shift/Space] or meet the lunge with Perfect Parry [RMB/K] for a 1.85x Riposte.',
     unlockHint: 'Defeat a Cursed Ronin along the outer valleys or bamboo paths.',
   }),
   onmyoji: buildArchetypeEntry('onmyoji', {
@@ -195,7 +195,7 @@ export const BESTIARY_ENTRIES: Record<BestiaryId, BestiaryEntry> = {
     accentHex: '#c084fc',
     habitat: 'Crimson Shrine Terraces & Celestial Citadel',
     lore: 'Rogue diviners who inverted the Five Elements into violet shikigami talismans. Keeping their distance behind shrine walls, they weave rapid spirit bolts that punish static footwork.',
-    tactic: 'Close distance with Thunder Bolt Step [E] or reflect their talisman orb back using Perfect Parry [R].',
+    tactic: 'Close distance with Thunder Bolt Step [E] or reflect their talisman orb back using Perfect Parry [RMB/K].',
     unlockHint: 'Defeat a Dark Onmyoji guarding cursed shrine terraces.',
   }),
   oni: buildArchetypeEntry('oni', {
@@ -206,7 +206,7 @@ export const BESTIARY_ENTRIES: Record<BestiaryId, BestiaryEntry> = {
     accentHex: '#fb7185',
     habitat: 'Ash Oni Caldera & Crimson Shrine Terraces',
     lore: 'Towering iron-horned ogres forged in volcanic ash. Wielding studded kanabo war clubs heavier than temple bells, a single slam fractures stone pavements in a fiery shockwave.',
-    tactic: 'Trigger Overload (Flame + Thunder) to stagger them out of their slam windup, or leap over the shockwave with Sky Plunge [H].',
+    tactic: 'Trigger Overload (Flame + Thunder) to stagger them out of their slam windup, or leap over the shockwave with Sky Plunge [B].',
     unlockHint: 'Defeat a Crimson Oni near the Ash Caldera or higher shrines.',
   }),
   kitsune: buildArchetypeEntry('kitsune', {
@@ -217,7 +217,7 @@ export const BESTIARY_ENTRIES: Record<BestiaryId, BestiaryEntry> = {
     accentHex: '#fbbf24',
     habitat: 'Sakura Edo Valley & Celestial Citadel',
     lore: 'Ancient nine-tailed fox spirits whose golden tails shimmer with foxfire (kitsunebi). Neither purely cruel nor kind, they test wandering blades with illusions and arcing ember orbs.',
-    tactic: 'Weave diagonally through foxfire volleys and slice through them with Iaijutsu Blade Wave [G].',
+    tactic: 'Weave diagonally through foxfire volleys and slice through them with Iaijutsu Blade Wave [R].',
     unlockHint: 'Defeat a Kyubi Kitsune beneath the sakura groves.',
   }),
   tengu: buildArchetypeEntry('tengu', {
@@ -228,7 +228,7 @@ export const BESTIARY_ENTRIES: Record<BestiaryId, BestiaryEntry> = {
     accentHex: '#f97316',
     habitat: 'Bamboo Highlands, Frost Peaks & Castle Ruins',
     lore: 'Raven-winged mountain ascetics rumored to have taught the first swordmasters their wind arts. They dive at gale velocity with feathered fans and obsidian blades.',
-    tactic: 'Bait their high-speed charge into an open clearing, then counter with 360° Cyclone Slash [X].',
+    tactic: 'Bait their high-speed charge into an open clearing, then counter with 360° Cyclone Slash [N].',
     unlockHint: 'Defeat a Karasu Tengu across the mountain highlands.',
   }),
   kappa: buildArchetypeEntry('kappa', {
@@ -294,7 +294,7 @@ export const BESTIARY_ENTRIES: Record<BestiaryId, BestiaryEntry> = {
     accentHex: '#e2e8f0',
     habitat: 'Shattered Castle Ruins & Ash Oni Caldera',
     lore: 'A towering skeletal colossus assembled from the unburied bones of forgotten siege battles. Its hollow teeth clatter like distant thunder before its massive fists pulverize the earth.',
-    tactic: 'Respect its wide slam radius—use Sky Plunge [H] for airborne invulnerability and punish during recovery.',
+    tactic: 'Respect its wide slam radius—use Sky Plunge [B] for airborne invulnerability and punish during recovery.',
     unlockHint: 'Defeat a Gashadokuro Titan amidst castle ruins.',
   }),
   'umi-bozu': buildArchetypeEntry('umi-bozu', {
@@ -316,7 +316,7 @@ export const BESTIARY_ENTRIES: Record<BestiaryId, BestiaryEntry> = {
     accentHex: '#f59e0b',
     habitat: 'Swarna Temple Lands & Sunlit Jungles',
     lore: 'Sovereign striped guardian of India’s ancient temple forests, radiating golden solar vigor. Faster than any earthly blade, it stalks low before pouncing with thunderous claws.',
-    tactic: 'Its pounce is lightning-fast—keep Ward Shield [B] raised or time Perfect Parry [R] the instant it springs.',
+    tactic: 'Its pounce is lightning-fast—keep Ward Shield [V] raised or time Perfect Parry [RMB/K] the instant it springs.',
     unlockHint: 'Defeat a Royal Bengal Tiger in the Indian temple realms.',
   }),
   'sacred-peacock': buildArchetypeEntry('sacred-peacock', {
@@ -327,7 +327,7 @@ export const BESTIARY_ENTRIES: Record<BestiaryId, BestiaryEntry> = {
     accentHex: '#2dd4bf',
     habitat: 'Swarna Temple Lands & Divine Sanctuaries',
     lore: 'Emerald-plumed celestial bird whose fanned tail shimmers with a hundred watchful sapphire eyes. It sweeps iridescent feather bolts across temple courtyards like falling starlight.',
-    tactic: 'Deflect its emerald projectiles with Perfect Parry [R] and press in using Wind (Kaze) speed bonus.',
+    tactic: 'Deflect its emerald projectiles with Perfect Parry [RMB/K] and press in using Wind (Kaze) speed bonus.',
     unlockHint: 'Defeat a Mayura Divine Peacock in sacred Indian courtyards.',
   }),
   'sacred-elephant': buildArchetypeEntry('sacred-elephant', {
@@ -338,7 +338,7 @@ export const BESTIARY_ENTRIES: Record<BestiaryId, BestiaryEntry> = {
     accentHex: '#fcd34d',
     habitat: 'Swarna Temple Lands & Grand Sanctuary Gates',
     lore: 'Crowned in gilded ceremonial silk and vermilion tilak markings, this colossal guardian mirrors mythic Airavata, bearer of storm clouds. Its earth-shaking stomp commands absolute respect.',
-    tactic: 'Chip with ranged Blade Waves [G] and chain elemental reactions; avoid standing directly ahead during its trunk-raise windup.',
+    tactic: 'Chip with ranged Blade Waves [R] and chain elemental reactions; avoid standing directly ahead during its trunk-raise windup.',
     unlockHint: 'Defeat an Airavata Temple Elephant in the Indian realms.',
   }),
   'king-cobra': buildArchetypeEntry('king-cobra', {
@@ -349,7 +349,7 @@ export const BESTIARY_ENTRIES: Record<BestiaryId, BestiaryEntry> = {
     accentHex: '#a3e635',
     habitat: 'Swarna Temple Lands & Ancient Stepwells',
     lore: 'Hooded serpent guardian of subterranean temple treasuries, adorned with golden spectacle markings. It coils silently before spitting venomous jade arcs or striking in a blur.',
-    tactic: 'Strafe continuously to evade spit volleys and cleave cleanly with Cyclone Slash [X].',
+    tactic: 'Strafe continuously to evade spit volleys and cleave cleanly with Cyclone Slash [N].',
     unlockHint: 'Defeat a Sacred Naga Cobra near Indian temple sanctuaries.',
   }),
   'sacred-bull': buildArchetypeEntry('sacred-bull', {
@@ -360,7 +360,7 @@ export const BESTIARY_ENTRIES: Record<BestiaryId, BestiaryEntry> = {
     accentHex: '#f8fafc',
     habitat: 'Divine India Sanctuaries & Mountain Shrines',
     lore: 'Snow-white temple guardian draped in saffron garlands and bronze bells. Unyielding as granite, it lowers curved horns and charges like an avalanche across sacred flagstone.',
-    tactic: 'Sidestep its straight-line bull rush with Dash [Space], then unleash a full Flame combo into its flank.',
+    tactic: 'Sidestep its straight-line bull rush with Dash [Shift/Space], then unleash a full Flame combo into its flank.',
     unlockHint: 'Defeat a Sacred Nandi Bull guarding Indian sanctuaries.',
   }),
   crocodile: {
@@ -379,7 +379,7 @@ export const BESTIARY_ENTRIES: Record<BestiaryId, BestiaryEntry> = {
     score: 160,
     habitat: 'Kamo Riverlands & Deep Water Crossings',
     lore: 'Armored emerald-scaled apex hunters lurking beneath ripples and reeds. When a samurai wades into the current, ripples tighten before the beast erupts upward in a snapping lunge.',
-    tactic: 'Watch for bubbling telegraph ripples and Dash [Space] sideways, or strike first with Blade Wave [G] from the bank.',
+    tactic: 'Watch for bubbling telegraph ripples and Dash [Shift/Space] sideways, or strike first with Blade Wave [R] from the bank.',
     unlockHint: 'Slay a Kamo River Crocodile while crossing river waters.',
   },
 };

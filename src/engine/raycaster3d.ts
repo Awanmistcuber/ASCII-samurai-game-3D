@@ -291,7 +291,24 @@ export class WolfensteinAsciiRenderer {
     const sakuraProximity = Math.max(0, Math.min(1, view.sakuraProximity ?? 0));
     const wm = getWeatherModifiers(weather, weatherIntensity, lightningFlash);
     const ambient = getAmbientLight(view.timeOfDay, weather, weatherIntensity, lightningFlash, season);
-    const effectiveMaxDist = Math.max(9.5, RAY_MAX_DIST * wm.visibilityScale);
+    const isDenseFog3D = weather === 'fog' && weatherIntensity > 0.04;
+    const fogK3D = isDenseFog3D ? Math.max(0, Math.min(1, weatherIntensity)) : 0;
+    const effectiveMaxDist = isDenseFog3D
+      ? Math.max(13.8, RAY_MAX_DIST * (1 - 0.38 * fogK3D))
+      : Math.max(9.5, RAY_MAX_DIST * wm.visibilityScale);
+    const compute3DFogFactor = (dist: number, maxDist: number, minFactor: number): number => {
+      if (isDenseFog3D) {
+        // Smooth volumetric mist falloff: keeps close foreground (0..2.2 tiles) crystal clear
+        // while melting mid-to-far geometry gracefully into horizon haze without harsh cutoffs.
+        const nearClear = 2.2;
+        if (dist <= nearClear) return 1;
+        const t = (dist - nearClear) / Math.max(1, maxDist * 0.68);
+        const expAtten = Math.exp(-Math.pow(t, 1.48) * (0.65 + 0.72 * fogK3D));
+        const linearCap = Math.max(0, 1 - dist / (maxDist * 1.12));
+        return Math.max(minFactor, Math.min(1, expAtten * (0.35 + 0.65 * linearCap)));
+      }
+      return Math.max(minFactor, Math.min(1, 1 - dist / maxDist));
+    };
     const realmId = world.realmId;
     const realmDef = REALMS[realmId];
     const visualTheme: RealmVisualTheme = realmDef.visualTheme;
@@ -326,19 +343,44 @@ export class WolfensteinAsciiRenderer {
 
     // Weather modifies sky dome tone & horizon atmospheric fog
     const wb = wm.fogBlend;
-    skyTopR = skyTopR * (1 - wb * 0.55) + wm.fogTintR * (wb * 0.55) + lightningFlash * 72;
-    skyTopG = skyTopG * (1 - wb * 0.55) + wm.fogTintG * (wb * 0.55) + lightningFlash * 78;
-    skyTopB = skyTopB * (1 - wb * 0.55) + wm.fogTintB * (wb * 0.55) + lightningFlash * 92;
-    skyHorizR = skyHorizR * (1 - wb * 0.72) + wm.fogTintR * (wb * 0.72) + lightningFlash * 60;
-    skyHorizG = skyHorizG * (1 - wb * 0.72) + wm.fogTintG * (wb * 0.72) + lightningFlash * 66;
-    skyHorizB = skyHorizB * (1 - wb * 0.72) + wm.fogTintB * (wb * 0.72) + lightningFlash * 78;
+    let fogR: number;
+    let fogG: number;
+    let fogB: number;
+    if (isDenseFog3D) {
+      // Serene cool-slate Japanese mountain mist palette harmonized with the realm's time of day
+      const mistTopR = isNight ? 34 : isDuskOrDawn ? 58 : 74;
+      const mistTopG = isNight ? 46 : isDuskOrDawn ? 68 : 92;
+      const mistTopB = isNight ? 60 : isDuskOrDawn ? 82 : 108;
+      const mistHorizR = isNight ? 56 : isDuskOrDawn ? 96 : 112;
+      const mistHorizG = isNight ? 70 : isDuskOrDawn ? 108 : 128;
+      const mistHorizB = isNight ? 84 : isDuskOrDawn ? 120 : 142;
 
-    const baseFogR = skyHorizR * 0.65;
-    const baseFogG = skyHorizG * 0.62;
-    const baseFogB = skyHorizB * 0.68;
-    const fogR = Math.min(245, baseFogR * (1 - wb) + wm.fogTintR * wb + lightningFlash * 45);
-    const fogG = Math.min(245, baseFogG * (1 - wb) + wm.fogTintG * wb + lightningFlash * 50);
-    const fogB = Math.min(252, baseFogB * (1 - wb) + wm.fogTintB * wb + lightningFlash * 62);
+      skyTopR = skyTopR * (1 - fogK3D * 0.68) + mistTopR * (fogK3D * 0.68);
+      skyTopG = skyTopG * (1 - fogK3D * 0.68) + mistTopG * (fogK3D * 0.68);
+      skyTopB = skyTopB * (1 - fogK3D * 0.68) + mistTopB * (fogK3D * 0.68);
+      skyHorizR = skyHorizR * (1 - fogK3D * 0.82) + mistHorizR * (fogK3D * 0.82);
+      skyHorizG = skyHorizG * (1 - fogK3D * 0.82) + mistHorizG * (fogK3D * 0.82);
+      skyHorizB = skyHorizB * (1 - fogK3D * 0.82) + mistHorizB * (fogK3D * 0.82);
+
+      // Anchor 3D distance fog directly to skyHoriz so walls, floor, and sky melt seamlessly together
+      fogR = Math.min(230, skyHorizR);
+      fogG = Math.min(234, skyHorizG);
+      fogB = Math.min(242, skyHorizB);
+    } else {
+      skyTopR = skyTopR * (1 - wb * 0.55) + wm.fogTintR * (wb * 0.55) + lightningFlash * 72;
+      skyTopG = skyTopG * (1 - wb * 0.55) + wm.fogTintG * (wb * 0.55) + lightningFlash * 78;
+      skyTopB = skyTopB * (1 - wb * 0.55) + wm.fogTintB * (wb * 0.55) + lightningFlash * 92;
+      skyHorizR = skyHorizR * (1 - wb * 0.72) + wm.fogTintR * (wb * 0.72) + lightningFlash * 60;
+      skyHorizG = skyHorizG * (1 - wb * 0.72) + wm.fogTintG * (wb * 0.72) + lightningFlash * 66;
+      skyHorizB = skyHorizB * (1 - wb * 0.72) + wm.fogTintB * (wb * 0.72) + lightningFlash * 78;
+
+      const baseFogR = skyHorizR * 0.65;
+      const baseFogG = skyHorizG * 0.62;
+      const baseFogB = skyHorizB * 0.68;
+      fogR = Math.min(245, baseFogR * (1 - wb) + wm.fogTintR * wb + lightningFlash * 45);
+      fogG = Math.min(245, baseFogG * (1 - wb) + wm.fogTintG * wb + lightningFlash * 50);
+      fogB = Math.min(252, baseFogB * (1 - wb) + wm.fogTintB * wb + lightningFlash * 62);
+    }
 
     // ------------------------------------------------------------------
     // PASS 1: 3D Rotating Skybox (Mt. Fuji / Indian Temple Shikhara / Ghost Warships / Celestial Spire)
@@ -395,7 +437,7 @@ export class WolfensteinAsciiRenderer {
       for (let row = 0; row < horizon; row++) {
         const skyT = row / Math.max(1, horizon);
 
-        // Distant ridge / sea swell line
+        // Distant ridge / sea swell line (veiled softly in 3D dense fog for true aerial perspective)
         if (row >= ridgeTopRow && row < horizon) {
           const depthT = (row - ridgeTopRow) / Math.max(1, horizon - ridgeTopRow);
           let rr = (isNight ? 20 : isDuskOrDawn ? 48 : 44) * (1 - depthT * 0.25);
@@ -412,69 +454,85 @@ export class WolfensteinAsciiRenderer {
           } else if (isCelestialSky) {
             rr = 136; rg = 128; rb = 164;
           }
-          const ch = isSeaSky ? 126 : depthT < 0.25 ? 94 : depthT < 0.65 ? 58 : 46;
-          terminal.setCell(col, row, ch, rr + 24, rg + 26, rb + 32, rr, rg, rb, 0);
+          let rFr = rr + 24;
+          let rFg = rg + 26;
+          let rFb = rb + 32;
+          let ch = isSeaSky ? 126 : depthT < 0.25 ? 94 : depthT < 0.65 ? 58 : 46;
+          if (isDenseFog3D) {
+            const veil = (0.62 + depthT * 0.28) * fogK3D;
+            rr = rr * (1 - veil) + fogR * veil;
+            rg = rg * (1 - veil) + fogG * veil;
+            rb = rb * (1 - veil) + fogB * veil;
+            rFr = rFr * (1 - veil) + (fogR + 10) * veil;
+            rFg = rFg * (1 - veil) + (fogG + 12) * veil;
+            rFb = rFb * (1 - veil) + (fogB + 14) * veil;
+            if (depthT > 0.45 && fogK3D > 0.4) ch = 46;
+          }
+          terminal.setCell(col, row, ch, rFr, rFg, rFb, rr, rg, rb, 0);
           continue;
         }
 
         // Distant Landmark Silhouette (Mt. Fuji / Indian Shikhara / Ghost Galleon / Celestial Spire)
         if (fujiHeight > 2 && row >= fujiTopRow && row < horizon) {
+          const fujiVertT = (row - fujiTopRow) / Math.max(1, horizon - fujiTopRow);
+          let fCh = 58;
+          let fFr = 0;
+          let fFg = 0;
+          let fFb = 0;
+          let fBr = 0;
+          let fBg = 0;
+          let fBb = 0;
+          let fBold = 0;
           if (isIndiaSky) {
             const topGold = row <= fujiTopRow + 2;
-            terminal.setCell(
-              col,
-              row,
-              topGold ? 42 : row % 2 === 0 ? 61 : 35,
-              topGold ? 255 : 228,
-              topGold ? 236 : 162,
-              topGold ? 112 : 78,
-              topGold ? 182 : 118,
-              topGold ? 126 : 68,
-              topGold ? 34 : 32,
-              topGold ? 1 : 0
-            );
+            fCh = topGold ? 42 : row % 2 === 0 ? 61 : 35;
+            fFr = topGold ? 255 : 228;
+            fFg = topGold ? 236 : 162;
+            fFb = topGold ? 112 : 78;
+            fBr = topGold ? 182 : 118;
+            fBg = topGold ? 126 : 68;
+            fBb = topGold ? 34 : 32;
+            fBold = topGold ? 1 : 0;
           } else if (isSeaSky) {
             const hull = row > horizon - 3;
-            terminal.setCell(
-              col,
-              row,
-              hull ? 61 : 47,
-              hull ? 78 : 172,
-              hull ? 56 : 196,
-              hull ? 48 : 212,
-              hull ? 34 : 42,
-              hull ? 24 : 62,
-              hull ? 22 : 78,
-              0
-            );
+            fCh = hull ? 61 : 47;
+            fFr = hull ? 78 : 172;
+            fFg = hull ? 56 : 196;
+            fFb = hull ? 48 : 212;
+            fBr = hull ? 34 : 42;
+            fBg = hull ? 24 : 62;
+            fBb = hull ? 22 : 78;
           } else if (row <= fujiSnowLine) {
             const snowGlow = isCelestialSky ? 1.15 : isDuskOrDawn ? 1.0 : isNight ? 0.68 : 1.05;
-            terminal.setCell(
-              col,
-              row,
-              row === fujiTopRow ? 94 : 47,
-              235 * snowGlow,
-              (isDuskOrDawn ? 205 : 235) * snowGlow,
-              (isDuskOrDawn ? 208 : 248) * snowGlow,
-              152 * snowGlow,
-              (isDuskOrDawn ? 128 : 158) * snowGlow,
-              168 * snowGlow,
-              0
-            );
+            fCh = row === fujiTopRow ? 94 : 47;
+            fFr = 235 * snowGlow;
+            fFg = (isDuskOrDawn ? 205 : 235) * snowGlow;
+            fFb = (isDuskOrDawn ? 208 : 248) * snowGlow;
+            fBr = 152 * snowGlow;
+            fBg = (isDuskOrDawn ? 128 : 158) * snowGlow;
+            fBb = 168 * snowGlow;
           } else {
-            terminal.setCell(
-              col,
-              row,
-              58,
-              isDuskOrDawn ? 92 : 68,
-              isDuskOrDawn ? 68 : 82,
-              isDuskOrDawn ? 96 : 112,
-              isDuskOrDawn ? 54 : 38,
-              isDuskOrDawn ? 42 : 48,
-              isDuskOrDawn ? 64 : 72,
-              0
-            );
+            fCh = 58;
+            fFr = isDuskOrDawn ? 92 : 68;
+            fFg = isDuskOrDawn ? 68 : 82;
+            fFb = isDuskOrDawn ? 96 : 112;
+            fBr = isDuskOrDawn ? 54 : 38;
+            fBg = isDuskOrDawn ? 42 : 48;
+            fBb = isDuskOrDawn ? 64 : 72;
           }
+          if (isDenseFog3D) {
+            // Dreamy sumi-e ink-wash aerial perspective so Mt. Fuji dissolves gracefully into mist
+            const veil = (0.64 + fujiVertT * 0.28) * fogK3D;
+            fFr = fFr * (1 - veil) + (fogR + 12) * veil;
+            fFg = fFg * (1 - veil) + (fogG + 14) * veil;
+            fFb = fFb * (1 - veil) + (fogB + 16) * veil;
+            fBr = fBr * (1 - veil) + fogR * veil;
+            fBg = fBg * (1 - veil) + fogG * veil;
+            fBb = fBb * (1 - veil) + fogB * veil;
+            fBold = 0;
+            if (fujiVertT > 0.55 && fogK3D > 0.45) fCh = 46;
+          }
+          terminal.setCell(col, row, fCh, fFr, fFg, fFb, fBr, fBg, fBb, fBold);
           continue;
         }
 
@@ -513,13 +571,33 @@ export class WolfensteinAsciiRenderer {
         let fg = g + 18;
         let fb = b + 22;
 
-        // Soft animated cloud wisps (expand into rolling dark storm / snow / fog overcast decks during bad weather)
-        const cloudSpeed = weather === 'rain' ? 0.24 : weather === 'snow' ? 0.14 : 0.06;
+        // Soft animated cloud wisps (expand into rolling dark storm / snow / silky fog overcast decks)
+        const cloudSpeed = weather === 'rain' ? 0.24 : weather === 'snow' ? 0.14 : 0.045;
         const cloudNoise =
           Math.sin(rayAngle * 4.5 + tSec * cloudSpeed + row * 0.22) *
           Math.cos(rayAngle * 9.2 - tSec * cloudSpeed * 0.7 + row * 0.14);
         const cloudThreshold = 0.52 - overcastCover * 0.78;
-        if (skyT > (overcastCover > 0.35 ? 0.02 : 0.18) && skyT < (overcastCover > 0.35 ? 0.96 : 0.72) && cloudNoise > cloudThreshold) {
+        if (weather === 'fog' && overcastCover > 0.25) {
+          // Silky, low-contrast mist canopy without harsh '=' stripe bands
+          const mistDrift =
+            Math.sin(rayAngle * 2.8 + tSec * 0.055 + row * 0.09) * 0.5 +
+            Math.cos(rayAngle * 5.6 - tSec * 0.038 + row * 0.15) * 0.5;
+          const lift = mistDrift * 9 * fogK3D;
+          r = Math.max(0, Math.min(240, r + lift));
+          g = Math.max(0, Math.min(242, g + lift * 1.05));
+          b = Math.max(0, Math.min(248, b + lift * 1.1));
+          fr = Math.min(245, r + 15);
+          fg = Math.min(247, g + 17);
+          fb = Math.min(252, b + 19);
+          // Delicate sparse mist texture only along gentle wave crests
+          if (mistDrift > 0.52 && (col + row * 3) % 5 === 0) {
+            ch = 126; // '~'
+          } else if (mistDrift > 0.18 && (col * 3 + row) % 7 === 0) {
+            ch = 46; // '.'
+          } else {
+            ch = 32; // clean smooth mist fill
+          }
+        } else if (skyT > (overcastCover > 0.35 ? 0.02 : 0.18) && skyT < (overcastCover > 0.35 ? 0.96 : 0.72) && cloudNoise > cloudThreshold) {
           const denseCloud = cloudNoise > cloudThreshold + 0.28;
           ch = denseCloud ? (weather === 'rain' ? 35 : 61) : 126; // '#' '=' or '~'
           if (weather === 'rain' && overcastCover > 0.25) {
@@ -537,13 +615,6 @@ export class WolfensteinAsciiRenderer {
             fr = Math.min(255, r + 52);
             fg = Math.min(255, g + 56);
             fb = Math.min(255, b + 64);
-          } else if (weather === 'fog' && overcastCover > 0.25) {
-            r = Math.min(255, r * 0.45 + 78);
-            g = Math.min(255, g * 0.45 + 88);
-            b = Math.min(255, b * 0.45 + 96);
-            fr = Math.min(255, r + 42);
-            fg = Math.min(255, g + 46);
-            fb = Math.min(255, b + 50);
           } else {
             fr = Math.min(255, r + (isDuskOrDawn ? 85 : 58));
             fg = Math.min(255, g + (isDuskOrDawn ? 48 : 54));
@@ -581,7 +652,7 @@ export class WolfensteinAsciiRenderer {
     for (let row = Math.max(0, horizon); row < rows; row++) {
       const p = row - horizon + 0.5;
       const rowDist = posZ / p;
-      const fogFactor = Math.max(0, Math.min(1, 1 - rowDist / (effectiveMaxDist * 0.92)));
+      const fogFactor = compute3DFogFactor(rowDist, effectiveMaxDist * 0.92, 0);
 
       const floorStepX = (rowDist * (rayDirX1 - rayDirX0)) / cols;
       const floorStepY = (rowDist * (rayDirY1 - rayDirY0)) / cols;
@@ -597,7 +668,24 @@ export class WolfensteinAsciiRenderer {
         floorY += floorStepY;
 
         if (fogFactor <= 0.04) {
-          terminal.setCell(col, row, 46, fogR, fogG, fogB, fogR * 0.7, fogG * 0.7, fogB * 0.7, 0);
+          if (isDenseFog3D) {
+            // Smooth horizon mist fill matching skyHoriz seamlessly (no grainy dotted bar)
+            const subtleDot = (col * 5 + row * 3) % 11 === 0 ? 46 : 32;
+            terminal.setCell(
+              col,
+              row,
+              subtleDot,
+              Math.min(245, fogR + 10),
+              Math.min(247, fogG + 12),
+              Math.min(252, fogB + 14),
+              fogR * 0.96,
+              fogG * 0.96,
+              fogB * 0.96,
+              0
+            );
+          } else {
+            terminal.setCell(col, row, 46, fogR, fogG, fogB, fogR * 0.7, fogG * 0.7, fogB * 0.7, 0);
+          }
           continue;
         }
 
@@ -950,12 +1038,13 @@ export class WolfensteinAsciiRenderer {
           lb = Math.min(1.55, lb + (gb / 255) * strength * 0.86);
         }
 
+        const fogBgScale = isDenseFog3D ? 0.96 : 0.72;
         const outFr = fr * lr * fogFactor + fogR * (1 - fogFactor);
         const outFg = fg * lg * fogFactor + fogG * (1 - fogFactor);
         const outFb = fb * lb * fogFactor + fogB * (1 - fogFactor);
-        const outBr = br * lr * fogFactor + fogR * 0.72 * (1 - fogFactor);
-        const outBg = bg * lg * fogFactor + fogG * 0.72 * (1 - fogFactor);
-        const outBb = bb * lb * fogFactor + fogB * 0.72 * (1 - fogFactor);
+        const outBr = br * lr * fogFactor + fogR * fogBgScale * (1 - fogFactor);
+        const outBg = bg * lg * fogFactor + fogG * fogBgScale * (1 - fogFactor);
+        const outBb = bb * lb * fogFactor + fogB * fogBgScale * (1 - fogFactor);
 
         terminal.setCell(col, row, ch, outFr, outFg, outFb, outBr, outBg, outBb, floorBold);
       }
@@ -1076,7 +1165,7 @@ export class WolfensteinAsciiRenderer {
       const drawEnd = Math.min(rows - 1, drawEndRaw);
       this.wallTopBuffer[col] = drawStart;
 
-      const fogFactor = Math.max(isMonWall ? 0.14 : 0.06, Math.min(1, 1 - hit.perpDist / effectiveMaxDist));
+      const fogFactor = compute3DFogFactor(hit.perpDist, effectiveMaxDist, isMonWall ? 0.14 : 0.08);
 
       // Compute dynamic light at the exact 3D wall surface hit point
       const hitWorldX = view.camX + rayDirX * hit.perpDist;
@@ -1184,12 +1273,13 @@ export class WolfensteinAsciiRenderer {
         const eLg = wEmissive ? Math.max(1.05, lg) : lg;
         const eLb = wEmissive ? Math.max(1.05, lb) : lb;
 
+        const wallFogBgScale = isDenseFog3D ? 0.94 : 0.72;
         const outFr = wR * eLr * ao * fogFactor + fogR * (1 - fogFactor);
         const outFg = wG * eLg * ao * fogFactor + fogG * (1 - fogFactor);
         const outFb = wB * eLb * ao * fogFactor + fogB * (1 - fogFactor);
-        const outBr = wBgR * eLr * ao * fogFactor + fogR * 0.72 * (1 - fogFactor);
-        const outBg = wBgG * eLg * ao * fogFactor + fogG * 0.72 * (1 - fogFactor);
-        const outBb = wBgB * eLb * ao * fogFactor + fogB * 0.72 * (1 - fogFactor);
+        const outBr = wBgR * eLr * ao * fogFactor + fogR * wallFogBgScale * (1 - fogFactor);
+        const outBg = wBgG * eLg * ao * fogFactor + fogG * wallFogBgScale * (1 - fogFactor);
+        const outBb = wBgB * eLb * ao * fogFactor + fogB * wallFogBgScale * (1 - fogFactor);
 
         terminal.setCell(col, row, wCh, outFr, outFg, outFb, outBr, outBg, outBb, wBold);
       }
@@ -1343,9 +1433,10 @@ export class WolfensteinAsciiRenderer {
       if (transformY <= 0.28 || transformY > objMaxDist) continue;
 
       const screenX = Math.floor((cols * 0.5) * (1 + transformX / transformY));
-      const fogFactor = Math.max(
-        obj.kind === 'monument' ? 0.28 : 0.08,
-        Math.min(1, 1 - transformY / objMaxDist)
+      const fogFactor = compute3DFogFactor(
+        transformY,
+        objMaxDist,
+        obj.kind === 'monument' ? 0.28 : obj.kind === 'enemy' ? 0.22 : 0.10
       );
 
       // Compute dynamic light at object world position
@@ -1590,7 +1681,19 @@ export class WolfensteinAsciiRenderer {
     // ------------------------------------------------------------------
     this.drawSeasonalOverlay(terminal, season, snowBuildup, sakuraProximity, cols, rows, tSec);
     if (weather !== 'clear' && weatherIntensity > 0.04) {
-      this.drawWeatherOverlay(terminal, weather, weatherIntensity, lightningFlash, cols, rows, tSec);
+      this.drawWeatherOverlay(
+        terminal,
+        weather,
+        weatherIntensity,
+        lightningFlash,
+        cols,
+        rows,
+        tSec,
+        horizon,
+        fogR,
+        fogG,
+        fogB
+      );
     }
 
     // ------------------------------------------------------------------
@@ -2476,7 +2579,11 @@ export class WolfensteinAsciiRenderer {
     lightningFlash: number,
     cols: number,
     rows: number,
-    tSec: number
+    tSec: number,
+    horizon = Math.floor(rows * 0.48),
+    fogR = 112,
+    fogG = 128,
+    fogB = 142
   ): void {
     const k = Math.max(0, Math.min(1, intensity));
 
@@ -2622,33 +2729,73 @@ export class WolfensteinAsciiRenderer {
         );
       }
     } else if (weather === 'fog') {
-      // Thick rolling multi-band atmospheric ASCII mist banks across horizon & mid-ground
-      const mistStart = Math.floor(rows * 0.08);
-      const mistEnd = Math.floor(rows * 0.92);
-      for (let row = mistStart; row < mistEnd; row += 1) {
-        const vNorm = (row - mistStart) / Math.max(1, mistEnd - mistStart);
-        const bandDensity = (0.35 + 0.65 * Math.sin(vNorm * Math.PI)) * k;
-        if (bandDensity < 0.14) continue;
-        const rowPhase = tSec * (0.48 + (row % 3) * 0.22) + row * 0.27;
-        for (let col = (row & 1); col < cols; col += 2) {
-          const wisp = Math.sin(col * 0.062 + rowPhase) * Math.cos(col * 0.031 - rowPhase * 0.65 + row * 0.11);
-          if (wisp < 0.16 - bandDensity * 0.32) continue;
+      // Smooth, depth-aware drifting valley mist across the mid-horizon band.
+      // Preserves near-field foreground clarity, enemy nameplates/HP bars, and eliminates checkerboard noise.
+      const mistStart = Math.max(0, horizon - Math.floor(rows * 0.14));
+      const mistEnd = Math.min(rows - 1, horizon + Math.floor(rows * 0.26));
+      const mistSpan = Math.max(1, mistEnd - mistStart);
+      const posZ = rows * 0.52;
+      const mistTintR = Math.min(238, fogR + 18);
+      const mistTintG = Math.min(242, fogG + 20);
+      const mistTintB = Math.min(248, fogB + 22);
+
+      for (let row = mistStart; row <= mistEnd; row += 1) {
+        const vNorm = (row - mistStart) / mistSpan;
+        // Smooth bell curve peaking right around the horizon & lower valley wall bases
+        const vertEnv = Math.pow(Math.sin(vNorm * Math.PI), 1.45);
+        if (vertEnv < 0.04) continue;
+
+        const floorDist = row >= horizon ? posZ / Math.max(0.5, row - horizon + 0.5) : 99;
+        const driftA = tSec * 0.26 + row * 0.13;
+        const driftB = -tSec * 0.17 + row * 0.08;
+
+        for (let col = 0; col < cols; col += 1) {
+          const zWall = this.zBuffer[col] || 99;
+          const cellDist =
+            row >= horizon
+              ? Math.min(zWall, floorDist)
+              : row >= this.wallTopBuffer[col]
+                ? zWall
+                : 99;
+
+          // Keep close foreground (within ~3.4 tiles) crisp and completely unobstructed
+          const depthMask = Math.max(0, Math.min(1, (cellDist - 3.4) / 7.2));
+          if (depthMask <= 0.02) continue;
+
           const idx = row * cols + col;
-          const dense = wisp > 0.48;
-          const ch = dense ? 126 : wisp > 0.26 ? 58 : 46; // '~' ':' '.'
-          const blend = Math.min(0.72, (dense ? 0.56 : 0.34) * k);
-          terminal.setCell(
-            col,
-            row,
-            ch,
-            188 + (dense ? 24 : 0),
-            202 + (dense ? 22 : 0),
-            212 + (dense ? 20 : 0),
-            terminal.back.bgR[idx] * (1 - blend) + 138 * blend,
-            terminal.back.bgG[idx] * (1 - blend) + 150 * blend,
-            terminal.back.bgB[idx] * (1 - blend) + 162 * blend,
-            0
-          );
+          const existingCh = terminal.back.chars[idx];
+          const existingBold = terminal.back.bold[idx];
+
+          // Never overwrite crisp enemy nameplates, letters, digits, or bold combat UI accents
+          const isLabelChar =
+            existingBold === 1 ||
+            (existingCh >= 48 && existingCh <= 57) ||
+            (existingCh >= 65 && existingCh <= 90) ||
+            (existingCh >= 97 && existingCh <= 122);
+          if (isLabelChar) continue;
+
+          // Continuous slow-rolling horizontal mist plumes (zero checkerboard stepping)
+          const wave =
+            Math.sin(col * 0.036 + driftA) * 0.55 +
+            Math.cos(col * 0.021 + driftB) * 0.45;
+          const plume = 0.5 + 0.5 * wave; // 0..1 smooth silk ribbon
+          const alpha = Math.min(0.42, (0.12 + 0.34 * plume) * vertEnv * depthMask * k);
+          if (alpha < 0.03) continue;
+
+          const outFr = terminal.back.fgR[idx] * (1 - alpha) + mistTintR * alpha;
+          const outFg = terminal.back.fgG[idx] * (1 - alpha) + mistTintG * alpha;
+          const outFb = terminal.back.fgB[idx] * (1 - alpha) + mistTintB * alpha;
+          const outBr = terminal.back.bgR[idx] * (1 - alpha) + fogR * alpha;
+          const outBg = terminal.back.bgG[idx] * (1 - alpha) + fogG * alpha;
+          const outBb = terminal.back.bgB[idx] * (1 - alpha) + fogB * alpha;
+
+          // Preserve scene geometry characters; only place subtle '~' wisps on open empty sky/far haze
+          let outCh = existingCh;
+          if (existingCh === 32 && cellDist > 12 && plume > 0.72 && vertEnv > 0.45 && (col + row * 2) % 4 === 0) {
+            outCh = 126; // delicate '~' mist wisp
+          }
+
+          terminal.setCell(col, row, outCh, outFr, outFg, outFb, outBr, outBg, outBb, 0);
         }
       }
     }

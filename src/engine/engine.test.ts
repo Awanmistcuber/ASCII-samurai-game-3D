@@ -8,6 +8,11 @@ import {
   getDeathBurstStyle,
 } from './battleEffects';
 import {
+  ENEMY_VISUAL_SPECS,
+  drawCrispCrocodile25D,
+  drawCrispEnemy25D,
+} from './isometricEntities25d';
+import {
   BESTIARY_ENTRIES,
   BESTIARY_ORDER,
   BIOME_LORE_ENTRIES,
@@ -1485,6 +1490,191 @@ test('ASCII Bestiary, Biome Lore, and Samurai Legends track discoveries and pers
   assert.equal(loaded.shrinesPurified, 2);
   assert.equal(loaded.monumentsDiscovered[0], 'himeji-castle');
 });
+
+test('2.5D isometric enemies render bespoke silhouettes across all 18 archetypes and crocodiles animate articulated leaps & bite attacks', () => {
+  const createRecordingCtx = () => {
+    let drawCalls = 0;
+    let arcOrEllipseCalls = 0;
+    let strokeCalls = 0;
+    let fillCalls = 0;
+    let saveDepth = 0;
+    const noop = () => undefined;
+    const target: Record<string, unknown> = {
+      fillStyle: '#000',
+      strokeStyle: '#000',
+      lineWidth: 1,
+      lineCap: 'butt',
+      lineJoin: 'miter',
+      globalAlpha: 1,
+      font: '10px monospace',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      save: () => {
+        saveDepth++;
+      },
+      restore: () => {
+        saveDepth--;
+      },
+      fill: () => {
+        drawCalls++;
+        fillCalls++;
+      },
+      stroke: () => {
+        drawCalls++;
+        strokeCalls++;
+      },
+      fillRect: () => {
+        drawCalls++;
+        fillCalls++;
+      },
+      strokeRect: () => {
+        drawCalls++;
+        strokeCalls++;
+      },
+      fillText: () => {
+        drawCalls++;
+      },
+      strokeText: () => {
+        drawCalls++;
+      },
+      arc: () => {
+        arcOrEllipseCalls++;
+      },
+      ellipse: () => {
+        arcOrEllipseCalls++;
+      },
+      createLinearGradient: () => ({ addColorStop: noop }),
+      createRadialGradient: () => ({ addColorStop: noop }),
+    };
+
+    const proxy = new Proxy(target, {
+      get(obj, prop: string) {
+        if (prop in obj) return obj[prop];
+        return noop;
+      },
+      set(obj, prop: string, val) {
+        obj[prop] = val;
+        return true;
+      },
+    }) as unknown as CanvasRenderingContext2D;
+
+    return {
+      ctx: proxy,
+      getStats: () => ({ drawCalls, arcOrEllipseCalls, strokeCalls, fillCalls, saveDepth }),
+      reset: () => {
+        drawCalls = 0;
+        arcOrEllipseCalls = 0;
+        strokeCalls = 0;
+        fillCalls = 0;
+        saveDepth = 0;
+      },
+    };
+  };
+
+  const proj = (wx: number, wy: number, wz: number) =>
+    projectIsometric(wx, wy, wz, 20, 20, 0, 42, 21, 30, 640, 360);
+
+  const archetypes = Object.keys(ENEMY_SPECS) as EnemyArchetype[];
+  assert.equal(archetypes.length, 18);
+  assert.equal(Object.keys(ENEMY_VISUAL_SPECS).length, 18);
+
+  const states: Array<'patrol' | 'windup' | 'attack' | 'stagger' | 'dying'> = [
+    'patrol',
+    'windup',
+    'attack',
+    'stagger',
+    'dying',
+  ];
+
+  for (let i = 0; i < archetypes.length; i++) {
+    const kind = archetypes[i];
+    const enemy = createEnemy(i + 1, kind, 20, 20, 1.2);
+    enemy.vx = 1.6;
+    enemy.vy = -0.8;
+    enemy.walkCycle = 2.4;
+
+    for (const st of states) {
+      enemy.state = st;
+      enemy.stateTimer = st === 'attack' ? 0.16 : 0.35;
+      enemy.koTimer = st === 'dying' ? 0.14 : 0;
+
+      const rec = createRecordingCtx();
+      const bounds = drawCrispEnemy25D(rec.ctx, enemy, proj, 0, kind === 'tengu' ? 0.25 : 0, 42, 4.2);
+      const stats = rec.getStats();
+
+      assert.equal(stats.saveDepth, 0, `${kind} (${st}) must keep canvas save/restore stack balanced`);
+      assert.ok(
+        Number.isFinite(bounds.minPxX) &&
+          Number.isFinite(bounds.minPxY) &&
+          bounds.maxPxX > bounds.minPxX &&
+          bounds.maxPxY > bounds.minPxY,
+        `${kind} (${st}) must return valid finite screen bounds`
+      );
+      const minCalls = st === 'dying' ? 6 : 10;
+      assert.ok(
+        stats.drawCalls >= minCalls,
+        `${kind} (${st}) should render rich multi-part 2.5D structure (got ${stats.drawCalls} draw calls)`
+      );
+    }
+  }
+
+  // Crocodile: verify patrol, stalk, submerge_telegraph, leap (ascent + snap crunch), and recover
+  const croc = createCrocodile(7, 20.5, 20.5, 0.35);
+  croc.leapStartX = 19.2;
+  croc.leapStartY = 20.0;
+  croc.leapTargetX = 21.8;
+  croc.leapTargetY = 20.8;
+
+  const crocStateCalls: Record<string, number> = {};
+  const crocTests: Array<{
+    key: string;
+    state: typeof croc.state;
+    leapProgress: number;
+    leapZ: number;
+  }> = [
+    { key: 'patrol', state: 'patrol', leapProgress: 0, leapZ: 0 },
+    { key: 'stalk', state: 'stalk', leapProgress: 0, leapZ: 0 },
+    { key: 'submerge_telegraph', state: 'submerge_telegraph', leapProgress: 0, leapZ: 0 },
+    { key: 'leap_ascent', state: 'leap', leapProgress: 0.32, leapZ: Math.sin(0.32 * Math.PI) * 1.45 },
+    { key: 'leap_snap', state: 'leap', leapProgress: 0.68, leapZ: Math.sin(0.68 * Math.PI) * 1.45 },
+    { key: 'recover', state: 'recover', leapProgress: 0, leapZ: 0 },
+  ];
+
+  for (const ct of crocTests) {
+    croc.state = ct.state;
+    croc.leapProgress = ct.leapProgress;
+    croc.swimPhase = 3.1;
+    croc.stateTimer = 0.25;
+
+    const rec = createRecordingCtx();
+    const bounds = drawCrispCrocodile25D(rec.ctx, croc, proj, ct.leapZ, 42, 6.4);
+    const stats = rec.getStats();
+
+    assert.equal(stats.saveDepth, 0, `crocodile (${ct.key}) must keep canvas save/restore stack balanced`);
+    assert.ok(
+      Number.isFinite(bounds.minPxX) &&
+        Number.isFinite(bounds.minPxY) &&
+        bounds.maxPxX > bounds.minPxX &&
+        bounds.maxPxY > bounds.minPxY,
+      `crocodile (${ct.key}) must return valid finite bounds`
+    );
+    assert.ok(
+      stats.drawCalls >= 28,
+      `crocodile (${ct.key}) should render detailed multi-segment anatomy (got ${stats.drawCalls} draw calls)`
+    );
+    crocStateCalls[ct.key] = stats.drawCalls;
+  }
+
+  assert.ok(
+    crocStateCalls.submerge_telegraph > crocStateCalls.patrol,
+    'crocodile submerge telegraph should draw bubbling warning & ambush VFX'
+  );
+  assert.ok(
+    crocStateCalls.leap_snap > crocStateCalls.patrol + 10,
+    'crocodile leaping bite snap should draw water eruption, splash arcs, and fang-crunch VFX'
+  );
+});
+
 
 
 

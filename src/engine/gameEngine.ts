@@ -241,6 +241,13 @@ export class SamuraiGameEngine {
   private touchMoveY = 0;
   private touchTurnRate = 0;
   private orientationBlocked = false;
+  private overlayPaused = false;
+  private lastWheelSwordAt = 0;
+  private uiHandlers: {
+    onRequestStart?: () => void;
+    onToggleBestiary?: () => void;
+    onDismissOverlay?: (reason: 'confirm' | 'cancel') => void;
+  } = {};
 
   // Title camera tour state
   private titleCamX = 127.0;
@@ -375,7 +382,15 @@ export class SamuraiGameEngine {
 
     canvas.addEventListener('pointerdown', (e) => {
       this.ambientAudio.unlock(this.audio.getContext());
-      if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
+      if (
+        this.phase !== 'playing' ||
+        this.worldMapOpen ||
+        this.armoryOpen ||
+        this.orientationBlocked ||
+        this.overlayPaused
+      ) {
+        return;
+      }
 
       // Touch drag on open canvas: smooth 1P camera look (or 2.5D tap-to-aim) without interfering with multi-touch controls
       if (e.pointerType === 'touch') {
@@ -411,6 +426,27 @@ export class SamuraiGameEngine {
       }
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        if (
+          this.phase !== 'playing' ||
+          this.worldMapOpen ||
+          this.armoryOpen ||
+          this.orientationBlocked ||
+          this.overlayPaused
+        ) {
+          return;
+        }
+        if (Math.abs(e.deltaY) < 4) return;
+        e.preventDefault();
+        const now = performance.now();
+        if (now - this.lastWheelSwordAt < 160) return;
+        this.lastWheelSwordAt = now;
+        this.cycleSword();
+      },
+      { passive: false }
+    );
 
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
@@ -735,6 +771,23 @@ export class SamuraiGameEngine {
     if (blocked) {
       this.clearAllInputs();
     }
+  }
+
+  public setOverlayPaused(paused: boolean): void {
+    if (this.overlayPaused === paused) return;
+    this.overlayPaused = paused;
+    this.clearAllInputs();
+    if (!paused && this.phase === 'playing') {
+      this.canvas?.focus();
+    }
+  }
+
+  public setUiHandlers(handlers: {
+    onRequestStart?: () => void;
+    onToggleBestiary?: () => void;
+    onDismissOverlay?: (reason: 'confirm' | 'cancel') => void;
+  }): void {
+    this.uiHandlers = handlers;
   }
 
   public setTouchMove(x: number, y: number): void {
@@ -1187,8 +1240,8 @@ export class SamuraiGameEngine {
     this.reactionBanner = {
       text:
         this.viewMode === 'isometric'
-          ? '2.5D ISOMETRIC HYBRID MODE [T]'
-          : '1P RAYCAST 3D MODE [T]',
+          ? '2.5D ISOMETRIC HYBRID MODE [M]'
+          : '1P RAYCAST 3D MODE [M]',
       color: this.viewMode === 'isometric' ? '#5eead4' : '#e5c896',
       timer: 1.5,
     };
@@ -1578,7 +1631,11 @@ export class SamuraiGameEngine {
     if (this.phase === 'title') {
       if (code === 'Enter' || code === 'Space') {
         e.preventDefault();
-        this.startNewGame(this.world.seed);
+        if (this.uiHandlers.onRequestStart) {
+          this.uiHandlers.onRequestStart();
+        } else {
+          this.startNewGame(this.world.seed);
+        }
       }
       return;
     }
@@ -1587,6 +1644,31 @@ export class SamuraiGameEngine {
       if (code === 'Enter' || code === 'Space') {
         e.preventDefault();
         this.startNewGame();
+      }
+      return;
+    }
+
+    if (code === 'Period') {
+      e.preventDefault();
+      this.toggleMute();
+      return;
+    }
+
+    if (this.overlayPaused) {
+      if (code === 'Enter' || code === 'Space') {
+        e.preventDefault();
+        this.uiHandlers.onDismissOverlay?.('confirm');
+        return;
+      }
+      if (code === 'Escape' || code === 'KeyP') {
+        e.preventDefault();
+        this.uiHandlers.onDismissOverlay?.('cancel');
+        return;
+      }
+      if (code === 'Comma') {
+        e.preventDefault();
+        this.uiHandlers.onToggleBestiary?.();
+        return;
       }
       return;
     }
@@ -1605,13 +1687,13 @@ export class SamuraiGameEngine {
       return;
     }
 
-    if (code === 'KeyM') {
+    if (this.phase !== 'playing') return;
+
+    if (code === 'Comma') {
       e.preventDefault();
-      this.toggleMute();
+      this.uiHandlers.onToggleBestiary?.();
       return;
     }
-
-    if (this.phase !== 'playing') return;
 
     if (code === 'Tab') {
       e.preventDefault();
@@ -1627,27 +1709,27 @@ export class SamuraiGameEngine {
 
     if (this.worldMapOpen || this.armoryOpen) return;
 
-    if (code === 'KeyT') {
+    if (code === 'KeyM') {
       e.preventDefault();
       this.toggleViewMode();
       return;
     }
-    if (code === 'KeyV') {
+    if (code === 'BracketLeft') {
       e.preventDefault();
       this.cycleWeather();
       return;
     }
-    if (code === 'KeyN') {
+    if (code === 'BracketRight') {
       e.preventDefault();
       this.cycleSeason();
       return;
     }
-    if (code === 'KeyC' || code === 'Digit4') {
+    if (code === 'Digit4') {
       e.preventDefault();
       this.cycleSword();
       return;
     }
-    if (code === 'KeyB') {
+    if (code === 'KeyV') {
       e.preventDefault();
       this.toggleShield();
       return;
@@ -1691,7 +1773,8 @@ export class SamuraiGameEngine {
       this.phase === 'playing' &&
       !this.worldMapOpen &&
       !this.armoryOpen &&
-      !this.orientationBlocked
+      !this.orientationBlocked &&
+      !this.overlayPaused
     ) {
       const FIXED_STEP = 1 / 60;
       this.simAccumulator = Math.min(this.simAccumulator + dt, 0.1);
@@ -1880,8 +1963,8 @@ export class SamuraiGameEngine {
     if (this.justPressedKeys.has('Digit2')) this.switchStance('hi');
     if (this.justPressedKeys.has('Digit3')) this.switchStance('rai');
 
-    // Buffer one-shot actions
-    if (this.justPressedKeys.has('KeyJ') || this.justPressedKeys.has('KeyZ')) {
+    // Buffer one-shot actions (LMB / J Slash, RMB / K Parry, E / L Skill, Q / ; Burst)
+    if (this.justPressedKeys.has('KeyJ')) {
       this.attackBufferTimer = 0.13;
     }
     const groundZNow = this.getGroundElevationAt(this.playerX, this.playerY);
@@ -1905,23 +1988,23 @@ export class SamuraiGameEngine {
         this.dashBufferTimer = 0.12;
       }
     }
-    if (this.justPressedKeys.has('KeyE') || this.justPressedKeys.has('KeyK')) {
+    if (this.justPressedKeys.has('KeyE') || this.justPressedKeys.has('KeyL')) {
       this.skillBufferTimer = 0.13;
     }
-    if (this.justPressedKeys.has('KeyQ') || this.justPressedKeys.has('KeyL')) {
+    if (this.justPressedKeys.has('KeyQ') || this.justPressedKeys.has('Semicolon')) {
       this.tryElementalBurst();
     }
-    if (this.justPressedKeys.has('KeyR')) {
+    if (this.justPressedKeys.has('KeyK')) {
       this.triggerPerfectParry();
     }
-    if (this.justPressedKeys.has('KeyX')) {
-      this.triggerCycloneSlash();
-    }
-    if (this.justPressedKeys.has('KeyG')) {
+    if (this.justPressedKeys.has('KeyR')) {
       this.triggerBladeWave();
     }
-    if (this.justPressedKeys.has('KeyH')) {
+    if (this.justPressedKeys.has('KeyB')) {
       this.triggerSkyPlunge();
+    }
+    if (this.justPressedKeys.has('KeyN')) {
+      this.triggerCycloneSlash();
     }
     if (this.justPressedKeys.has('KeyF')) {
       this.tryInteract();

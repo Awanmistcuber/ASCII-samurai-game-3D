@@ -181,7 +181,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               e.currentTarget.blur();
               onToggleViewMode();
             }}
-            title="Toggle First-Person 3D Raycast / Isometric 2.5D Hybrid [T]"
+            title="Toggle First-Person 3D Raycast / Isometric 2.5D Hybrid [M]"
             className={`pointer-events-auto border font-terminal flex items-center gap-1.5 sm:gap-2 cursor-pointer transition-colors whitespace-nowrap ${
               compactTop
                 ? 'min-h-[34px] px-2.5 py-1 text-[10px] sm:text-[11px]'
@@ -209,7 +209,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   ? '1P 3D'
                   : '[1P RAYCAST]'}
             </span>
-            {!compactTop && <span className="text-[#9e907d]">[T]</span>}
+            {!compactTop && <span className="text-[#9e907d]">[M]</span>}
             {!compactTop &&
               (hud.viewMode === 'isometric' ? (
                 <span className="text-[#93c5fd] tabular-nums">
@@ -317,7 +317,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 type="button"
                 tabIndex={-1}
                 aria-label={hud.muted ? 'Unmute Audio' : 'Mute Audio'}
-                title="Mute [M]"
+                title="Mute [.]"
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onToggleMute();
@@ -383,7 +383,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 type="button"
                 tabIndex={-1}
                 aria-label="Pause Game"
-                title="Pause [Esc]"
+                title="Pause [Esc / P]"
                 onClick={(e) => {
                   e.currentTarget.blur();
                   onTogglePause();
@@ -462,11 +462,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                       e.currentTarget.blur();
                       onCycleSeason();
                     }}
-                    title="Cycle Season [N] (Spring / Summer / Autumn / Winter)"
+                    title="Cycle Season ( ] ) (Spring / Summer / Autumn / Winter)"
                     className="hover:text-[#ffffff] underline decoration-dotted underline-offset-2 cursor-pointer shrink-0 font-semibold"
                     style={{ color: hud.seasonAccentHex }}
                   >
-                    {hud.seasonLabel} [N]
+                    {hud.seasonLabel} · ]
                   </button>
                   <span className="text-[#5a4e44]">·</span>
                   <button
@@ -476,10 +476,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                       e.currentTarget.blur();
                       onCycleWeather();
                     }}
-                    title="Cycle Weather [V]"
+                    title="Cycle Weather ( [ )"
                     className="text-[#c6dff2] hover:text-[#ffffff] underline decoration-dotted underline-offset-2 cursor-pointer shrink-0"
                   >
-                    {hud.weatherLabel} [V]
+                    {hud.weatherLabel} · [
                   </button>
                 </div>
                 {(hud.footingLabel !== 'Normal' || hud.snowBuildup >= 0.15) && (
@@ -611,7 +611,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </span>
           </div>
 
-          {/* Active Blade Cycle [C] & Ward Shield Toggle [B] */}
+          {/* Active Blade Cycle [4 / Scroll] & Ward Shield Toggle [V] */}
           <button
             type="button"
             tabIndex={-1}
@@ -619,14 +619,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               e.currentTarget.blur();
               onCycleSword();
             }}
-            title="Cycle Forged Swords [C] or Open Armory [I]"
+            title="Cycle Forged Swords [4 / Scroll] or Open Armory [I]"
             className="px-3 py-1.5 border text-xs font-terminal cursor-pointer whitespace-nowrap shrink-0"
             style={{
               backgroundColor: 'rgba(15, 13, 18, 0.88)',
               borderColor: activeSword.colorHex,
             }}
           >
-            <span className="text-[#9e907d]">[C]</span>{' '}
+            <span className="text-[#9e907d]">[4]</span>{' '}
             <span className="font-semibold" style={{ color: activeSword.colorHex }}>
               {activeSword.name}
             </span>
@@ -639,7 +639,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               e.currentTarget.blur();
               onToggleShield();
             }}
-            title="Toggle Samurai Ward Shield [B]"
+            title="Toggle Samurai Ward Shield [V]"
             className="px-3 py-1.5 border text-xs font-terminal cursor-pointer whitespace-nowrap shrink-0"
             style={{
               backgroundColor:
@@ -649,7 +649,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               borderColor: hud.shieldUnlocked && hud.shieldActive ? '#e5c896' : '#3a312c',
             }}
           >
-            <span className="text-[#9e907d]">[B]</span>{' '}
+            <span className="text-[#9e907d]">[V]</span>{' '}
             <span
               className="font-semibold"
               style={{
@@ -665,7 +665,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </button>
         </div>
 
-        {/* Fighting Arts Row: [R] Parry, [X] Cyclone, [G] Blade Wave, [H] Sky Plunge */}
+        {/* Fighting Arts Row: [RMB/K] Parry, [R] Blade Wave, [B] Sky Plunge, [N] 360° Cyclone */}
         <div className="flex flex-wrap items-center justify-center gap-1.5 pointer-events-auto">
           <button
             type="button"
@@ -674,14 +674,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               e.currentTarget.blur();
               onTriggerParry();
             }}
-            title="Perfect Parry & Riposte [R / Right-Click]"
+            title="Perfect Parry & Riposte [Right-Click / K]"
             className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
             style={{
               backgroundColor: hud.riposteReady || hud.parryActive ? 'rgba(48, 38, 16, 0.94)' : 'rgba(13, 11, 15, 0.84)',
               borderColor: hud.riposteReady || hud.parryActive ? '#fde047' : '#3a312c',
             }}
           >
-            <span className="text-[#9e907d]">[R]</span>{' '}
+            <span className="text-[#9e907d]">[RMB/K]</span>{' '}
             <span style={{ color: hud.riposteReady ? '#fde047' : hud.parryCooldown > 0 ? '#8c7e6d' : '#f3e7d3' }}>
               {hud.riposteReady ? 'RIPOSTE 1.85x!' : hud.parryCooldown > 0 ? `Parry ${hud.parryCooldown.toFixed(1)}s` : 'Parry'}
             </span>
@@ -692,36 +692,16 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             tabIndex={-1}
             onClick={(e) => {
               e.currentTarget.blur();
-              onTriggerCyclone();
-            }}
-            title="360° Cyclone Slash [X] (28 Stam)"
-            className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
-            style={{
-              backgroundColor: 'rgba(13, 11, 15, 0.84)',
-              borderColor: hud.cycloneCooldown > 0 ? '#2e2724' : '#3b6b64',
-            }}
-          >
-            <span className="text-[#9e907d]">[X]</span>{' '}
-            <span style={{ color: hud.cycloneCooldown > 0 ? '#8c7e6d' : '#5eead4' }}>
-              {hud.cycloneCooldown > 0 ? `Cyclone ${hud.cycloneCooldown.toFixed(1)}s` : '360° Cyclone'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
               onTriggerBladeWave();
             }}
-            title="Iaijutsu Piercing Blade Wave [G]"
+            title="Iaijutsu Piercing Blade Wave [R]"
             className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
             style={{
               backgroundColor: 'rgba(13, 11, 15, 0.84)',
               borderColor: hud.bladeWaveCooldown > 0 ? '#2e2724' : '#7c4128',
             }}
           >
-            <span className="text-[#9e907d]">[G]</span>{' '}
+            <span className="text-[#9e907d]">[R]</span>{' '}
             <span style={{ color: hud.bladeWaveCooldown > 0 ? '#8c7e6d' : '#fb923c' }}>
               {hud.bladeWaveCooldown > 0 ? `Wave ${hud.bladeWaveCooldown.toFixed(1)}s` : 'Blade Wave'}
             </span>
@@ -734,16 +714,36 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               e.currentTarget.blur();
               onTriggerPlunge();
             }}
-            title="Sky Plunge Earth-Slam [H] (32 Stam)"
+            title="Sky Plunge Earth-Slam [B] (32 Stam)"
             className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
             style={{
               backgroundColor: 'rgba(13, 11, 15, 0.84)',
               borderColor: hud.plungeCooldown > 0 ? '#2e2724' : '#5e3c78',
             }}
           >
-            <span className="text-[#9e907d]">[H]</span>{' '}
+            <span className="text-[#9e907d]">[B]</span>{' '}
             <span style={{ color: hud.plungeCooldown > 0 ? '#8c7e6d' : '#d8b4fe' }}>
               {hud.plungeCooldown > 0 ? `Plunge ${hud.plungeCooldown.toFixed(1)}s` : 'Sky Plunge'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onTriggerCyclone();
+            }}
+            title="360° Cyclone Slash [N] (28 Stam)"
+            className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
+            style={{
+              backgroundColor: 'rgba(13, 11, 15, 0.84)',
+              borderColor: hud.cycloneCooldown > 0 ? '#2e2724' : '#3b6b64',
+            }}
+          >
+            <span className="text-[#9e907d]">[N]</span>{' '}
+            <span style={{ color: hud.cycloneCooldown > 0 ? '#8c7e6d' : '#5eead4' }}>
+              {hud.cycloneCooldown > 0 ? `Cyclone ${hud.cycloneCooldown.toFixed(1)}s` : '360° Cyclone'}
             </span>
           </button>
         </div>

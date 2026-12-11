@@ -8,6 +8,7 @@ import {
   projectIsometric,
   unprojectIsometricToWorld,
 } from './isometric25d';
+import { drawCrispCrocodile25D, drawCrispEnemy25D } from './isometricEntities25d';
 import { getAmbientLight } from './lighting';
 import {
   MonumentPoint,
@@ -200,52 +201,6 @@ function getIsoTilePalette(
       if (theme === 'shadow') return { topRgb: [72, 86, 108], sideRgb: [36, 48, 68] };
       if (theme === 'sea') return { topRgb: [128, 104, 76], sideRgb: [74, 58, 42] };
       return { topRgb: [66, 128, 112], sideRgb: [32, 74, 72] };
-  }
-}
-
-function getEnemyForegroundPalette(archetype: EnemyEntity['archetype']): {
-  primary: string;
-  secondary: string;
-  accent: string;
-  scale: number;
-} {
-  switch (archetype) {
-    case 'bengal-tiger':
-      return { primary: '#fb923c', secondary: '#1c1512', accent: '#fde047', scale: 1.15 };
-    case 'sacred-peacock':
-      return { primary: '#2dd4bf', secondary: '#2563eb', accent: '#facc15', scale: 1.12 };
-    case 'sacred-elephant':
-      return { primary: '#e2e8f0', secondary: '#dc2626', accent: '#facc15', scale: 1.42 };
-    case 'king-cobra':
-      return { primary: '#4ade80', secondary: '#14532d', accent: '#facc15', scale: 0.98 };
-    case 'sacred-bull':
-      return { primary: '#f8fafc', secondary: '#cbd5e1', accent: '#fb923c', scale: 1.24 };
-    case 'gashadokuro':
-      return { primary: '#f1f5f9', secondary: '#475569', accent: '#ef4444', scale: 1.46 };
-    case 'umi-bozu':
-      return { primary: '#38bdf8', secondary: '#0f172a', accent: '#fde047', scale: 1.38 };
-    case 'oni':
-      return { primary: '#ef4444', secondary: '#7f1d1d', accent: '#fde047', scale: 1.28 };
-    case 'kitsune':
-      return { primary: '#fef3c7', secondary: '#dc2626', accent: '#fbbf24', scale: 1.06 };
-    case 'tengu':
-      return { primary: '#dc2626', secondary: '#1e1b2e', accent: '#facc15', scale: 1.1 };
-    case 'yurei':
-      return { primary: '#a7f3d0', secondary: '#0f766e', accent: '#5eead4', scale: 1.04 };
-    case 'yuki-onna':
-      return { primary: '#bae6fd', secondary: '#0369a1', accent: '#ffffff', scale: 1.04 };
-    case 'jorogumo':
-      return { primary: '#e11d48', secondary: '#1e1b24', accent: '#f472b6', scale: 1.12 };
-    case 'kappa':
-      return { primary: '#4ade80', secondary: '#15803d', accent: '#7dd3fc', scale: 0.9 };
-    case 'karakasa':
-      return { primary: '#f43f5e', secondary: '#fef3c7', accent: '#fb7185', scale: 0.92 };
-    case 'onmyoji':
-      return { primary: '#a855f7', secondary: '#3b0764', accent: '#e879f9', scale: 1.0 };
-    case 'ronin':
-      return { primary: '#f43f5e', secondary: '#27202b', accent: '#e5c896', scale: 1.04 };
-    default:
-      return { primary: '#ea580c', secondary: '#431407', accent: '#fed7aa', scale: 0.96 };
   }
 }
 
@@ -1997,112 +1952,7 @@ export class IsometricHybridRenderer {
     tileWPx: number,
     tSec: number
   ): { minPxX: number; minPxY: number; maxPxX: number; maxPxY: number } {
-    const pal = getEnemyForegroundPalette(enemy.archetype);
-    const groundPt = proj(enemy.x, enemy.y, groundZ);
-    const bob =
-      enemy.state === 'dying'
-        ? 0
-        : Math.abs(Math.sin(enemy.walkCycle * 2.2)) * 3.5;
-    const bodyPt = proj(enemy.x, enemy.y, groundZ + hoverZ);
-    const s = (tileWPx / 42) * pal.scale;
-    const dyingProg = enemy.state === 'dying' ? Math.max(0, Math.min(1, 1 - enemy.koTimer / 0.26)) : 0;
-    const dyingFade = enemy.state === 'dying' ? Math.max(0, 1 - dyingProg) : 1;
-    const dyingScale = enemy.state === 'dying' ? 1 + dyingProg * 0.55 : 1;
-
-    ctx.save();
-    ctx.globalAlpha = dyingFade;
-
-    // Ground Contact Shadow
-    ctx.fillStyle = 'rgba(4, 10, 14, 0.58)';
-    ctx.beginPath();
-    ctx.ellipse(groundPt.x, groundPt.y + 2 * s, 13 * s * dyingScale, 6.5 * s * dyingScale, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Windup Danger Telegraph Ring
-    if (enemy.state === 'windup') {
-      const pulse = 0.55 + 0.45 * Math.sin(tSec * 22);
-      ctx.strokeStyle = `rgba(244, 63, 94, ${pulse.toFixed(2)})`;
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.ellipse(groundPt.x, groundPt.y + 2 * s, 21 * s, 10 * s, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    const ex = bodyPt.x;
-    const ey = bodyPt.y - bob;
-    const hit = enemy.hitFlash > 0 || (enemy.state === 'dying' && dyingProg < 0.35);
-
-    // Distinct body shape
-    ctx.fillStyle = hit ? '#ffffff' : pal.secondary;
-    ctx.strokeStyle = hit ? '#ffffff' : pal.primary;
-    ctx.lineWidth = 1.8;
-
-    ctx.beginPath();
-    ctx.roundRect(
-      ex - 9 * s * dyingScale,
-      ey - 26 * s * dyingScale,
-      18 * s * dyingScale,
-      22 * s * dyingScale,
-      5 * s
-    );
-    ctx.fill();
-    ctx.stroke();
-
-    // Crown / Horns / Ears / Peacock Fan Accent
-    ctx.fillStyle = hit ? '#ffffff' : pal.primary;
-    if (enemy.archetype === 'sacred-peacock') {
-      ctx.beginPath();
-      ctx.arc(ex, ey - 22 * s, 14 * s, Math.PI * 1.05, Math.PI * 1.95);
-      ctx.fill();
-    } else if (enemy.archetype === 'oni' || enemy.archetype === 'sacred-bull' || enemy.archetype === 'bengal-tiger') {
-      ctx.beginPath();
-      ctx.moveTo(ex - 9 * s, ey - 25 * s);
-      ctx.lineTo(ex - 13 * s, ey - 34 * s);
-      ctx.lineTo(ex - 4 * s, ey - 27 * s);
-      ctx.moveTo(ex + 9 * s, ey - 25 * s);
-      ctx.lineTo(ex + 13 * s, ey - 34 * s);
-      ctx.lineTo(ex + 4 * s, ey - 27 * s);
-      ctx.fill();
-    } else {
-      ctx.beginPath();
-      ctx.arc(ex, ey - 27 * s, 7.5 * s, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Glowing Eyes
-    ctx.fillStyle = pal.accent;
-    ctx.fillRect(ex - 4.5 * s, ey - 22 * s, 2.6 * s, 2.6 * s);
-    ctx.fillRect(ex + 2 * s, ey - 22 * s, 2.6 * s, 2.6 * s);
-
-    // Overhead crisp HP Bar & Species Label
-    if (enemy.state !== 'dying') {
-      const barW = 28;
-      const barX = ex - barW * 0.5;
-      const barY = ey - 38 * s;
-      const pct = Math.max(0, Math.min(1, enemy.hp / Math.max(1, enemy.maxHp)));
-      ctx.fillStyle = 'rgba(10, 12, 16, 0.85)';
-      ctx.fillRect(barX - 1, barY - 1, barW + 2, 5);
-      ctx.fillStyle = enemy.state === 'windup' ? '#fde047' : '#ef4444';
-      ctx.fillRect(barX, barY, Math.round(barW * pct), 3);
-
-      const label = enemy.name.toUpperCase().slice(0, 16);
-      ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = 'rgba(6, 10, 14, 0.94)';
-      ctx.strokeText(label, ex, barY - 4);
-      ctx.fillStyle = pal.primary;
-      ctx.fillText(label, ex, barY - 4);
-    }
-
-    ctx.restore();
-    return {
-      minPxX: ex - 22 * s,
-      minPxY: ey - 46 * s,
-      maxPxX: ex + 22 * s,
-      maxPxY: groundPt.y + 12 * s,
-    };
+    return drawCrispEnemy25D(ctx, enemy, proj, groundZ, hoverZ, tileWPx, tSec);
   }
 
   private drawCrispCrocodile(
@@ -2113,44 +1963,7 @@ export class IsometricHybridRenderer {
     tileWPx: number,
     tSec: number
   ): { minPxX: number; minPxY: number; maxPxX: number; maxPxY: number } {
-    const waterPt = proj(croc.x, croc.y, -0.22);
-    const bodyPt = proj(croc.x, croc.y, -0.18 + leapZ);
-    const s = tileWPx / 42;
-
-    ctx.save();
-    // Ripple ring on water
-    ctx.strokeStyle = croc.state === 'leap' ? '#fb7185' : 'rgba(125, 211, 252, 0.65)';
-    ctx.lineWidth = 1.6;
-    const rip = (14 + Math.sin(tSec * 6 + croc.id) * 3) * s;
-    ctx.beginPath();
-    ctx.ellipse(waterPt.x, waterPt.y, rip, rip * 0.45, 0, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Crisp Crocodile Body & Open Jaws during Leap
-    ctx.fillStyle = '#2d6a4f';
-    ctx.strokeStyle = '#74c69d';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.ellipse(bodyPt.x, bodyPt.y - 4 * s, 14 * s, 7 * s, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    if (croc.state === 'leap') {
-      ctx.fillStyle = '#e11d48';
-      ctx.beginPath();
-      ctx.arc(bodyPt.x + 8 * s, bodyPt.y - 6 * s, 5 * s, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.fillStyle = '#fde047';
-    ctx.fillRect(bodyPt.x + 3 * s, bodyPt.y - 8 * s, 2.5 * s, 2.5 * s);
-    ctx.restore();
-
-    return {
-      minPxX: bodyPt.x - 18 * s,
-      minPxY: bodyPt.y - 16 * s,
-      maxPxX: bodyPt.x + 18 * s,
-      maxPxY: waterPt.y + 10 * s,
-    };
+    return drawCrispCrocodile25D(ctx, croc, proj, leapZ, tileWPx, tSec);
   }
 
   private drawCrispProjectile(

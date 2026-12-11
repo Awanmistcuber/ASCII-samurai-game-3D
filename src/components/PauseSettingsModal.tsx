@@ -26,6 +26,7 @@ interface PauseSettingsModalProps {
   onImportSave: (json: string) => boolean;
   onUpdateSettings: (partial: Partial<GameSettings>) => void;
   onOpenBestiary: () => void;
+  onOpenControls: () => void;
   bestiarySummary?: {
     defeatedUnique: number;
     totalEnemies: number;
@@ -53,6 +54,7 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
   onImportSave,
   onUpdateSettings,
   onOpenBestiary,
+  onOpenControls,
   bestiarySummary,
 }) => {
   const [tab, setTab] = useState<'saves' | 'settings'>(isFromTitle ? 'settings' : 'saves');
@@ -146,8 +148,15 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
           </button>
           <button
             type="button"
+            onClick={onOpenControls}
+            className="min-h-[36px] px-3 sm:px-4 py-1.5 text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0 border border-[#4a4158] bg-[#1b1722] hover:bg-[#262030] text-[#d8c8f5] sm:ml-auto"
+          >
+            Controls
+          </button>
+          <button
+            type="button"
             onClick={onOpenBestiary}
-            className="min-h-[36px] px-3 sm:px-4 py-1.5 text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0 border border-[#8c7040] bg-[#211b18] hover:bg-[#2d241e] text-[#f5d27a] sm:ml-auto"
+            className="min-h-[36px] px-3 sm:px-4 py-1.5 text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0 border border-[#8c7040] bg-[#211b18] hover:bg-[#2d241e] text-[#f5d27a]"
           >
             Bestiary &amp; Lore
             {bestiarySummary ? (

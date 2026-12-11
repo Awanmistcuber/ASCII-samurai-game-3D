@@ -373,27 +373,35 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
             {activeSword.name.split(' ')[0]}
           </button>
 
-          {hud.shieldUnlocked && (
-            <button
-              type="button"
-              aria-label="Toggle Ward Shield"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                onToggleShield();
-              }}
-              className="min-h-[36px] sm:min-h-[40px] px-2 border font-terminal text-[10px] font-semibold active:scale-95 transition-transform whitespace-nowrap"
-              style={{
-                backgroundColor: hud.shieldActive
+          <button
+            type="button"
+            aria-label={hud.shieldUnlocked ? 'Toggle Ward Shield' : 'Ward Shield Locked'}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              onToggleShield();
+            }}
+            className="min-h-[36px] sm:min-h-[40px] px-2 border font-terminal text-[10px] font-semibold active:scale-95 transition-transform whitespace-nowrap"
+            style={{
+              backgroundColor:
+                hud.shieldUnlocked && hud.shieldActive
                   ? 'rgba(38, 30, 18, 0.92)'
                   : 'rgba(13, 11, 15, 0.75)',
-                borderColor: hud.shieldActive ? '#e5c896' : '#3a312c',
-                color: hud.shieldActive ? '#f5d27a' : '#9c8e7b',
-              }}
-            >
-              WARD
-            </button>
-          )}
+              borderColor:
+                hud.shieldUnlocked && hud.shieldActive
+                  ? '#e5c896'
+                  : hud.shieldUnlocked
+                    ? '#52463c'
+                    : '#2d2623',
+              color: !hud.shieldUnlocked
+                ? '#786d60'
+                : hud.shieldActive
+                  ? '#f5d27a'
+                  : '#9c8e7b',
+            }}
+          >
+            WARD
+          </button>
         </div>
       </div>
 
