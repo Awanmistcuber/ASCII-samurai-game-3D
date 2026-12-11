@@ -75,6 +75,10 @@ function getMinimapTileColor(tile: TileType): string {
       return '#fb923c';
     case TileType.CanyonCheckpoint:
       return '#facc15';
+    case TileType.SaguaroCactus:
+      return '#22c55e';
+    case TileType.DesertFlora:
+      return '#84cc16';
     default:
       return '#1d3221';
   }

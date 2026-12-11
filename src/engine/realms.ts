@@ -401,7 +401,7 @@ export const REALMS: Record<RealmId, RealmDefinition> = {
     visualTheme: 'canyon',
     seedOffset: 12947311,
     defaultWeather: 'clear',
-    weatherPool: ['clear', 'clear', 'fog', 'clear'],
+    weatherPool: ['clear', 'rain', 'clear', 'rain', 'fog'],
     defaultTimeOfDay: 0.64,
     biomeNames: {
       0: 'Red Rim',

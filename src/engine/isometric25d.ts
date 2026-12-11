@@ -170,6 +170,24 @@ export function getTileElevationInfo(
         isWall: false,
       };
 
+    case TileType.SaguaroCactus:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 2.45,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
+
+    case TileType.DesertFlora:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 0.55,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: false,
+      };
+
     case TileType.TallPine:
       return {
         groundZ: baseElev,

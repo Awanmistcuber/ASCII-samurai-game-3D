@@ -61,9 +61,25 @@ const ALPINE_SHRINE_TITLES: readonly string[] = [
   'Himavat Summit Sanctum',
 ];
 
-export const CANYON_RIM_Z = 12.6;
+export const CANYON_RIM_Z = 19.2;
 export const CANYON_STEP_Z = 0.6;
 export const CANYON_ABYSS_Z = -3.6;
+
+export type CanyonValleyShape =
+  | 's-curve'
+  | 'crescent'
+  | 'j-hook'
+  | 'y-fork'
+  | 'horseshoe'
+  | 'teardrop'
+  | 'serpentine'
+  | 'switchback';
+
+export interface ValleySpineNode {
+  x: number;
+  y: number;
+  widthScale: number;
+}
 
 export interface ClimbableValleySpec {
   id: string;
@@ -71,69 +87,418 @@ export interface ClimbableValleySpec {
   cx: number;
   cy: number;
   radius: number;
+  halfWidth: number;
   jumps: number;
+  shape: CanyonValleyShape;
   pattern: 'switchback' | 'spiral' | 'pillars' | 'amphitheater' | 'arch-terrace';
+  spine: readonly ValleySpineNode[];
+  branchSpine?: readonly ValleySpineNode[];
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
   floorZ: number;
   rimZ: number;
 }
 
-export const RED_CANYON_VALLEYS: readonly ClimbableValleySpec[] = [
-  {
-    id: 'valley-switchback',
-    name: 'Bryce Switchback Gorge',
-    cx: 96,
-    cy: 128,
-    radius: 22,
-    jumps: 15,
-    pattern: 'switchback',
-    floorZ: Math.round((CANYON_RIM_Z - 15 * CANYON_STEP_Z) * 100) / 100,
-    rimZ: CANYON_RIM_Z,
-  },
-  {
-    id: 'valley-spiral',
-    name: 'Hoodoo Spiral Chasm',
-    cx: 184,
-    cy: 128,
-    radius: 24,
-    jumps: 17,
-    pattern: 'spiral',
-    floorZ: Math.round((CANYON_RIM_Z - 17 * CANYON_STEP_Z) * 100) / 100,
-    rimZ: CANYON_RIM_Z,
-  },
-  {
-    id: 'valley-pillars',
-    name: 'Mesa Pillar Canyon',
-    cx: 92,
-    cy: 56,
-    radius: 26,
-    jumps: 19,
-    pattern: 'pillars',
-    floorZ: Math.round((CANYON_RIM_Z - 19 * CANYON_STEP_Z) * 100) / 100,
-    rimZ: CANYON_RIM_Z,
-  },
-  {
-    id: 'valley-amphitheater',
-    name: 'Grand Crimson Amphitheater',
-    cx: 186,
-    cy: 56,
-    radius: 28,
-    jumps: 21,
-    pattern: 'amphitheater',
-    floorZ: Math.round((CANYON_RIM_Z - 21 * CANYON_STEP_Z) * 100) / 100,
-    rimZ: CANYON_RIM_Z,
-  },
-  {
-    id: 'valley-arch',
-    name: 'Rainbow Arch Basin',
-    cx: 96,
-    cy: 198,
-    radius: 23,
-    jumps: 16,
-    pattern: 'arch-terrace',
-    floorZ: Math.round((CANYON_RIM_Z - 16 * CANYON_STEP_Z) * 100) / 100,
-    rimZ: CANYON_RIM_Z,
-  },
-];
+export interface CanyonBridgeSpec {
+  id: string;
+  name: string;
+  orientation: 'ew' | 'ns';
+  centerX: number;
+  centerY: number;
+  start: number;
+  end: number;
+  halfWidth: number;
+  towerA: { x: number; y: number };
+  towerB: { x: number; y: number };
+  towerHeight: number;
+}
+
+function buildOrganicValleySpine(
+  cx: number,
+  cy: number,
+  length: number,
+  angle: number,
+  shape: CanyonValleyShape,
+  curveAmp: number,
+  flip: number
+): { spine: ValleySpineNode[]; branchSpine?: ValleySpineNode[] } {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const px = -sin;
+  const py = cos;
+  const nodes: ValleySpineNode[] = [];
+  const count = 7;
+
+  for (let i = 0; i < count; i++) {
+    const u = i / (count - 1); // 0..1
+    const s = (u - 0.5) * length;
+    let lat = 0;
+    let wScale = 1.0;
+
+    if (shape === 's-curve') {
+      // Short straight middle stretch bookended by opposing curves
+      lat = Math.abs(u - 0.5) < 0.14 ? (u - 0.5) * curveAmp * 0.5 : Math.sin((u - 0.5) * Math.PI * 1.85) * curveAmp * flip;
+      wScale = 0.85 + Math.sin(u * Math.PI) * 0.3;
+    } else if (shape === 'crescent') {
+      lat = (Math.sin(u * Math.PI) - 0.45) * curveAmp * 1.15 * flip;
+      wScale = 0.72 + Math.sin(u * Math.PI) * 0.48;
+    } else if (shape === 'j-hook') {
+      // Straight entry run (~55% straight), then sharp sweeping hook
+      lat = u < 0.55 ? 0 : Math.pow((u - 0.55) / 0.45, 1.7) * curveAmp * 1.45 * flip;
+      wScale = u < 0.55 ? 0.92 : 0.78 + (1 - Math.abs(u - 0.78) * 3) * 0.35;
+    } else if (shape === 'horseshoe') {
+      const a = (u - 0.5) * Math.PI * 1.25;
+      const hsX = Math.sin(a) * length * 0.48;
+      const hsY = (Math.cos(a) - 0.38) * curveAmp * 1.3 * flip;
+      nodes.push({
+        x: cx + cos * hsX + px * hsY,
+        y: cy + sin * hsX + py * hsY,
+        widthScale: 0.85 + Math.sin(u * Math.PI) * 0.25,
+      });
+      continue;
+    } else if (shape === 'teardrop') {
+      // Short straight neck widening into a curved alcove basin
+      lat = Math.sin(u * Math.PI * 1.15) * curveAmp * 0.65 * flip;
+      wScale = 0.62 + Math.pow(u, 0.85) * 0.75 * Math.sin(Math.min(1, u * 1.15) * Math.PI * 0.85 + 0.15);
+    } else if (shape === 'serpentine') {
+      lat = Math.sin(u * Math.PI * 2.35) * curveAmp * 0.95 * flip;
+      wScale = 0.8 + Math.sin(u * Math.PI) * 0.32;
+    } else if (shape === 'y-fork') {
+      // Straight stem leading into a curved main arm (plus branchSpine below)
+      lat = u < 0.42 ? 0 : ((u - 0.42) / 0.58) * curveAmp * 1.05 * flip;
+      wScale = u < 0.42 ? 0.95 : 0.82;
+    } else {
+      // switchback: straight leg -> bend -> straight leg -> bend
+      lat = u < 0.3 ? -curveAmp * 0.55 * flip : u < 0.68 ? ((u - 0.3) / 0.38 - 0.5) * curveAmp * 1.1 * flip : curveAmp * 0.55 * flip;
+      wScale = 0.86 + Math.sin(u * Math.PI) * 0.28;
+    }
+
+    nodes.push({
+      x: cx + cos * s + px * lat,
+      y: cy + sin * s + py * lat,
+      widthScale: Math.max(0.6, Math.min(1.42, wScale)),
+    });
+  }
+
+  let branchSpine: ValleySpineNode[] | undefined;
+  if (shape === 'y-fork') {
+    const forkBase = nodes[2];
+    branchSpine = [];
+    for (let j = 0; j < 4; j++) {
+      const bu = j / 3;
+      const bs = bu * length * 0.46;
+      const blat = -bu * curveAmp * 1.1 * flip - Math.sin(bu * Math.PI) * 1.8 * flip;
+      branchSpine.push({
+        x: forkBase.x + cos * bs + px * blat,
+        y: forkBase.y + sin * bs + py * blat,
+        widthScale: 0.85 - bu * 0.15,
+      });
+    }
+  }
+
+  return { spine: nodes, branchSpine };
+}
+
+function distToValleySpine(
+  px: number,
+  py: number,
+  spine: readonly ValleySpineNode[]
+): { dist: number; widthScale: number; alongT: number } {
+  let bestDist = Infinity;
+  let bestW = 1;
+  let bestT = 0.5;
+  const segCount = spine.length - 1;
+  for (let i = 0; i < segCount; i++) {
+    const a = spine[i];
+    const b = spine[i + 1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const lenSq = dx * dx + dy * dy;
+    const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / lenSq)) : 0;
+    const projX = a.x + dx * t;
+    const projY = a.y + dy * t;
+    const d = Math.hypot(px - projX, py - projY);
+    if (d < bestDist) {
+      bestDist = d;
+      bestW = a.widthScale + (b.widthScale - a.widthScale) * t;
+      bestT = (i + t) / Math.max(1, segCount);
+    }
+  }
+  return { dist: bestDist, widthScale: bestW, alongT: bestT };
+}
+
+/**
+ * Generates 13 tightly clustered, non-straight, organically curved explorable valleys
+ * placed right next to each other across Western, Northern, and Eastern/Southern clusters,
+ * with jump counts varying from 10, ~15, up to 30 jumps!
+ */
+export function generateRedCanyonValleys(seed: number): ClimbableValleySpec[] {
+  const templates: Array<{
+    id: string;
+    name: string;
+    cx: number;
+    cy: number;
+    length: number;
+    halfWidth: number;
+    baseJumps: number;
+    jumpJitter: number;
+    angle: number;
+    shape: CanyonValleyShape;
+    pattern: ClimbableValleySpec['pattern'];
+    curveAmp: number;
+  }> = [
+    // --- WESTERN NEIGHBORING CLUSTER (5 valleys packed right next to each other west of spawn!) ---
+    {
+      id: 'valley-bryce-hook',
+      name: 'Bryce Hook Valley',
+      cx: 102,
+      cy: 126,
+      length: 19,
+      halfWidth: 9.2,
+      baseJumps: 15,
+      jumpJitter: 1,
+      angle: 0.35,
+      shape: 'j-hook',
+      pattern: 'switchback',
+      curveAmp: 5.4,
+    },
+    {
+      id: 'valley-scarlet-crescent',
+      name: 'Scarlet Crescent Hollow',
+      cx: 79,
+      cy: 114,
+      length: 17,
+      halfWidth: 8.2,
+      baseJumps: 10,
+      jumpJitter: 0, // Guaranteed 10-step quick-climb valley
+      angle: -0.62,
+      shape: 'crescent',
+      pattern: 'arch-terrace',
+      curveAmp: 5.2,
+    },
+    {
+      id: 'valley-terracotta-serpent',
+      name: 'Terracotta Serpent Chasm',
+      cx: 76,
+      cy: 141,
+      length: 25,
+      halfWidth: 10.6,
+      baseJumps: 24,
+      jumpJitter: 2,
+      angle: 0.92,
+      shape: 'serpentine',
+      pattern: 'spiral',
+      curveAmp: 6.2,
+    },
+    {
+      id: 'valley-ochre-fork',
+      name: 'Ochre Y-Fork Canyon',
+      cx: 101,
+      cy: 153,
+      length: 20,
+      halfWidth: 9.0,
+      baseJumps: 16,
+      jumpJitter: 2,
+      angle: -0.38,
+      shape: 'y-fork',
+      pattern: 'pillars',
+      curveAmp: 5.6,
+    },
+    {
+      id: 'valley-sunstone-drop',
+      name: 'Sunstone Teardrop Basin',
+      cx: 52,
+      cy: 128,
+      length: 22,
+      halfWidth: 10.0,
+      baseJumps: 19,
+      jumpJitter: 2,
+      angle: 1.48,
+      shape: 'teardrop',
+      pattern: 'amphitheater',
+      curveAmp: 5.0,
+    },
+
+    // --- NORTHERN NEIGHBORING CLUSTER (4 valleys clustered side by side!) ---
+    {
+      id: 'valley-abyssal-30',
+      name: 'Titan 30-Step Serpent Abyss',
+      cx: 184,
+      cy: 56,
+      length: 30,
+      halfWidth: 13.0,
+      baseJumps: 30,
+      jumpJitter: 0, // Guaranteed epic 30-jump explorable mega-valley!
+      angle: 0.24,
+      shape: 's-curve',
+      pattern: 'amphitheater',
+      curveAmp: 7.4,
+    },
+    {
+      id: 'valley-painted-horseshoe',
+      name: 'Painted Horseshoe Bend',
+      cx: 152,
+      cy: 54,
+      length: 21,
+      halfWidth: 9.2,
+      baseJumps: 15,
+      jumpJitter: 1,
+      angle: -0.42,
+      shape: 'horseshoe',
+      pattern: 'switchback',
+      curveAmp: 6.0,
+    },
+    {
+      id: 'valley-mesa-switchback',
+      name: 'Red Mesa Switchback Rift',
+      cx: 96,
+      cy: 58,
+      length: 23,
+      halfWidth: 10.2,
+      baseJumps: 21,
+      jumpJitter: 2,
+      angle: 0.72,
+      shape: 'switchback',
+      pattern: 'pillars',
+      curveAmp: 6.4,
+    },
+    {
+      id: 'valley-copper-pocket',
+      name: 'Copper Pocket Alcove',
+      cx: 68,
+      cy: 64,
+      length: 16,
+      halfWidth: 8.2,
+      baseJumps: 11,
+      jumpJitter: 1,
+      angle: -1.05,
+      shape: 'crescent',
+      pattern: 'arch-terrace',
+      curveAmp: 4.8,
+    },
+
+    // --- EASTERN & SOUTHERN NEIGHBORING CLUSTER (4 valleys right next to each other!) ---
+    {
+      id: 'valley-hoodoo-spiral',
+      name: 'Hoodoo S-Bend Gorge',
+      cx: 184,
+      cy: 126,
+      length: 24,
+      halfWidth: 10.6,
+      baseJumps: 26,
+      jumpJitter: 2,
+      angle: -0.52,
+      shape: 's-curve',
+      pattern: 'spiral',
+      curveAmp: 6.6,
+    },
+    {
+      id: 'valley-crimson-elbow',
+      name: 'Crimson Elbow Chasm',
+      cx: 212,
+      cy: 136,
+      length: 19,
+      halfWidth: 9.0,
+      baseJumps: 14,
+      jumpJitter: 1,
+      angle: 1.15,
+      shape: 'j-hook',
+      pattern: 'switchback',
+      curveAmp: 5.5,
+    },
+    {
+      id: 'valley-rainbow-serpent',
+      name: 'Rainbow Serpent Basin',
+      cx: 186,
+      cy: 194,
+      length: 25,
+      halfWidth: 11.2,
+      baseJumps: 28,
+      jumpJitter: 2,
+      angle: 0.44,
+      shape: 'serpentine',
+      pattern: 'amphitheater',
+      curveAmp: 6.5,
+    },
+    {
+      id: 'valley-canyon-alcove',
+      name: 'Agave Arch Valley',
+      cx: 158,
+      cy: 202,
+      length: 18,
+      halfWidth: 8.8,
+      baseJumps: 12,
+      jumpJitter: 1,
+      angle: -0.28,
+      shape: 'teardrop',
+      pattern: 'arch-terrace',
+      curveAmp: 5.0,
+    },
+  ];
+
+  return templates.map((t, idx) => {
+    const r1 = hash2D(idx * 17 + 3, 19, seed + 4099);
+    const r2 = hash2D(idx * 29 + 7, 43, seed + 7121);
+    const r3 = hash2D(idx * 37 + 11, 61, seed + 9311);
+    const jx = (r1 - 0.5) * 4.5;
+    const jy = (r2 - 0.5) * 4.5;
+    const cx = Math.max(24, Math.min(WORLD_WIDTH - 25, Math.round(t.cx + jx)));
+    const cy = Math.max(24, Math.min(WORLD_HEIGHT - 25, Math.round(t.cy + jy)));
+    const ang = t.angle + (r3 - 0.5) * 0.55;
+    const flip = r1 > 0.5 ? 1 : -1;
+    const jumpsDelta = t.jumpJitter > 0 ? Math.round((r2 - 0.5) * 2 * t.jumpJitter) : 0;
+    const jumps = Math.max(10, Math.min(30, t.baseJumps + jumpsDelta));
+
+    const { spine, branchSpine } = buildOrganicValleySpine(
+      cx,
+      cy,
+      t.length,
+      ang,
+      t.shape,
+      t.curveAmp,
+      flip
+    );
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    const pad = t.halfWidth * 1.55 + 3.5;
+    const scanNodes = branchSpine ? [...spine, ...branchSpine] : spine;
+    for (let n = 0; n < scanNodes.length; n++) {
+      const nd = scanNodes[n];
+      if (nd.x - pad < minX) minX = nd.x - pad;
+      if (nd.x + pad > maxX) maxX = nd.x + pad;
+      if (nd.y - pad < minY) minY = nd.y - pad;
+      if (nd.y + pad > maxY) maxY = nd.y + pad;
+    }
+
+    const radius = Math.round(Math.max(t.length * 0.52, t.halfWidth * 1.45));
+    return {
+      id: t.id,
+      name: t.name,
+      cx,
+      cy,
+      radius,
+      halfWidth: t.halfWidth,
+      jumps,
+      shape: t.shape,
+      pattern: t.pattern,
+      spine,
+      branchSpine,
+      minX,
+      maxX,
+      minY,
+      maxY,
+      floorZ: Math.round((CANYON_RIM_Z - jumps * CANYON_STEP_Z) * 100) / 100,
+      rimZ: CANYON_RIM_Z,
+    };
+  });
+}
+
+export const RED_CANYON_VALLEYS: readonly ClimbableValleySpec[] = generateRedCanyonValleys(12947311);
 
 export function isTileWalkable(tile: TileType): boolean {
   switch (tile) {
@@ -154,6 +519,7 @@ export function isTileWalkable(tile: TileType): boolean {
     case TileType.SnowSlope:
     case TileType.RedRockSlope:
     case TileType.CanyonCheckpoint:
+    case TileType.DesertFlora:
       return true;
     default:
       return false;
@@ -179,6 +545,7 @@ export function isTileOpaque(tile: TileType): boolean {
     case TileType.TallPine:
     case TileType.Waterfall:
     case TileType.RedHoodoo:
+    case TileType.SaguaroCactus:
       return true;
     default:
       return false;
@@ -206,6 +573,7 @@ export class ProceduralWorld {
   public readonly relicAltars: RelicAltarPoint[];
   public readonly monuments: MonumentPoint[];
   public readonly canyonValleys: readonly ClimbableValleySpec[];
+  public readonly canyonBridges: readonly CanyonBridgeSpec[];
   public readonly exploredChunks: Set<number> = new Set();
 
   private readonly chunkCache: Map<number, WorldChunk> = new Map();
@@ -224,10 +592,11 @@ export class ProceduralWorld {
     const theme = REALMS[realmId].visualTheme;
     this.isAlpine = theme === 'alpine';
     this.isCanyon = theme === 'canyon';
-    this.canyonValleys = this.isCanyon ? RED_CANYON_VALLEYS : [];
     this.seed = ((seed >>> 0) + REALMS[realmId].seedOffset) >>> 0;
     this.spawnX = Math.floor(WORLD_WIDTH * 0.5);
     this.spawnY = Math.floor(WORLD_HEIGHT * 0.5);
+    this.canyonValleys = this.isCanyon ? generateRedCanyonValleys(this.seed) : [];
+    this.canyonBridges = this.isCanyon ? this.generateCanyonBridges() : [];
 
     this.shrines = this.generateShrineLocations();
     this.chests = this.generateChestLocations();
@@ -353,16 +722,29 @@ export class ProceduralWorld {
 
   private generateShrineLocations(): ShrinePoint[] {
     if (this.isCanyon) {
-      // 7 Canyon Checkpoints placed at the Rim Overlook, across the Crimson Gorge Bridge,
-      // and at the hearts of all 5 deep climbable red-sandstone valleys!
+      // 7 Canyon Checkpoints: Rim Overlook, across the showcase Crimson Luxury Suspension Bridge,
+      // and inside 5 diverse clustered climbable valleys (10..30 jumps)!
+      const pick = (id: string, fallbackX: number, fallbackY: number) => {
+        const v = this.canyonValleys.find((val) => val.id === id);
+        return v ? { x: v.cx, y: v.cy, jumps: v.jumps, name: v.name } : { x: fallbackX, y: fallbackY, jumps: 15, name: 'Canyon Valley' };
+      };
+      const vHook = pick('valley-bryce-hook', 102, 126);
+      const vCresc = pick('valley-scarlet-crescent', 79, 114);
+      const vTitan = pick('valley-abyssal-30', 184, 56);
+      const vHoodoo = pick('valley-hoodoo-spiral', 184, 126);
+      const vRainbow = pick('valley-rainbow-serpent', 186, 194);
+      const mainBridge = this.canyonBridges[0];
+      const bridgeEastX = mainBridge && mainBridge.orientation === 'ew' ? Math.round(mainBridge.end) + 2 : this.spawnX + 26;
+      const bridgeEastY = mainBridge && mainBridge.orientation === 'ew' ? Math.round(mainBridge.centerY) : this.spawnY;
+
       return [
         { id: 0, name: 'Rim Overlook Checkpoint', biome: 0, x: this.spawnX + 4, y: this.spawnY, attuned: false },
-        { id: 1, name: 'Crimson Bridgehead Checkpoint', biome: 2, x: this.spawnX + 26, y: this.spawnY, attuned: false },
-        { id: 2, name: 'Switchback Gorge Floor (15 Jumps)', biome: 3, x: 96, y: 128, attuned: false },
-        { id: 3, name: 'Hoodoo Spiral Basin (17 Jumps)', biome: 1, x: 184, y: 128, attuned: false },
-        { id: 4, name: 'Mesa Pillar Canyon (19 Jumps)', biome: 1, x: 92, y: 56, attuned: false },
-        { id: 5, name: 'Grand Amphitheater (21 Jumps)', biome: 4, x: 186, y: 56, attuned: false },
-        { id: 6, name: 'Rainbow Arch Basin (16 Jumps)', biome: 4, x: 96, y: 198, attuned: false },
+        { id: 1, name: 'Grand Crimson Bridgehead', biome: 2, x: bridgeEastX, y: bridgeEastY, attuned: false },
+        { id: 2, name: `${vHook.name} (${vHook.jumps} Jumps)`, biome: 3, x: vHook.x, y: vHook.y, attuned: false },
+        { id: 3, name: `${vCresc.name} (${vCresc.jumps} Jumps)`, biome: 1, x: vCresc.x, y: vCresc.y, attuned: false },
+        { id: 4, name: `${vTitan.name} (${vTitan.jumps} Jumps)`, biome: 4, x: vTitan.x, y: vTitan.y, attuned: false },
+        { id: 5, name: `${vHoodoo.name} (${vHoodoo.jumps} Jumps)`, biome: 1, x: vHoodoo.x, y: vHoodoo.y, attuned: false },
+        { id: 6, name: `${vRainbow.name} (${vRainbow.jumps} Jumps)`, biome: 4, x: vRainbow.x, y: vRainbow.y, attuned: false },
       ];
     }
 
@@ -532,77 +914,236 @@ export class ProceduralWorld {
   }
 
   /**
+   * Evaluates signed normalized proximity to any of the 13 clustered curved valleys.
+   * Returns { valley, normDist, alongT } where normDist <= 1.0 lies inside the carved valley.
+   */
+  private sampleClosestCanyonValley(
+    ix: number,
+    iy: number
+  ): { valley: ClimbableValleySpec; normDist: number; alongT: number } | null {
+    let best: { valley: ClimbableValleySpec; normDist: number; alongT: number } | null = null;
+    for (let i = 0; i < this.canyonValleys.length; i++) {
+      const v = this.canyonValleys[i];
+      if (ix < v.minX || ix > v.maxX || iy < v.minY || iy > v.maxY) continue;
+      let hit = distToValleySpine(ix, iy, v.spine);
+      if (v.branchSpine) {
+        const bHit = distToValleySpine(ix, iy, v.branchSpine);
+        if (bHit.dist < hit.dist) hit = bHit;
+      }
+      const effHalfWidth = v.halfWidth * hit.widthScale;
+      const normDist = hit.dist / Math.max(3.5, effHalfWidth);
+      if (!best || normDist < best.normDist) {
+        best = { valley: v, normDist, alongT: hit.alongT };
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Computes center X of the sweeping North-South Great Crimson Rift at row `iy`.
+   * Combines short straight stretches with bold organic curves so it is never a rigid line.
+   */
+  private getMainGorgeCenterX(iy: number): number {
+    const phase = (this.seed % 97) * 0.04;
+    const straightBand = iy >= 118 && iy <= 138 ? 0 : Math.sin((iy - 128) * 0.046 + phase) * 7.8;
+    const macroBend = Math.cos((iy - 128) * 0.021 + phase * 0.7) * 5.2;
+    return 143.5 + straightBand + macroBend;
+  }
+
+  /**
+   * Computes center Y of the sweeping East-West Emerald Serpent Chasm at column `ix`.
+   */
+  private getCrossGorgeCenterY(ix: number): number {
+    const phase = ((this.seed >>> 4) % 89) * 0.05;
+    const straightBand = Math.abs(ix - 122) < 12 ? 0 : Math.sin((ix - 128) * 0.042 + phase) * 8.4;
+    const macroCurve = Math.cos((ix - 128) * 0.019 - phase * 0.6) * 5.6;
+    return 94.5 + straightBand + macroCurve;
+  }
+
+  /**
+   * Computes center Y of the southern sweeping Crimson Serpent Rift at column `ix`.
+   */
+  private getSouthGorgeCenterY(ix: number): number {
+    const phase = ((this.seed >>> 8) % 83) * 0.05;
+    const bend = Math.sin((ix - 128) * 0.039 - phase) * 7.6 + Math.cos((ix - 128) * 0.024 + phase) * 4.8;
+    return 172.0 + bend;
+  }
+
+  /**
    * Returns true if (ix, iy) lies inside one of the ultra-deep lethal red-rock abyss gorges
    * (ignoring bridges that span safely overhead).
    */
   public isCanyonGorgeChannel(ix: number, iy: number): boolean {
     if (!this.isCanyon) return false;
 
-    // Never cut lethal abyss into any of the 5 explorable climbable valleys or immediate spawn pad
+    // Never cut lethal abyss into the immediate spawn overlook pad
     if (Math.hypot(ix - this.spawnX, iy - this.spawnY) <= 8.5) return false;
-    for (let i = 0; i < RED_CANYON_VALLEYS.length; i++) {
-      const v = RED_CANYON_VALLEYS[i];
-      if (Math.hypot(ix - v.cx, iy - v.cy) <= v.radius + 3) return false;
+
+    // Never cut lethal abyss into any of the 13 clustered explorable climbable valleys!
+    const closestV = this.sampleClosestCanyonValley(ix, iy);
+    if (closestV && closestV.normDist <= 1.12) return false;
+
+    // 1) Great Crimson Rift (sweeping North-South curved chasm east of spawn)
+    if (iy > 14 && iy < WORLD_HEIGHT - 15) {
+      const gx = this.getMainGorgeCenterX(iy);
+      const halfW = 4.6 + Math.sin(iy * 0.07) * 0.85;
+      if (Math.abs(ix - gx) < halfW) return true;
     }
 
-    // 1) Main Great Gorge (North-South dramatic chasm directly east of spawn at x ~ 142!)
-    const mainGorgeCenter =
-      142.5 +
-      Math.sin((iy - 128) * 0.048) * 4.5 +
-      Math.cos((iy - 128) * 0.022) * 2.5;
-    if (Math.abs(ix - mainGorgeCenter) < 5.4 && iy > 14 && iy < WORLD_HEIGHT - 15) {
-      return true;
+    // 2) Emerald Serpent Chasm (sweeping East-West curved chasm north of spawn)
+    if (ix > 16 && ix < WORLD_WIDTH - 17) {
+      const gy = this.getCrossGorgeCenterY(ix);
+      const halfW = 4.4 + Math.cos(ix * 0.065) * 0.75;
+      if (Math.abs(iy - gy) < halfW) return true;
     }
 
-    // 2) Northern Grand Chasm (East-West deep chasm around y ~ 95)
-    const northGorgeCenter =
-      95.5 + Math.sin((ix - 128) * 0.044) * 3.8;
-    if (Math.abs(iy - northGorgeCenter) < 5.0 && ix > 16 && ix < WORLD_WIDTH - 17) {
-      return true;
-    }
-
-    // 3) Southern Emerald River Gorge (East-West deep chasm around y ~ 163)
-    const southGorgeCenter =
-      163.5 + Math.cos((ix - 128) * 0.042) * 4.0;
-    if (Math.abs(iy - southGorgeCenter) < 5.0 && ix > 16 && ix < WORLD_WIDTH - 17) {
-      return true;
+    // 3) Southern Abyssal Rift (sweeping East-West curved chasm south of spawn)
+    if (ix > 16 && ix < WORLD_WIDTH - 17) {
+      const sy = this.getSouthGorgeCenterY(ix);
+      const halfW = 4.3 + Math.sin(ix * 0.06) * 0.7;
+      if (Math.abs(iy - sy) < halfW) return true;
     }
 
     return false;
   }
 
   /**
+   * Places strictly 3 or 4 luxury Crimson Suspension Bridges at varied/random gorge crossings,
+   * using offset probing so every bridge has clean solid cliff abutments on both ends.
+   */
+  private generateCanyonBridges(): CanyonBridgeSpec[] {
+    const targetCount = 3 + (this.seed & 1); // Strictly 3 or 4 bridges!
+    const bridges: CanyonBridgeSpec[] = [];
+
+    const buildEWBridge = (id: string, name: string, baseY: number): CanyonBridgeSpec | null => {
+      const offsets = [0, 3, -3, 6, -6, 9, -9, 13, -13, 17, -17];
+      for (const dy of offsets) {
+        const cy = Math.max(22, Math.min(WORLD_HEIGHT - 23, Math.round(baseY + dy)));
+        const gx = Math.round(this.getMainGorgeCenterX(cy));
+        let left = gx;
+        let right = gx;
+        while (left > gx - 14 && this.isCanyonGorgeChannel(left, cy)) left--;
+        while (right < gx + 14 && this.isCanyonGorgeChannel(right, cy)) right++;
+        const span = right - left;
+        if (span >= 5 && span <= 20 && !this.isCanyonGorgeChannel(left - 1, cy) && !this.isCanyonGorgeChannel(right + 1, cy)) {
+          const start = left - 1;
+          const end = right + 1;
+          return {
+            id,
+            name,
+            orientation: 'ew',
+            centerX: (start + end) * 0.5,
+            centerY: cy,
+            start,
+            end,
+            halfWidth: 1.5,
+            towerA: { x: start + 1.4, y: cy + 0.5 },
+            towerB: { x: end - 1.4, y: cy + 0.5 },
+            towerHeight: 7.4,
+          };
+        }
+      }
+      return null;
+    };
+
+    const buildNSBridge = (
+      id: string,
+      name: string,
+      baseX: number,
+      getCenterY: (x: number) => number
+    ): CanyonBridgeSpec | null => {
+      const offsets = [0, 3, -3, 6, -6, 10, -10, 14, -14, 18, -18];
+      for (const dx of offsets) {
+        const cx = Math.max(22, Math.min(WORLD_WIDTH - 23, Math.round(baseX + dx)));
+        const gy = Math.round(getCenterY(cx));
+        let top = gy;
+        let bottom = gy;
+        while (top > gy - 14 && this.isCanyonGorgeChannel(cx, top)) top--;
+        while (bottom < gy + 14 && this.isCanyonGorgeChannel(cx, bottom)) bottom++;
+        const span = bottom - top;
+        if (span >= 5 && span <= 20 && !this.isCanyonGorgeChannel(cx, top - 1) && !this.isCanyonGorgeChannel(cx, bottom + 1)) {
+          const start = top - 1;
+          const end = bottom + 1;
+          return {
+            id,
+            name,
+            orientation: 'ns',
+            centerX: cx,
+            centerY: (start + end) * 0.5,
+            start,
+            end,
+            halfWidth: 1.5,
+            towerA: { x: cx + 0.5, y: start + 1.4 },
+            towerB: { x: cx + 0.5, y: end - 1.4 },
+            towerHeight: 7.4,
+          };
+        }
+      }
+      return null;
+    };
+
+    // 1) Showcase Grand Crimson Suspension Bridge straight east of spawn
+    const b0 = buildEWBridge('bridge-crimson-grand', 'Grand Crimson Suspension Bridge', this.spawnY);
+    if (b0) bridges.push(b0);
+
+    // 2) Random Northern Emerald Serpent Chasm Crossing
+    const rN = hash2D(11, 23, this.seed + 5519);
+    const northX = Math.round(114 + (rN - 0.5) * 32);
+    const b1 = buildNSBridge('bridge-emerald-span', 'Emerald Serpent Suspension Bridge', northX, (x) =>
+      this.getCrossGorgeCenterY(x)
+    );
+    if (b1) bridges.push(b1);
+
+    // 3) Random Southern Abyssal Rift Crossing
+    const rS = hash2D(29, 41, this.seed + 8821);
+    const southX = Math.round(126 + (rS - 0.5) * 36);
+    const b2 = buildNSBridge('bridge-sunfire-arch', 'Sunfire Gorge Suspension Bridge', southX, (x) =>
+      this.getSouthGorgeCenterY(x)
+    );
+    if (b2) bridges.push(b2);
+
+    // 4) Optional 4th bridge (on odd seeds or fallback) at a random northern/southern Great Rift crossing
+    if (bridges.length < targetCount) {
+      const r4 = hash2D(53, 71, this.seed + 3191);
+      const y4 = r4 > 0.5 ? Math.round(62 + (r4 - 0.5) * 28) : Math.round(196 + (r4 - 0.5) * 28);
+      const b3 = buildEWBridge('bridge-vermilion-crown', 'Vermilion Crown Suspension Bridge', y4);
+      if (b3) bridges.push(b3);
+    }
+
+    // Fallback guarantee so every seed has at least 3 luxury suspension bridges
+    if (bridges.length < 3) {
+      const fallback = buildEWBridge('bridge-canyon-fallback', 'Golden Gate Canyon Span', 208);
+      if (fallback) bridges.push(fallback);
+    }
+
+    return bridges.slice(0, 4);
+  }
+
+  /**
+   * Returns the luxury CanyonBridgeSpec covering tile (ix, iy), if any.
+   */
+  public getCanyonBridgeAt(ix: number, iy: number): CanyonBridgeSpec | null {
+    if (!this.isCanyon) return null;
+    for (let i = 0; i < this.canyonBridges.length; i++) {
+      const b = this.canyonBridges[i];
+      if (b.orientation === 'ew') {
+        if (Math.abs(iy - b.centerY) <= b.halfWidth && ix >= b.start && ix <= b.end) {
+          return b;
+        }
+      } else {
+        if (Math.abs(ix - b.centerX) <= b.halfWidth && iy >= b.start && iy <= b.end) {
+          return b;
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
    * Returns true if (ix, iy) is a Crimson Suspension Bridge spanning over a deep lethal canyon gorge.
    */
   public isCanyonBridgeAt(ix: number, iy: number): boolean {
-    if (!this.isCanyon) return false;
-    // Bridges are 3 tiles wide and extend 2 tiles onto each canyon rim for solid bridgeheads
-    const overGorgeOrAbutment =
-      this.isCanyonGorgeChannel(ix, iy) ||
-      this.isCanyonGorgeChannel(ix - 2, iy) ||
-      this.isCanyonGorgeChannel(ix + 2, iy) ||
-      this.isCanyonGorgeChannel(ix, iy - 2) ||
-      this.isCanyonGorgeChannel(ix, iy + 2);
-    if (!overGorgeOrAbutment) return false;
-
-    // 1) Showcase Crimson Suspension Bridge straight ahead of spawn (y = 127..129, spanning Main Gorge)
-    if (iy >= 127 && iy <= 129 && ix >= 134 && ix <= 152) return true;
-    // 2) Northern Main Gorge Bridge (y = 61..63)
-    if (iy >= 61 && iy <= 63 && ix >= 131 && ix <= 155) return true;
-    // 3) Southern Main Gorge Bridge (y = 195..197)
-    if (iy >= 195 && iy <= 197 && ix >= 131 && ix <= 155) return true;
-
-    // 4) North-West Suspension Bridge across Northern Grand Chasm (x = 122..124)
-    if (ix >= 122 && ix <= 124 && iy >= 87 && iy <= 105) return true;
-    // 5) North-East Suspension Bridge across Northern Grand Chasm (x = 173..175)
-    if (ix >= 173 && ix <= 175 && iy >= 87 && iy <= 105) return true;
-
-    // 6) South-West Suspension Bridge across Southern Emerald River Gorge (x = 118..120)
-    if (ix >= 118 && ix <= 120 && iy >= 155 && iy <= 173) return true;
-    // 7) South-East Suspension Bridge across Southern Emerald River Gorge (x = 174..176)
-    if (ix >= 174 && ix <= 176 && iy >= 155 && iy <= 173) return true;
-
-    return false;
+    return this.getCanyonBridgeAt(ix, iy) !== null;
   }
 
   public isCanyonAbyssAt(wx: number, wy: number): boolean {
@@ -613,17 +1154,47 @@ export class ProceduralWorld {
   }
 
   /**
+   * Computes rainwater pool surface altitude in Red Canyon valley gaps & basins when it rains.
+   * Fills ONLY the lower ~28-34% of explorable valley basins (NEVER up to the brim!)
+   * and swells the deep gorge river so rainwater is clearly visible in every canyon gap.
+   */
+  public getCanyonRainWaterLevel(ix: number, iy: number, rainFill: number): number | null {
+    if (!this.isCanyon || rainFill <= 0.015) return null;
+    const fill = Math.max(0, Math.min(1, rainFill));
+
+    // Bridges stay high and dry above the canyon
+    if (this.isCanyonBridgeAt(ix, iy)) return null;
+
+    // Deep lethal gorge river swells visibly during monsoon rain (still far below rim)
+    if (this.isCanyonGorgeChannel(ix, iy)) {
+      return CANYON_ABYSS_Z + 0.5 + fill * 3.8;
+    }
+
+    // Explorable curved valleys fill their lower basins with shimmering turquoise-ochre rainwater
+    const closestV = this.sampleClosestCanyonValley(ix, iy);
+    if (!closestV || closestV.normDist > 0.92) return null;
+
+    const v = closestV.valley;
+    const valleyDepth = CANYON_RIM_Z - v.floorZ;
+    // Cap rainwater to ~30% of valley depth (at least 1.5u deep in 10-step valleys, never reaching rim!)
+    const maxWaterRise = Math.min(valleyDepth * 0.33, Math.max(1.65, valleyDepth * 0.29));
+    const waterZ = Math.min(CANYON_RIM_Z - 2.4, v.floorZ + maxWaterRise * fill);
+    const groundZ = this.getTerrainElevationIfLoaded(ix, iy) ?? this.computeCanyonElevationRaw(ix, iy);
+    return waterZ > groundZ + 0.04 ? waterZ : null;
+  }
+
+  /**
    * Computes Red Canyon Abyss elevation:
-   * - Rim plateau & bridges sit at CANYON_RIM_Z (12.6) with gentle Bryce mesas up to 13.8
-   * - Lethal deep canyon gorges plunge straight down to CANYON_ABYSS_Z (-3.6) — 16.2 units deep!
-   * - 5 explorable climbable valleys carve 15..21 guaranteed stepped jump tiers (0.60/step),
-   *   with distinct terrace geometries from valley to valley.
+   * - Rim plateau & luxury bridges sit at CANYON_RIM_Z (19.2) with gentle Bryce mesas up to 20.4
+   * - Lethal deep canyon gorges plunge straight down to CANYON_ABYSS_Z (-3.6) — 22.8 units deep!
+   * - 13 clustered, non-straight curved valleys carve 10..30 guaranteed stepped jump tiers (0.60/step)
+   *   with organic bends, straight runs, and varied shapes.
    */
   private computeCanyonElevationRaw(ix: number, iy: number): number {
-    // Bridges span smoothly at rim altitude
+    // Luxury bridges span smoothly at rim altitude
     if (this.isCanyonBridgeAt(ix, iy)) return CANYON_RIM_Z;
 
-    // Ultra-deep lethal gorge abyss
+    // Ultra-deep lethal curved gorge abyss
     if (this.isCanyonGorgeChannel(ix, iy)) return CANYON_ABYSS_Z;
 
     // Flat spawn rim overlook pad so player spawns calmly looking straight down the crimson bridge & abyss
@@ -631,40 +1202,38 @@ export class ProceduralWorld {
       return CANYON_RIM_Z;
     }
 
-    // Check 5 explorable climbable terraced red-sandstone valleys (15, 17, 19, 21, 16 jumps!)
-    for (let i = 0; i < RED_CANYON_VALLEYS.length; i++) {
-      const v = RED_CANYON_VALLEYS[i];
+    // Check 13 clustered curved explorable valleys (10..30 jumps!)
+    const closestV = this.sampleClosestCanyonValley(ix, iy);
+    if (closestV && closestV.normDist <= 1.04) {
+      const v = closestV.valley;
       const dx = ix - v.cx;
       const dy = iy - v.cy;
-      const rawDist = Math.hypot(dx, dy);
-      if (rawDist <= v.radius + 1.5) {
-        const ang = Math.atan2(dy, dx);
-        let warp = 0;
-        if (v.pattern === 'switchback') {
-          warp = Math.sin(ang * 3 + rawDist * 0.28) * 0.85;
-        } else if (v.pattern === 'spiral') {
-          warp = ((ang + Math.PI) / (Math.PI * 2) - 0.5) * 1.1;
-        } else if (v.pattern === 'pillars') {
-          warp = Math.cos(ang * 4) * 0.9;
-        } else if (v.pattern === 'amphitheater') {
-          warp = Math.sin(ang * 5) * 0.75 + Math.cos(ang * 2) * 0.55;
-        } else {
-          // arch-terrace
-          warp = Math.cos(ang * 2) * 0.95;
-        }
-        const effDist = Math.max(0, rawDist + warp);
-        const floorPad = 2.6;
-        if (effDist <= floorPad) {
-          return v.floorZ;
-        }
-        const t = Math.max(0, Math.min(1, (effDist - floorPad) / (v.radius - floorPad)));
-        const stepIndex = Math.round(t * v.jumps);
-        const z = v.floorZ + stepIndex * CANYON_STEP_Z;
-        return Math.round(z * 100) * 0.01;
+      const ang = Math.atan2(dy, dx);
+      let warp = 0;
+      if (v.pattern === 'switchback') {
+        warp = Math.sin(closestV.alongT * Math.PI * 4 + ang * 2) * 0.055;
+      } else if (v.pattern === 'spiral') {
+        warp = ((ang + Math.PI) / (Math.PI * 2) - 0.5) * 0.07;
+      } else if (v.pattern === 'pillars') {
+        warp = Math.cos(ang * 4 + closestV.alongT * 6) * 0.06;
+      } else if (v.pattern === 'amphitheater') {
+        warp = Math.sin(ang * 5) * 0.045 + Math.cos(closestV.alongT * Math.PI * 3) * 0.04;
+      } else {
+        warp = Math.cos(ang * 2 + closestV.alongT * 4) * 0.055;
       }
+
+      const effNorm = Math.max(0, closestV.normDist + warp);
+      const floorBand = 0.22;
+      if (effNorm <= floorBand) {
+        return v.floorZ;
+      }
+      const t = Math.max(0, Math.min(1, (effNorm - floorBand) / (1.0 - floorBand)));
+      const stepIndex = Math.round(t * v.jumps);
+      const z = v.floorZ + stepIndex * CANYON_STEP_Z;
+      return Math.round(z * 100) * 0.01;
     }
 
-    // Outer Red Valley / Rainbow Mountain mesa undulations on the high canyon rim (12.6 .. 14.4)
+    // Outer Red Valley / Rainbow Mountain mesa undulations on the high canyon rim (19.2 .. 20.4)
     const rimNoise = fbm2D(ix * 0.032, iy * 0.032, this.seed + 601, 3);
     const extraSteps = rimNoise > 0.70 ? 2 : rimNoise > 0.60 ? 1 : 0;
     return Math.round((CANYON_RIM_Z + extraSteps * CANYON_STEP_Z) * 100) * 0.01;
@@ -895,7 +1464,8 @@ export class ProceduralWorld {
           continue;
         }
 
-        // Red Canyon Abyss: deep lethal gorges, crimson suspension bridges, 5 climbable valleys, Bryce hoodoos & checkpoints!
+        // Red Canyon Abyss: deep curved lethal gorges, 3-4 luxury crimson suspension bridges,
+        // 13 clustered curved climbable valleys (10..30 jumps), Saguaro cacti, desert flora & checkpoints!
         if (isCanyonRealm) {
           const checkpoint = this.shrineLookup.get(wy * WORLD_WIDTH + wx);
           if (checkpoint) {
@@ -912,8 +1482,25 @@ export class ProceduralWorld {
             });
             continue;
           }
-          if (this.isCanyonBridgeAt(wx, wy)) {
+          const bridgeHere = this.getCanyonBridgeAt(wx, wy);
+          if (bridgeHere) {
             tiles[idx] = TileType.Bridge;
+            // Emit warm brass luxury suspension tower beacons at both portal towers
+            if (
+              (Math.abs(wx + 0.5 - bridgeHere.towerA.x) < 0.75 && Math.abs(wy + 0.5 - bridgeHere.towerA.y) < 0.75) ||
+              (Math.abs(wx + 0.5 - bridgeHere.towerB.x) < 0.75 && Math.abs(wy + 0.5 - bridgeHere.towerB.y) < 0.75)
+            ) {
+              lights.push({
+                x: wx + 0.5,
+                y: wy + 0.5,
+                radius: 13.0,
+                r: 255,
+                g: 212,
+                b: 124,
+                intensity: 1.35,
+                flicker: 0.08,
+              });
+            }
             continue;
           }
           if (this.isCanyonGorgeChannel(wx, wy)) {
@@ -921,15 +1508,32 @@ export class ProceduralWorld {
             continue;
           }
 
-          // Showcase Bryce Canyon Hoodoo spires framing the spawn overlook (never blocking the bridge or valley paths!)
+          // Showcase Bryce Hoodoos, tall Saguaro Cacti, and desert prickly pear/agave framing the spawn overlook
           const sdxC = wx - this.spawnX;
           const sdyC = wy - this.spawnY;
           if (
             (sdxC === 6 && (sdyC === -5 || sdyC === 5)) ||
-            (sdxC === 2 && (sdyC === -6 || sdyC === 6)) ||
             (sdxC === -4 && (sdyC === -5 || sdyC === 5))
           ) {
             tiles[idx] = TileType.RedHoodoo;
+            continue;
+          }
+          if (
+            (sdxC === 3 && (sdyC === -4 || sdyC === 4)) ||
+            (sdxC === -2 && (sdyC === -6 || sdyC === 6)) ||
+            (sdxC === 5 && sdyC === -3) ||
+            (sdxC === -6 && sdyC === 3)
+          ) {
+            tiles[idx] = TileType.SaguaroCactus;
+            continue;
+          }
+          if (
+            (sdxC === 2 && (sdyC === -3 || sdyC === 3)) ||
+            (sdxC === -3 && (sdyC === -2 || sdyC === 3)) ||
+            (sdxC === 5 && sdyC === 3) ||
+            (sdxC === -1 && sdyC === 5)
+          ) {
+            tiles[idx] = TileType.DesertFlora;
             continue;
           }
           if (Math.hypot(sdxC, sdyC) <= 8) {
@@ -937,32 +1541,34 @@ export class ProceduralWorld {
             continue;
           }
 
-          // Keep climbable valley interiors completely open so every 15..21 jump ascent is unobstructed!
-          let insideClimbValley = false;
-          for (let v = 0; v < RED_CANYON_VALLEYS.length; v++) {
-            const val = RED_CANYON_VALLEYS[v];
-            const vd = Math.hypot(wx - val.cx, wy - val.cy);
-            if (vd <= val.radius + 1.5) {
-              insideClimbValley = true;
-              break;
+          // Keep climbable valley interiors open for clean jumping; allow walkable low desert flora on upper ledges
+          const closestValley = this.sampleClosestCanyonValley(wx, wy);
+          if (closestValley && closestValley.normDist <= 1.06) {
+            const floraRoll = hash2D(wx, wy, this.seed + 913);
+            if (closestValley.normDist > 0.62 && floraRoll > 0.90) {
+              tiles[idx] = TileType.DesertFlora;
+            } else {
+              tiles[idx] = TileType.RedRockSlope;
             }
-          }
-          if (insideClimbValley) {
-            tiles[idx] = TileType.RedRockSlope;
             continue;
           }
 
-          // Scatter dramatic Bryce Canyon hoodoo spires along high canyon rims & mesa ridges
+          // Scatter Bryce Canyon hoodoo spires, Saguaro cacti, and Prickly Pear / Agave / Yucca across the red mesas
           const hoodooNoise = fbm2D(wx * 0.082, wy * 0.082, this.seed + 413, 2);
+          const floraNoise = fbm2D(wx * 0.11, wy * 0.11, this.seed + 829, 2);
           const rollC = hash2D(wx, wy, this.seed + 719);
-          // Avoid placing hoodoos directly on bridge approaches
           const nearBridge =
             this.isCanyonBridgeAt(wx - 2, wy) ||
             this.isCanyonBridgeAt(wx + 2, wy) ||
             this.isCanyonBridgeAt(wx, wy - 2) ||
             this.isCanyonBridgeAt(wx, wy + 2);
-          if (!nearBridge && hoodooNoise > 0.65 && rollC > 0.68) {
+
+          if (!nearBridge && hoodooNoise > 0.66 && rollC > 0.72) {
             tiles[idx] = TileType.RedHoodoo;
+          } else if (!nearBridge && floraNoise > 0.52 && rollC > 0.87) {
+            tiles[idx] = TileType.SaguaroCactus;
+          } else if (!nearBridge && floraNoise > 0.44 && rollC < 0.11) {
+            tiles[idx] = TileType.DesertFlora;
           } else {
             tiles[idx] = TileType.RedRockSlope;
           }

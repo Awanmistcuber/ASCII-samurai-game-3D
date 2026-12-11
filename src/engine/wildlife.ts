@@ -1,4 +1,5 @@
 import { WildlifeEntity, WildlifeKind } from './types';
+import { CANYON_RIM_Z } from './world';
 
 export interface WildlifeSpec {
   kind: WildlifeKind;
@@ -128,7 +129,7 @@ export function createCanyonWildlife(
       name: WILDLIFE_SPECS[s.kind].name,
       x: s.x,
       y: s.y,
-      z: s.kind === 'wild-cat' ? ground : Math.max(ground, 10.8) + s.baseAltitude,
+      z: s.kind === 'wild-cat' ? ground : Math.max(ground, CANYON_RIM_Z - 1.2) + s.baseAltitude,
       vx: 0,
       vy: 0,
       angle: s.id * 1.3,
@@ -179,7 +180,7 @@ export function stepCanyonWildlife(
       w.vy = (targetY - w.y) * 1.8;
       w.x += w.vx * dt;
       w.y += w.vy * dt;
-      w.z = 10.8 + w.baseAltitude + Math.sin(w.wingPhase * 0.65) * 0.85;
+      w.z = CANYON_RIM_Z - 1.2 + w.baseAltitude + Math.sin(w.wingPhase * 0.65) * 0.85;
       continue;
     }
 

@@ -46,6 +46,8 @@ export enum TileType {
   RedRockSlope = 28,
   RedHoodoo = 29,
   CanyonCheckpoint = 30,
+  SaguaroCactus = 31,
+  DesertFlora = 32,
 }
 
 export type WildlifeKind = 'wild-cat' | 'giant-bird' | 'canyon-bat';
