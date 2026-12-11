@@ -44,7 +44,8 @@ export function isRaycastWallTile(tile: TileType): boolean {
   return (
     tile === TileType.ShrineWall ||
     tile === TileType.RockWall ||
-    tile === TileType.MonumentWall
+    tile === TileType.MonumentWall ||
+    tile === TileType.Waterfall
   );
 }
 
@@ -52,6 +53,7 @@ export function is3DPropTile(tile: TileType): boolean {
   return (
     tile === TileType.Bamboo ||
     tile === TileType.SakuraTree ||
+    tile === TileType.TallPine ||
     tile === TileType.ToriiPillar ||
     tile === TileType.ToriiCore ||
     tile === TileType.Lantern ||
@@ -162,9 +164,10 @@ export function sampleWallTexture(
   u: number,
   v: number,
   side: 0 | 1,
-  theme: RealmVisualTheme = 'edo'
+  theme: RealmVisualTheme = 'edo',
+  tSec = 0
 ): TexelSample {
-  return sampleThemedWallTexture(tile, u, v, side, theme);
+  return sampleThemedWallTexture(tile, u, v, side, theme, tSec);
 }
 
 interface Renderable3DObject {
@@ -222,6 +225,7 @@ export interface FirstPersonViewState {
   cycloneFlash?: number;
   plungeFlash?: number;
   verticalLiftOffset?: number;
+  playerElevationZ?: number;
   unlockedRealms?: readonly RealmId[];
 }
 
@@ -239,6 +243,8 @@ export interface FirstPersonViewState {
 export class WolfensteinAsciiRenderer {
   private zBuffer = new Float32Array(320);
   private wallTopBuffer = new Int16Array(320);
+  private alpineCellZBuffer = new Float32Array(0);
+  private useAlpineCellZ = false;
   private readonly objectsScratch: Renderable3DObject[] = [];
 
   public render(
@@ -272,6 +278,7 @@ export class WolfensteinAsciiRenderer {
       this.wallTopBuffer = new Int16Array(cols);
     }
     this.wallTopBuffer.fill(rows);
+    this.zBuffer.fill(999);
 
     const dirX = Math.cos(view.camAngle);
     const dirY = Math.sin(view.camAngle);
@@ -293,9 +300,26 @@ export class WolfensteinAsciiRenderer {
     const ambient = getAmbientLight(view.timeOfDay, weather, weatherIntensity, lightningFlash, season);
     const isDenseFog3D = weather === 'fog' && weatherIntensity > 0.04;
     const fogK3D = isDenseFog3D ? Math.max(0, Math.min(1, weatherIntensity)) : 0;
-    const effectiveMaxDist = isDenseFog3D
+    const realmId = world.realmId;
+    const realmDef = REALMS[realmId];
+    const visualTheme: RealmVisualTheme = realmDef.visualTheme;
+    const isAlpine3D = visualTheme === 'alpine';
+    const alpinePlayerZ = isAlpine3D ? (view.playerElevationZ ?? 0) : 0;
+    const alpineEyeZ = alpinePlayerZ + 0.72;
+    const alpineElevScale = rows * 0.76;
+    this.useAlpineCellZ = isAlpine3D;
+    if (isAlpine3D) {
+      const neededCells = cols * rows;
+      if (this.alpineCellZBuffer.length < neededCells) {
+        this.alpineCellZBuffer = new Float32Array(neededCells);
+      }
+      this.alpineCellZBuffer.fill(999, 0, neededCells);
+    }
+    const baseMaxDist = isDenseFog3D
       ? Math.max(13.8, RAY_MAX_DIST * (1 - 0.38 * fogK3D))
       : Math.max(9.5, RAY_MAX_DIST * wm.visibilityScale);
+    // Cap 3D Alpine ray distance to the lazily streamed local chunk neighborhood so distant chunks are never force-generated
+    const effectiveMaxDist = isAlpine3D ? Math.min(baseMaxDist, 16.5) : baseMaxDist;
     const compute3DFogFactor = (dist: number, maxDist: number, minFactor: number): number => {
       if (isDenseFog3D) {
         // Smooth volumetric mist falloff: keeps close foreground (0..2.2 tiles) crystal clear
@@ -309,9 +333,6 @@ export class WolfensteinAsciiRenderer {
       }
       return Math.max(minFactor, Math.min(1, 1 - dist / maxDist));
     };
-    const realmId = world.realmId;
-    const realmDef = REALMS[realmId];
-    const visualTheme: RealmVisualTheme = realmDef.visualTheme;
     const tSec = view.elapsedSec;
 
     // Sky & fog colors derived smoothly from time of day + realm atmosphere + active weather
@@ -391,6 +412,7 @@ export class WolfensteinAsciiRenderer {
     const isSeaSky = visualTheme === 'sea' || visualTheme === 'wreck';
     const isHauntedSky = visualTheme === 'haunted' || visualTheme === 'shadow';
     const isCelestialSky = visualTheme === 'celestial';
+    const isAlpineSky = visualTheme === 'alpine';
 
     for (let col = 0; col < cols; col++) {
       const camNorm = (2 * col) / cols - 1;
@@ -404,9 +426,15 @@ export class WolfensteinAsciiRenderer {
       while (dSun > Math.PI) dSun -= Math.PI * 2;
       while (dSun < -Math.PI) dSun += Math.PI * 2;
 
-      // Realm-specific distant monument silhouette!
+      // Realm-specific distant monument / mountain range silhouette!
       let fujiHeight = 0;
-      if (isIndiaSky) {
+      if (isAlpineSky) {
+        // Towering snow-covered Himalayan mountain peaks encircling the valley
+        const p1 = Math.pow(Math.max(0, Math.cos(rayAngle * 2.0 + 0.35)), 1.45);
+        const p2 = Math.pow(Math.max(0, Math.sin(rayAngle * 3.5 - 0.7)), 1.6) * 0.78;
+        const p3 = Math.max(0, Math.cos(rayAngle * 7.0 + 1.1)) * 0.24;
+        fujiHeight = Math.min(0.40, (p1 * 0.32 + p2 * 0.24 + p3 * 0.14)) * rows;
+      } else if (isIndiaSky) {
         // Stepped Sacred Temple Shikhara / Kailash Himalayan Spire!
         const shikharaCore = Math.max(0, 1 - Math.abs(dFuji) * 2.8);
         const tiered = Math.floor(Math.pow(shikharaCore, 1.35) * 6) / 6;
@@ -421,18 +449,26 @@ export class WolfensteinAsciiRenderer {
         fujiHeight = Math.pow(fujiPeak, 1.55) * rows * 0.24;
       }
 
-      const ridgeHeight = isSeaSky
-        ? (Math.sin(rayAngle * 8 + tSec * 0.5) * 0.2 + 0.35) * rows * 0.03
-        : (Math.sin(rayAngle * 5.0) * 0.45 +
-            Math.sin(rayAngle * 11.3 + 1.2) * 0.28 +
-            Math.cos(rayAngle * 19.0) * 0.12 +
-            0.95) *
+      const ridgeHeight = isAlpineSky
+        ? (Math.abs(Math.sin(rayAngle * 4.2 + 0.5)) * 0.55 +
+            Math.abs(Math.cos(rayAngle * 9.5 - 0.4)) * 0.32 +
+            0.35) *
           rows *
-          0.075;
+          0.16
+        : isSeaSky
+          ? (Math.sin(rayAngle * 8 + tSec * 0.5) * 0.2 + 0.35) * rows * 0.03
+          : (Math.sin(rayAngle * 5.0) * 0.45 +
+              Math.sin(rayAngle * 11.3 + 1.2) * 0.28 +
+              Math.cos(rayAngle * 19.0) * 0.12 +
+              0.95) *
+            rows *
+            0.075;
 
       const fujiTopRow = horizon - Math.floor(fujiHeight);
       const ridgeTopRow = horizon - Math.floor(ridgeHeight);
-      const fujiSnowLine = fujiTopRow + Math.floor(fujiHeight * 0.34);
+      const fujiSnowLine = isAlpineSky
+        ? horizon - 1
+        : fujiTopRow + Math.floor(fujiHeight * 0.34);
 
       for (let row = 0; row < horizon; row++) {
         const skyT = row / Math.max(1, horizon);
@@ -443,7 +479,13 @@ export class WolfensteinAsciiRenderer {
           let rr = (isNight ? 20 : isDuskOrDawn ? 48 : 44) * (1 - depthT * 0.25);
           let rg = (isNight ? 24 : isDuskOrDawn ? 36 : 62) * (1 - depthT * 0.25);
           let rb = (isNight ? 42 : isDuskOrDawn ? 52 : 76) * (1 - depthT * 0.25);
-          if (isIndiaSky) {
+          if (isAlpineSky) {
+            // Steep snow-blanketed Himalayan foothills & glacier valleys
+            const snowCrest = depthT < 0.48;
+            rr = (snowCrest ? 188 : 112) * (1 - depthT * 0.18);
+            rg = (snowCrest ? 208 : 138) * (1 - depthT * 0.18);
+            rb = (snowCrest ? 228 : 168) * (1 - depthT * 0.18);
+          } else if (isIndiaSky) {
             rr = 112 * (1 - depthT * 0.25);
             rg = 64 * (1 - depthT * 0.25);
             rb = 38 * (1 - depthT * 0.25);
@@ -457,7 +499,7 @@ export class WolfensteinAsciiRenderer {
           let rFr = rr + 24;
           let rFg = rg + 26;
           let rFb = rb + 32;
-          let ch = isSeaSky ? 126 : depthT < 0.25 ? 94 : depthT < 0.65 ? 58 : 46;
+          let ch = isSeaSky ? 126 : isAlpineSky ? (depthT < 0.22 ? 94 : depthT < 0.55 ? 47 : 58) : depthT < 0.25 ? 94 : depthT < 0.65 ? 58 : 46;
           if (isDenseFog3D) {
             const veil = (0.62 + depthT * 0.28) * fogK3D;
             rr = rr * (1 - veil) + fogR * veil;
@@ -641,7 +683,8 @@ export class WolfensteinAsciiRenderer {
     }
 
     // ------------------------------------------------------------------
-    // PASS 2: Perspective-Correct 3D Textured Floor & Animated River Water
+    // PASS 2 & PASS 3: Either Fast 3D Alpine Multi-Tier Step-Cliff DDA
+    // OR Standard Perspective Floor + Vaulted Ceiling + Raycasted Walls
     // ------------------------------------------------------------------
     const rayDirX0 = dirX - planeX;
     const rayDirY0 = dirY - planeY;
@@ -649,6 +692,468 @@ export class WolfensteinAsciiRenderer {
     const rayDirY1 = dirY + planeY;
     const posZ = rows * 0.52;
 
+    if (isAlpine3D) {
+      // Unified front-to-back 3D Alpine Heightfield DDA:
+      // - Zero per-cell fbm2D calls (reads O(1) cached chunk elevations)
+      // - Never loads distant chunks (uses getTileIfLoaded / getAlpineElevationIfLoaded)
+      // - Renders crisp vertical snow-and-ice step faces, overhanging snow cornices,
+      //   dark base shadow seams, and glowing '^' jump-point markers on climbable ledges!
+      const startMapX = Math.floor(view.camX);
+      const startMapY = Math.floor(view.camY);
+      const startTile = world.getTileIfLoaded(startMapX, startMapY) ?? TileType.SnowSlope;
+      const startElev = world.getAlpineElevationIfLoaded(startMapX, startMapY) ?? alpinePlayerZ;
+      const pulse = 0.84 + 0.16 * Math.sin(tSec * 4.8);
+      const ambR = Math.max(0.68, ambient.r);
+      const ambG = Math.max(0.72, ambient.g);
+      const ambB = Math.max(0.78, ambient.b);
+
+      for (let col = 0; col < cols; col++) {
+        const camXNorm = (2 * col) / cols - 1;
+        const rayDirX = dirX + planeX * camXNorm;
+        const rayDirY = dirY + planeY * camXNorm;
+
+        let mapX = startMapX;
+        let mapY = startMapY;
+        const deltaDistX = rayDirX === 0 ? 1e30 : Math.abs(1 / rayDirX);
+        const deltaDistY = rayDirY === 0 ? 1e30 : Math.abs(1 / rayDirY);
+
+        let stepX: number;
+        let sideDistX: number;
+        if (rayDirX < 0) {
+          stepX = -1;
+          sideDistX = (view.camX - mapX) * deltaDistX;
+        } else {
+          stepX = 1;
+          sideDistX = (mapX + 1.0 - view.camX) * deltaDistX;
+        }
+
+        let stepY: number;
+        let sideDistY: number;
+        if (rayDirY < 0) {
+          stepY = -1;
+          sideDistY = (view.camY - mapY) * deltaDistY;
+        } else {
+          stepY = 1;
+          sideDistY = (mapY + 1.0 - view.camY) * deltaDistY;
+        }
+
+        let prevTile = startTile;
+        let prevElev = startElev;
+        let prevDist = 0.14;
+        let topDrawnRow = rows;
+        let side: 0 | 1 = 0;
+        const maxSteps = 28;
+
+        for (let step = 0; step < maxSteps; step++) {
+          if (sideDistX < sideDistY) {
+            sideDistX += deltaDistX;
+            mapX += stepX;
+            side = 0;
+          } else {
+            sideDistY += deltaDistY;
+            mapY += stepY;
+            side = 1;
+          }
+
+          const rawDist = side === 0 ? sideDistX - deltaDistX : sideDistY - deltaDistY;
+          const reachedMax = rawDist >= effectiveMaxDist;
+          const currDist = Math.max(prevDist + 0.01, Math.min(effectiveMaxDist, rawDist));
+
+          // Peek next tile/elevation (non-loading O(1) lookup) so we can highlight drop-off snow lips cleanly
+          const nextTile = reachedMax ? null : world.getTileIfLoaded(mapX, mapY);
+          const nextElev =
+            nextTile !== null ? (world.getAlpineElevationIfLoaded(mapX, mapY) ?? prevElev) : prevElev;
+
+          // 1) Paint horizontal snow/water/shrine plateau surface of (prevTile, prevElev) across [prevDist..currDist]
+          if (prevElev < alpineEyeZ - 0.02 && topDrawnRow > 0) {
+            const dzEye = alpineEyeZ - prevElev;
+            const platNearRaw = Math.floor(horizon + (dzEye * alpineElevScale) / prevDist);
+            const platFarRaw = Math.floor(horizon + (dzEye * alpineElevScale) / currDist);
+            const platNear = Math.min(topDrawnRow - 1, platNearRaw);
+            const platFar = Math.max(0, platFarRaw);
+
+            if (platNear >= platFar) {
+              const altLift = Math.min(28, prevElev * 8.5);
+              const isDropEdge = nextTile !== null && !isRaycastWallTile(nextTile) && nextElev < prevElev - 0.25;
+              const isWaterPlat = prevTile === TileType.Water;
+              const isRoadPlat =
+                prevTile === TileType.StoneRoad ||
+                prevTile === TileType.StoneFloor ||
+                prevTile === TileType.MonumentFloor ||
+                prevTile === TileType.MonumentCore ||
+                prevTile === TileType.MonumentArch;
+
+              for (let row = platFar; row <= platNear; row++) {
+                const denom = Math.max(0.35, row - horizon + 0.5);
+                const rowDist = Math.min(currDist, Math.max(prevDist, (dzEye * alpineElevScale) / denom));
+                const fogFactor = compute3DFogFactor(rowDist, effectiveMaxDist, 0.06);
+
+                const wxF = view.camX + rayDirX * rowDist;
+                const wyF = view.camY + rayDirY * rowDist;
+                const wxI = Math.floor(wxF);
+                const wyI = Math.floor(wyF);
+                const fx = wxF - wxI;
+                const fy = wyF - wyI;
+
+                let ch = 46; // '.'
+                let fr = 224 + altLift;
+                let fg = 238 + altLift;
+                let fb = 255;
+                let br = 128 + altLift * 1.45;
+                let bg = 152 + altLift * 1.45;
+                let bb = 186 + altLift * 1.3;
+                let bold = 0;
+
+                if (isWaterPlat) {
+                  const ripple = Math.sin(wxF * 4.5 + tSec * 3.8 + Math.sin(wyF * 3.2));
+                  ch = ripple > 0.42 ? 126 : ripple < -0.42 ? 61 : 45;
+                  fr = ripple > 0.42 ? 178 : 96;
+                  fg = ripple > 0.42 ? 228 : 162;
+                  fb = ripple > 0.42 ? 255 : 222;
+                  br = 22;
+                  bg = 52;
+                  bb = 92;
+                } else if (isRoadPlat) {
+                  const seam = fx < 0.1 || fy < 0.1;
+                  ch = seam ? 58 : ((wxI + wyI) & 1) === 0 ? 43 : 46;
+                  fr = seam ? 116 : 196;
+                  fg = seam ? 142 : 218;
+                  fb = seam ? 172 : 242;
+                  br = seam ? 54 : 94;
+                  bg = seam ? 70 : 116;
+                  bb = seam ? 94 : 146;
+                } else if (isDropEdge && row === platFar) {
+                  // Crisp bright sunlit snow cornice along plateau drop-off edges
+                  ch = 126; // '~'
+                  fr = 252;
+                  fg = 254;
+                  fb = 255;
+                  br = 166;
+                  bg = 196;
+                  bb = 226;
+                  bold = 1;
+                } else {
+                  // Altitude-tiered snow plateau: valley floor stays cool glacier blue-white while higher peaks gleam bright white!
+                  const sparkle = ((Math.floor(fx * 4) * 13 + Math.floor(fy * 4) * 19 + wxI + wyI) % 15) === 0;
+                  ch = sparkle ? 42 : ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0 ? 126 : 46;
+                  fr = Math.min(255, (sparkle ? 255 : 212) + altLift * 1.35);
+                  fg = Math.min(255, (sparkle ? 255 : 228) + altLift * 1.15);
+                  fb = 255;
+                  br = Math.min(228, 98 + altLift * 2.4);
+                  bg = Math.min(240, 126 + altLift * 2.2);
+                  bb = Math.min(252, 166 + altLift * 1.8);
+                }
+
+                const outFr = fr * ambR * fogFactor + fogR * (1 - fogFactor);
+                const outFg = fg * ambG * fogFactor + fogG * (1 - fogFactor);
+                const outFb = fb * ambB * fogFactor + fogB * (1 - fogFactor);
+                const outBr = br * ambR * fogFactor + fogR * 0.78 * (1 - fogFactor);
+                const outBg = bg * ambG * fogFactor + fogG * 0.78 * (1 - fogFactor);
+                const outBb = bb * ambB * fogFactor + fogB * 0.78 * (1 - fogFactor);
+
+                terminal.setCell(col, row, ch, outFr, outFg, outFb, outBr, outBg, outBb, bold);
+                this.alpineCellZBuffer[row * cols + col] = rowDist;
+              }
+              topDrawnRow = Math.min(topDrawnRow, platFar);
+            }
+          }
+
+          if (reachedMax || nextTile === null) {
+            break;
+          }
+
+          // Compute exact horizontal wall coordinate u in [0..1]
+          let wallX = side === 0 ? view.camY + currDist * rayDirY : view.camX + currDist * rayDirX;
+          wallX -= Math.floor(wallX);
+
+          // 2) Full-height walls (Waterfalls plunging down cliffs, RockWalls, ShrineWalls, MonumentWalls)
+          if (isRaycastWallTile(nextTile)) {
+            const isMonWall = nextTile === TileType.MonumentWall;
+            const isWaterfallWall = nextTile === TileType.Waterfall;
+            const wallHeightZ = isMonWall
+              ? 2.35
+              : isWaterfallWall
+                ? 2.05
+                : nextTile === TileType.RockWall
+                  ? 1.78
+                  : 1.18;
+            const wallBaseZ = Math.min(prevElev, nextElev);
+            const wallTopZ = Math.max(prevElev, nextElev) + wallHeightZ;
+            const drawStartRaw = Math.floor(horizon - ((wallTopZ - alpineEyeZ) * alpineElevScale) / currDist);
+            const drawEndRaw = Math.floor(horizon - ((wallBaseZ - alpineEyeZ) * alpineElevScale) / currDist);
+            const drawStart = Math.max(0, drawStartRaw);
+            const drawEnd = Math.min(topDrawnRow - 1, drawEndRaw);
+            const lineHeight = Math.max(1, drawEndRaw - drawStartRaw);
+
+            this.zBuffer[col] = currDist;
+            this.wallTopBuffer[col] = Math.min(this.wallTopBuffer[col], drawStart);
+
+            if (drawStart <= drawEnd) {
+              const fogFactor = compute3DFogFactor(currDist, effectiveMaxDist, isWaterfallWall ? 0.22 : 0.1);
+              const wallMon = isMonWall
+                ? findMonumentContaining(mapX + 0.5, mapY + 0.5, world.monuments, 3)
+                : null;
+
+              for (let row = drawStart; row <= drawEnd; row++) {
+                const v = (row - drawStartRaw) / lineHeight;
+                let wCh: number;
+                let wR: number;
+                let wG: number;
+                let wB: number;
+                let wBgR: number;
+                let wBgG: number;
+                let wBgB: number;
+                let wBold: number;
+                let wEmissive = isWaterfallWall;
+
+                if (isMonWall && wallMon) {
+                  const mTex = sampleMonumentWallTexture(
+                    wallMon.architecture,
+                    wallX,
+                    v,
+                    side,
+                    wallMon.primaryRgb,
+                    wallMon.accentRgb,
+                    tSec
+                  );
+                  wCh = mTex.ch;
+                  wR = mTex.r;
+                  wG = mTex.g;
+                  wB = mTex.b;
+                  wBgR = mTex.bgR;
+                  wBgG = mTex.bgG;
+                  wBgB = mTex.bgB;
+                  wBold = mTex.bold ?? 0;
+                  wEmissive = Boolean(mTex.emissive);
+                } else {
+                  const tex = sampleWallTexture(nextTile, wallX, v, side, visualTheme, tSec);
+                  wCh = tex.ch;
+                  wR = tex.r;
+                  wG = tex.g;
+                  wB = tex.b;
+                  wBgR = tex.bgR;
+                  wBgG = tex.bgG;
+                  wBgB = tex.bgB;
+                  wBold = tex.bold;
+                }
+
+                const ao = v > 0.88 ? 0.82 + (1 - v) * 1.4 : 1.0;
+                const eLr = wEmissive ? Math.max(1.06, ambR) : ambR;
+                const eLg = wEmissive ? Math.max(1.06, ambG) : ambG;
+                const eLb = wEmissive ? Math.max(1.06, ambB) : ambB;
+
+                const outFr = wR * eLr * ao * fogFactor + fogR * (1 - fogFactor);
+                const outFg = wG * eLg * ao * fogFactor + fogG * (1 - fogFactor);
+                const outFb = wB * eLb * ao * fogFactor + fogB * (1 - fogFactor);
+                const outBr = wBgR * eLr * ao * fogFactor + fogR * 0.74 * (1 - fogFactor);
+                const outBg = wBgG * eLg * ao * fogFactor + fogG * 0.74 * (1 - fogFactor);
+                const outBb = wBgB * eLb * ao * fogFactor + fogB * 0.74 * (1 - fogFactor);
+
+                terminal.setCell(col, row, wCh, outFr, outFg, outFb, outBr, outBg, outBb, wBold);
+                this.alpineCellZBuffer[row * cols + col] = currDist;
+              }
+              topDrawnRow = Math.min(topDrawnRow, drawStart);
+            }
+            break;
+          }
+
+          // 3) Rising 3D Snow Step Ledge or Sheer Mountain Cliff Face!
+          if (nextElev > prevElev + 0.05 && topDrawnRow > 0) {
+            const riserTopRaw = Math.floor(horizon - ((nextElev - alpineEyeZ) * alpineElevScale) / currDist);
+            const riserBotRaw = Math.floor(horizon - ((prevElev - alpineEyeZ) * alpineElevScale) / currDist);
+            const drawTop = Math.max(0, riserTopRaw);
+            const drawBot = Math.min(topDrawnRow - 1, riserBotRaw);
+
+            if (drawTop <= drawBot) {
+              const riserH = Math.max(1, riserBotRaw - riserTopRaw);
+              const stepDelta = nextElev - prevElev;
+              const playerClimbGap = nextElev - alpinePlayerZ;
+              // Single-tier ledge right in jump reach of the player!
+              const isClimbableJumpPoint =
+                stepDelta <= 0.74 && playerClimbGap > 0.14 && playerClimbGap <= 0.82;
+              const isSheerCliff = stepDelta > 0.74;
+              const fogFactor = compute3DFogFactor(currDist, effectiveMaxDist, 0.12);
+              const faceLight = side === 0 ? 1.0 : 0.76;
+              const nearJumpMarker = isClimbableJumpPoint && currDist < 11.5;
+
+              // Subtle light boost from nearby torches/shrines on snow ledges
+              let lr = ambR;
+              let lg = ambG;
+              let lb = ambB;
+              if (lights.length > 0 && currDist < 12) {
+                const hx = view.camX + rayDirX * currDist;
+                const hy = view.camY + rayDirY * currDist;
+                for (let li = 0; li < lights.length; li++) {
+                  const l = lights[li];
+                  const ldx = hx - l.x;
+                  const ldy = hy - l.y;
+                  const dSq = ldx * ldx + ldy * ldy;
+                  const rSq = l.radius * l.radius;
+                  if (dSq < rSq) {
+                    const att = 1 - Math.sqrt(dSq) / l.radius;
+                    const a2 = att * att * l.intensity;
+                    lr += (l.r / 255) * a2;
+                    lg += (l.g / 255) * a2;
+                    lb += (l.b / 255) * a2;
+                  }
+                }
+                lr = Math.min(1.55, lr);
+                lg = Math.min(1.55, lg);
+                lb = Math.min(1.55, lb);
+              }
+
+              const chevronBand =
+                nearJumpMarker &&
+                (Math.abs(wallX - 0.5) < 0.18 || Math.abs(wallX - 0.18) < 0.08 || Math.abs(wallX - 0.82) < 0.08);
+              const uCell = Math.floor(wallX * 8);
+
+              for (let row = drawTop; row <= drawBot; row++) {
+                const v = (row - riserTopRaw) / riserH;
+                let ch: number;
+                let fr: number;
+                let fg: number;
+                let fb: number;
+                let br: number;
+                let bg: number;
+                let bb: number;
+                let bold = 0;
+                let emissive = false;
+
+                if (v < 0.24) {
+                  // Crisp overhanging sunlit snow cornice lip + unmistakable radiant '^' jump-point chevrons on climbable steps!
+                  if (chevronBand) {
+                    ch = 94; // '^' radiant gold-cyan climbable jump-point indicator!
+                    fr = 255;
+                    fg = 232 * pulse;
+                    fb = 112 * pulse;
+                    br = 34;
+                    bg = 112;
+                    bb = 166;
+                    bold = 1;
+                    emissive = true;
+                  } else if (isClimbableJumpPoint && currDist < 12.5) {
+                    ch = 61; // '=' unmistakable gleaming sunlit climbable snow step lip
+                    fr = 248;
+                    fg = 254;
+                    fb = 255;
+                    br = 104;
+                    bg = 186;
+                    bb = 236;
+                    bold = 1;
+                    emissive = true;
+                  } else {
+                    ch = 61; // '=' crisp pure-white overhanging snow cornice cap
+                    fr = 252 * faceLight;
+                    fg = 254 * faceLight;
+                    fb = 255;
+                    br = 172 * faceLight;
+                    bg = 204 * faceLight;
+                    bb = 234 * faceLight;
+                    bold = 1;
+                  }
+                } else if (v >= 0.84) {
+                  // Deep high-contrast glacial shadow crease separating the vertical step from the snow floor below
+                  ch = 95; // '_'
+                  fr = 54 * faceLight;
+                  fg = 86 * faceLight;
+                  fb = 132 * faceLight;
+                  br = 14 * faceLight;
+                  bg = 28 * faceLight;
+                  bb = 54 * faceLight;
+                } else if (isSheerCliff) {
+                  // High steep unclimbable Himalayan dark slate-granite cliff face with vertical ice fractures
+                  const iceStreak = ((uCell * 7 + mapX * 3 + mapY * 5) % 9) === 0;
+                  if (iceStreak) {
+                    ch = 124; // '|'
+                    fr = 172 * faceLight;
+                    fg = 214 * faceLight;
+                    fb = 246 * faceLight;
+                    br = 46 * faceLight;
+                    bg = 72 * faceLight;
+                    bb = 108 * faceLight;
+                  } else {
+                    const rockPat = (uCell + Math.floor(v * 6) + mapX + mapY) % 4;
+                    ch = rockPat === 0 ? 35 : rockPat === 1 ? 37 : rockPat === 2 ? 124 : 47; // '#' '%' '|' '/'
+                    fr = 98 * faceLight;
+                    fg = 110 * faceLight;
+                    fb = 134 * faceLight;
+                    br = 22 * faceLight;
+                    bg = 30 * faceLight;
+                    bb = 48 * faceLight;
+                  }
+                } else {
+                  // Deep-contrast packed-snow & blue glacier ice step riser face (unmistakably distinct from flat snow!)
+                  const isJumpArrowMid =
+                    chevronBand && v >= 0.34 && v <= 0.72 && Math.abs(wallX - 0.5) < 0.16;
+                  if (isJumpArrowMid) {
+                    ch = 94; // '^' glowing center climb marker on step face
+                    fr = 255;
+                    fg = 236 * pulse;
+                    fb = 122 * pulse;
+                    br = 24;
+                    bg = 78;
+                    bb = 132;
+                    bold = 1;
+                    emissive = true;
+                  } else {
+                    const strata = (uCell + Math.floor(v * 5) + mapX + mapY) % 4;
+                    ch = strata === 0 ? 47 : strata === 1 ? 124 : strata === 2 ? 35 : 58; // '/' '|' '#' ':'
+                    const grad = 1.08 - v * 0.32;
+                    fr = (isClimbableJumpPoint ? 148 : 132) * faceLight * grad;
+                    fg = (isClimbableJumpPoint ? 210 : 182) * faceLight * grad;
+                    fb = 248 * faceLight * grad;
+                    br = (isClimbableJumpPoint ? 26 : 22) * faceLight * grad;
+                    bg = (isClimbableJumpPoint ? 62 : 48) * faceLight * grad;
+                    bb = (isClimbableJumpPoint ? 112 : 92) * faceLight * grad;
+                  }
+                }
+
+                const eLr = emissive ? Math.max(1.08, lr) : lr;
+                const eLg = emissive ? Math.max(1.08, lg) : lg;
+                const eLb = emissive ? Math.max(1.08, lb) : lb;
+                const outFr = fr * eLr * fogFactor + fogR * (1 - fogFactor);
+                const outFg = fg * eLg * fogFactor + fogG * (1 - fogFactor);
+                const outFb = fb * eLb * fogFactor + fogB * (1 - fogFactor);
+                const outBr = br * eLr * fogFactor + fogR * 0.78 * (1 - fogFactor);
+                const outBg = bg * eLg * fogFactor + fogG * 0.78 * (1 - fogFactor);
+                const outBb = bb * eLb * fogFactor + fogB * 0.78 * (1 - fogFactor);
+
+                terminal.setCell(col, row, ch, outFr, outFg, outFb, outBr, outBg, outBb, bold);
+                this.alpineCellZBuffer[row * cols + col] = currDist;
+              }
+
+              topDrawnRow = Math.min(topDrawnRow, drawTop);
+              if (topDrawnRow <= 0) break;
+            }
+          }
+
+          prevTile = nextTile;
+          prevElev = nextElev;
+          prevDist = currDist;
+        }
+
+        // Fill any remaining distant valley mist strip between horizon and topDrawnRow
+        if (topDrawnRow > horizon) {
+          const mistStart = Math.max(0, horizon);
+          const mistEnd = Math.min(rows - 1, topDrawnRow - 1);
+          for (let row = mistStart; row <= mistEnd; row++) {
+            const dot = (col + row * 3) % 9 === 0 ? 46 : 32;
+            terminal.setCell(
+              col,
+              row,
+              dot,
+              Math.min(248, fogR + 14),
+              Math.min(250, fogG + 16),
+              Math.min(255, fogB + 18),
+              fogR * 0.84,
+              fogG * 0.84,
+              fogB * 0.86,
+              0
+            );
+          }
+        }
+      }
+    } else {
     for (let row = Math.max(0, horizon); row < rows; row++) {
       const p = row - horizon + 0.5;
       const rowDist = posZ / p;
@@ -881,6 +1386,39 @@ export class WolfensteinAsciiRenderer {
           fg = star ? 238 : 204;
           fb = star ? 148 : 232;
           br = 96; bg = 92; bb = 118;
+        } else if (tile === TileType.SnowSlope) {
+          // Pure snow-covered Himalayan slopes with crisp glacial-blue climbable step-edge contours!
+          const elev = world.getAlpineElevation(wx, wy);
+          const nearEdgeX = fx < 0.11 || fx > 0.89;
+          const nearEdgeY = fy < 0.11 || fy > 0.89;
+          let isStepContour = false;
+          if (nearEdgeX) {
+            const nx = fx < 0.5 ? wx - 1 : wx + 1;
+            if (Math.abs(world.getAlpineElevation(nx, wy) - elev) > 0.25) isStepContour = true;
+          }
+          if (!isStepContour && nearEdgeY) {
+            const ny = fy < 0.5 ? wy - 1 : wy + 1;
+            if (Math.abs(world.getAlpineElevation(wx, ny) - elev) > 0.25) isStepContour = true;
+          }
+          const altLift = Math.min(28, elev * 8);
+          const sparkle = ((Math.floor(fx * 5) * 13 + Math.floor(fy * 5) * 19 + wx + wy) % 15 === 0);
+          if (isStepContour) {
+            ch = 61; // '=' visible steep climbable snow ledge rim!
+            fr = 148;
+            fg = 204;
+            fb = 248;
+            br = 72;
+            bg = 114;
+            bb = 156;
+          } else {
+            ch = sparkle ? 42 : ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0 ? 126 : 46;
+            fr = Math.min(255, (sparkle ? 255 : 226) + altLift);
+            fg = Math.min(255, (sparkle ? 255 : 238) + altLift);
+            fb = 255;
+            br = Math.min(220, 128 + altLift * 1.4);
+            bg = Math.min(232, 152 + altLift * 1.4);
+            bb = Math.min(248, 184 + altLift * 1.3);
+          }
         } else if (visualTheme === 'frost') {
           const sparkle = ((Math.floor(fx * 5) * 13 + Math.floor(fy * 5) * 19 + wx + wy) % 17 === 0);
           ch = sparkle ? 42 : ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0 ? 46 : 58;
@@ -1154,7 +1692,14 @@ export class WolfensteinAsciiRenderer {
       if (!hit.hit) continue;
 
       const isMonWall = hit.tile === TileType.MonumentWall;
-      const wallScale = isMonWall ? 2.35 : hit.tile === TileType.RockWall ? 1.35 : 1.18;
+      const isWaterfallWall = hit.tile === TileType.Waterfall;
+      const wallScale = isMonWall
+        ? 2.35
+        : isWaterfallWall
+          ? 1.92
+          : hit.tile === TileType.RockWall
+            ? 1.35
+            : 1.18;
       const baseUnitH = rows / hit.perpDist;
       const lineHeight = Math.max(2, Math.floor(baseUnitH * wallScale));
       const drawEndRaw = isMonWall
@@ -1239,7 +1784,7 @@ export class WolfensteinAsciiRenderer {
           wBold = mTex.bold ?? 0;
           wEmissive = Boolean(mTex.emissive);
         } else {
-          const tex = sampleWallTexture(hit.tile, hit.wallX, v, hit.side, visualTheme);
+          const tex = sampleWallTexture(hit.tile, hit.wallX, v, hit.side, visualTheme, tSec);
           wCh = tex.ch;
           wR = tex.r;
           wG = tex.g;
@@ -1248,6 +1793,7 @@ export class WolfensteinAsciiRenderer {
           wBgG = tex.bgG;
           wBgB = tex.bgB;
           wBold = tex.bold;
+          wEmissive = isWaterfallWall;
         }
 
         if (hasWallBlood && battleDecals) {
@@ -1284,14 +1830,15 @@ export class WolfensteinAsciiRenderer {
         terminal.setCell(col, row, wCh, outFr, outFg, outFb, outBr, outBg, outBb, wBold);
       }
     }
+    } // end non-alpine standard PASS 2 + PASS 2.5 + PASS 3
 
     // ------------------------------------------------------------------
     // PASS 4: Collect & Depth-Sort 3D Structured World Props, Enemies & Projectiles
     // ------------------------------------------------------------------
     this.objectsScratch.length = 0;
 
-    // Scan local frustum grid around camera for 3D props (bamboo, sakura, torii, lanterns, braziers, chests)
-    const propRadius = 18;
+    // Scan local frustum grid around camera for 3D props (bamboo, sakura, tall pines, torii, lanterns, braziers, chests)
+    const propRadius = isAlpine3D ? 13 : 18;
     const minTileX = Math.floor(view.camX - propRadius);
     const maxTileX = Math.floor(view.camX + propRadius);
     const minTileY = Math.floor(view.camY - propRadius);
@@ -1299,8 +1846,8 @@ export class WolfensteinAsciiRenderer {
 
     for (let ty = minTileY; ty <= maxTileY; ty++) {
       for (let tx = minTileX; tx <= maxTileX; tx++) {
-        const tile = world.getTile(tx, ty);
-        if (!is3DPropTile(tile)) continue;
+        const tile = isAlpine3D ? world.getTileIfLoaded(tx, ty) : world.getTile(tx, ty);
+        if (tile === null || !is3DPropTile(tile)) continue;
         const ox = tx + 0.5;
         const oy = ty + 0.5;
         const dx = ox - view.camX;
@@ -1459,12 +2006,20 @@ export class WolfensteinAsciiRenderer {
       lg = Math.min(1.65, lg);
       lb = Math.min(1.65, lb);
 
+      // On 3D Alpine Peaks, anchor every tree, Yeti, Bigfoot, Torii, Monument, and projectile
+      // directly onto its true mountain terrace elevation!
+      let objHorizon = horizon;
+      if (isAlpine3D) {
+        const objElev = world.getAlpineElevation(obj.x, obj.y);
+        objHorizon = horizon - Math.round(((objElev - alpinePlayerZ) * alpineElevScale) / transformY);
+      }
+
       if (obj.kind === 'prop' && obj.tile !== undefined) {
         this.draw3DProp(
           terminal,
           obj.tile,
           screenX,
-          horizon,
+          objHorizon,
           transformY,
           rows,
           cols,
@@ -1489,7 +2044,7 @@ export class WolfensteinAsciiRenderer {
           terminal,
           obj.monument,
           screenX,
-          horizon,
+          objHorizon,
           transformY,
           rows,
           cols,
@@ -1508,7 +2063,7 @@ export class WolfensteinAsciiRenderer {
           terminal,
           obj.enemy,
           screenX,
-          horizon,
+          objHorizon,
           transformY,
           rows,
           cols,
@@ -1526,7 +2081,7 @@ export class WolfensteinAsciiRenderer {
           terminal,
           obj.crocodile,
           screenX,
-          horizon,
+          objHorizon,
           transformY,
           rows,
           cols,
@@ -1540,7 +2095,7 @@ export class WolfensteinAsciiRenderer {
           fogB
         );
       } else if (obj.kind === 'projectile' && obj.projectile) {
-        this.draw3DProjectile(terminal, obj.projectile, screenX, horizon, transformY, rows, cols);
+        this.draw3DProjectile(terminal, obj.projectile, screenX, objHorizon, transformY, rows, cols);
       }
     }
 
@@ -1761,6 +2316,9 @@ export class WolfensteinAsciiRenderer {
     } else if (tile === TileType.SakuraTree) {
       heightScale = 1.72;
       widthScale = 1.55;
+    } else if (tile === TileType.TallPine) {
+      heightScale = 2.48;
+      widthScale = 1.44;
     } else if (tile === TileType.ToriiCore) {
       heightScale = 1.68;
       widthScale = 1.75;
@@ -1808,6 +2366,7 @@ export class WolfensteinAsciiRenderer {
       const u = (col - startX) / Math.max(1, sprW); // [0..1]
 
       for (let row = minRow; row <= maxRow; row++) {
+        if (this.useAlpineCellZ && depth >= this.alpineCellZBuffer[row * cols + col]) continue;
         const v = (row - startY) / Math.max(1, sprH); // 0 top -> 1 base
         let hit = false;
         let ch = 35;
@@ -1913,6 +2472,57 @@ export class WolfensteinAsciiRenderer {
               br = 48 * cyl;
               bg = 32 * cyl;
               bb = 26 * cyl;
+            }
+          }
+        } else if (tile === TileType.TallPine) {
+          // Towering snow-draped Himalayan Alpine Pine Conifer (4 tiered evergreen boughs + thick white snow caps!)
+          const uSway = u + sway * (1 - v) * 0.55;
+          const dxPine = Math.abs(uSway - 0.5);
+          if (v < 0.84) {
+            // 4 stepped triangular conifer bough tiers widening downward
+            const tierIdx = Math.min(3, Math.floor(v / 0.21));
+            const tierLocalV = (v - tierIdx * 0.21) / 0.21;
+            const tierMaxW = 0.06 + tierIdx * 0.085 + tierLocalV * (0.14 + tierIdx * 0.045);
+            const boughNotch = Math.sin(uSway * 22 + tierIdx * 3.1 + variant) * 0.028;
+            if (dxPine < tierMaxW + boughNotch) {
+              hit = true;
+              const isSnowCap = tierLocalV < 0.36 || v < 0.10;
+              const needleShade = Math.max(0.45, 1.06 - dxPine * 1.05 - tierLocalV * 0.22);
+              if (isSnowCap) {
+                ch = v < 0.08 ? 94 : ((Math.floor(uSway * 20) + Math.floor(v * 20)) % 3 === 0 ? 42 : 47);
+                fr = 242 * needleShade;
+                fg = 250 * needleShade;
+                fb = 255 * needleShade;
+                br = 136 * needleShade;
+                bg = 166 * needleShade;
+                bb = 198 * needleShade;
+                bold = 1;
+              } else {
+                ch = uSway < 0.5 ? 47 : 92; // '/' '\' conifer pine boughs
+                fr = 54 * needleShade;
+                fg = 152 * needleShade;
+                fb = 96 * needleShade;
+                br = 18 * needleShade;
+                bg = 56 * needleShade;
+                bb = 38 * needleShade;
+                bold = 0;
+              }
+            }
+          }
+          if (!hit && v >= 0.72) {
+            // Tall sturdy alpine timber trunk
+            const trunkHalfW = 0.068 + Math.max(0, v - 0.88) * 0.22;
+            const td = (u - 0.5) / trunkHalfW;
+            if (Math.abs(td) <= 1.0) {
+              hit = true;
+              const cyl = 0.55 + Math.cos((td + 0.25) * 1.3) * 0.45;
+              ch = Math.abs(td) > 0.6 ? 124 : 35;
+              fr = 104 * cyl;
+              fg = 74 * cyl;
+              fb = 54 * cyl;
+              br = 38 * cyl;
+              bg = 26 * cyl;
+              bb = 20 * cyl;
             }
           }
         } else if (tile === TileType.ToriiCore) {
@@ -2326,6 +2936,7 @@ export class WolfensteinAsciiRenderer {
 
       for (let row = minRow; row <= maxRow; row++) {
         if (blockedBase && row >= wallTopRow) continue;
+        if (this.useAlpineCellZ && depth >= this.alpineCellZBuffer[row * cols + col]) continue;
         const v = (row - startY) / Math.max(1, sprH);
         const cell = insideInterior
           ? sample3DMonumentInteriorCenterpiece(
@@ -2443,13 +3054,14 @@ export class WolfensteinAsciiRenderer {
       const u = (col - startX) / Math.max(1, sprW);
 
       for (let row = minRow; row <= maxRow; row++) {
+        if (this.useAlpineCellZ && depth >= this.alpineCellZBuffer[row * cols + col]) continue;
         const v = (row - startY) / Math.max(1, sprH);
         // Explosive shatter dissolve: progressively break apart sprite cells outward as enemy bursts!
         if (enemy.state === 'dying') {
           const cellNoise = (((col * 374761393) ^ (row * 668265263) ^ (enemy.id * 1442695041)) >>> 0) % 100;
           if (cellNoise < dyingProg * 115) continue;
         }
-        const cell = sampleEnemySpriteCell(enemy.archetype, u, v, tSec);
+        const cell = sampleEnemySpriteCell(enemy.archetype, u, v, tSec, enemy.state);
         if (!cell.hit) continue;
 
         let fr = cell.fr;
@@ -2482,7 +3094,7 @@ export class WolfensteinAsciiRenderer {
       }
     }
 
-    // Overhead 3D Enemy Nameplate, Health Bar, Windup '!!!' Warning & Applied Element Aura
+    // Overhead 3D Enemy Nameplate, Health Bar, Windup '!!!' / 'SMASH!!' Warning & Applied Element Aura
     if (enemy.state !== 'dying' && startY > 2 && screenX >= 4 && screenX < cols - 4 && depth < this.zBuffer[screenX]) {
       const barW = Math.max(6, Math.min(16, Math.floor(sprW * 0.85)));
       const barX = screenX - Math.floor(barW * 0.5);
@@ -2505,8 +3117,29 @@ export class WolfensteinAsciiRenderer {
           1
         );
       }
+      const isAlpineTitan = enemy.archetype === 'yeti' || enemy.archetype === 'bigfoot';
       if (enemy.state === 'windup') {
-        terminal.drawText(screenX - 1, Math.max(0, barY - 1), '!!!', 255, windupBlink ? 245 : 88, 72, 1);
+        const warnText = isAlpineTitan ? 'SMASH!!' : '!!!';
+        terminal.drawText(
+          Math.max(1, screenX - Math.floor(warnText.length / 2)),
+          Math.max(0, barY - 1),
+          warnText,
+          255,
+          windupBlink ? 245 : 88,
+          72,
+          1
+        );
+      } else if (isAlpineTitan && enemy.state === 'attack') {
+        const isYeti = enemy.archetype === 'yeti';
+        terminal.drawText(
+          Math.max(1, screenX - 3),
+          Math.max(0, barY - 1),
+          'CRASH!!',
+          isYeti ? 148 : 255,
+          isYeti ? 240 : 196,
+          isYeti ? 255 : 76,
+          1
+        );
       } else if (enemy.appliedElement) {
         const el = STANCES[enemy.appliedElement];
         terminal.drawText(

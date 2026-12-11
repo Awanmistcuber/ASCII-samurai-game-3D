@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { formatRunDuration } from '../engine/combat';
 import { sampleEnemySpriteCell } from '../engine/enemySprites3d';
+import { REALM_ORDER } from '../engine/realms';
 import { DefeatCause, EnemyArchetype, RunOutcomeSnapshot } from '../engine/types';
 
 interface GameOverModalProps {
@@ -138,7 +139,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           <span>
             {outcome.victory
               ? 'CELESTIAL CAMPAIGN COMPLETE'
-              : `MAP ${outcome.realmIndex}/10 · ${outcome.realmName.toUpperCase()}`}
+              : `MAP ${outcome.realmIndex}/${REALM_ORDER.length} · ${outcome.realmName.toUpperCase()}`}
           </span>
           <span className="text-[#8e8170] truncate max-w-[175px]">
             {outcome.biomeName}

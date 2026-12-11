@@ -61,6 +61,12 @@ function getMinimapTileColor(tile: TileType): string {
       return '#f5c556';
     case TileType.MonumentFloor:
       return '#c4b49c';
+    case TileType.SnowSlope:
+      return '#e0f2fe';
+    case TileType.TallPine:
+      return '#15803d';
+    case TileType.Waterfall:
+      return '#38bdf8';
     default:
       return '#1d3221';
   }

@@ -211,7 +211,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </span>
             {!compactTop && <span className="text-[#9e907d]">[M]</span>}
             {!compactTop &&
-              (hud.viewMode === 'isometric' ? (
+              (hud.viewMode === 'isometric' || hud.realmId === 'himavat-peaks' ? (
                 <span className="text-[#93c5fd] tabular-nums">
                   Z:{hud.playerZ.toFixed(1)} · Space Jump
                 </span>

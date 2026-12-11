@@ -91,7 +91,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
         <div className="shrink-0 flex items-center justify-between gap-2.5 border-b border-[#2e2724] px-3 py-2 sm:px-5 sm:py-3.5 bg-[#110f14]">
           <div className="min-w-0">
             <h2 className="font-display text-sm sm:text-lg md:text-xl font-bold tracking-wide text-[#f6eee0] truncate">
-              Campaign Realms ({unlockedRealms.length}/10) &amp; Armory
+              Campaign Realms ({unlockedRealms.length}/{REALM_ORDER.length}) &amp; Armory
             </h2>
             <p className="text-[10px] sm:text-xs font-terminal text-[#a89a86] mt-0.5 truncate">
               Complete each realm&apos;s shrines &amp; battle trials to unlock the next map
@@ -118,7 +118,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
               color: tab === 'realms' ? '#f9e9c4' : '#a89a86',
             }}
           >
-            <span className="hidden sm:inline">10 </span>Realms ({unlockedRealms.length}/10)
+            <span className="hidden sm:inline">{REALM_ORDER.length} </span>Realms ({unlockedRealms.length}/{REALM_ORDER.length})
           </button>
           <button
             type="button"
@@ -178,7 +178,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                           <span className="font-terminal text-[10px] font-bold text-[#9e907d] shrink-0">
-                            {String(r.index).padStart(2, '0')}/10
+                            {String(r.index).padStart(2, '0')}/{REALM_ORDER.length}
                           </span>
                           <span
                             className="text-xs font-semibold truncate"
@@ -395,7 +395,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                           </span>
                         </div>
                         <div className="text-[10px] font-terminal mt-0.5 truncate" style={{ color: realmDef.accentHex }}>
-                          Map {realmDef.index}/10 · {realmDef.name}
+                          Map {realmDef.index}/{REALM_ORDER.length} · {realmDef.name}
                         </div>
                         <p className="text-[11px] text-[#a79986] mt-0.5 leading-snug">
                           {q.clue}

@@ -39,6 +39,9 @@ export enum TileType {
   MonumentWall = 21,
   MonumentArch = 22,
   MonumentFloor = 23,
+  SnowSlope = 24,
+  TallPine = 25,
+  Waterfall = 26,
 }
 
 export interface StanceConfig {
@@ -201,7 +204,9 @@ export type EnemyArchetype =
   | 'sacred-peacock'
   | 'sacred-elephant'
   | 'king-cobra'
-  | 'sacred-bull';
+  | 'sacred-bull'
+  | 'yeti'
+  | 'bigfoot';
 
 export type EnemyState =
   | 'idle'

@@ -200,6 +200,26 @@ export const ENEMY_VISUAL_SPECS: Record<EnemyArchetype, EnemyVisualSpec> = {
     shadowRy: 8.5,
     labelOffsetY: 38,
   },
+  yeti: {
+    primary: '#f1f8ff',
+    secondary: '#94b8d8',
+    accent: '#38bdf8',
+    trim: '#bae6fd',
+    scale: 1.38,
+    shadowRx: 20,
+    shadowRy: 9.5,
+    labelOffsetY: 56,
+  },
+  bigfoot: {
+    primary: '#8b5a3c',
+    secondary: '#422818',
+    accent: '#f59e0b',
+    trim: '#e2e8f0',
+    scale: 1.42,
+    shadowRx: 21,
+    shadowRy: 10,
+    labelOffsetY: 58,
+  },
 };
 
 export type IsoProjectFn = (
@@ -1683,6 +1703,163 @@ export function drawCrispEnemy25D(
 
       if (isAttack) {
         drawAttackSlashArc(ctx, hx + f * 4 * s, hy, 18 * s, 9 * s, dir.angle, '#fde047', 4 * s, 0.92);
+      }
+      break;
+    }
+
+    case 'yeti':
+    case 'bigfoot': {
+      // Towering Himalayan Alpine Titans (Yeti & Bigfoot) with relentless stride,
+      // huge overhead fist windup telegraph, and crushing seismic/glacial ground-smash!
+      const isYeti = enemy.archetype === 'yeti';
+      const crouchY = isAttack ? 5.5 * s : isWindup ? -3.5 * s : 0;
+
+      // Giant stomping furred legs & massive feet
+      ctx.fillStyle = cSec;
+      ctx.beginPath();
+      ctx.roundRect(-10.5 * s, -11 * s + stride * 2.4 * s, 7.5 * s, 12.5 * s, 3 * s);
+      ctx.roundRect(3 * s, -11 * s - stride * 2.4 * s, 7.5 * s, 12.5 * s, 3 * s);
+      ctx.fill();
+      // Broad oversized footprints
+      ctx.fillStyle = isYeti ? '#64748b' : '#2b180e';
+      ctx.beginPath();
+      ctx.ellipse(-6.8 * s, 1.5 * s + stride * 1.4 * s, 5.2 * s, 2.5 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(6.8 * s, 1.5 * s - stride * 1.4 * s, 5.2 * s, 2.5 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Massive hunched shaggy gorilla-like barrel torso
+      ctx.fillStyle = cPrim;
+      ctx.strokeStyle = cSec;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, -21 * s + crouchY, 15 * s, 13.5 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Shaggy fur tufts & snow-dusted shoulders (Bigfoot carries Alpine snow on shoulders!)
+      ctx.fillStyle = isYeti ? cTrim : '#e2e8f0';
+      ctx.beginPath();
+      ctx.ellipse(0, -31 * s + crouchY, 13.5 * s, 4.4 * s, 0, Math.PI, Math.PI * 2);
+      ctx.fill();
+
+      // Broad furred chest patch
+      ctx.fillStyle = cSec;
+      ctx.globalAlpha = 0.55 * dyingFade;
+      ctx.beginPath();
+      ctx.ellipse(f * 1.5 * s, -20 * s + crouchY, 8 * s, 7.5 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = dyingFade;
+
+      // Conical shaggy head + heavy brow + glowing eyes + roaring fanged mouth
+      const headY = -36 * s + crouchY;
+      ctx.fillStyle = cPrim;
+      ctx.strokeStyle = cSec;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(f * 1 * s, headY, 8.2 * s, 7.6 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Face mask
+      ctx.fillStyle = isYeti ? '#7dd3fc' : '#573623';
+      ctx.beginPath();
+      ctx.ellipse(f * 2 * s, headY + 1.2 * s, 5.4 * s, 4.4 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Fierce glowing eyes
+      ctx.fillStyle = cAcc;
+      ctx.fillRect(f * 2 * s - 3.6 * s, headY - 1.2 * s, 2.6 * s, 2 * s);
+      ctx.fillRect(f * 2 * s + 1.2 * s, headY - 1.2 * s, 2.6 * s, 2 * s);
+
+      // Roaring jaws & fangs during windup/smash
+      if (isWindup || isAttack) {
+        ctx.fillStyle = '#450a0a';
+        ctx.beginPath();
+        ctx.ellipse(f * 2 * s, headY + 3.8 * s, 3.6 * s, 2.4 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(f * 2 * s - 2.4 * s, headY + 2 * s, 1.4 * s, 2 * s);
+        ctx.fillRect(f * 2 * s + 1.1 * s, headY + 2 * s, 1.4 * s, 2 * s);
+      }
+
+      // Colossal Smashing Arms & Boulder/Glacier Fists!
+      for (let side = -1; side <= 1; side += 2) {
+        const shX = side * 12 * s;
+        const shY = -27 * s + crouchY;
+        let elX: number;
+        let elY: number;
+        let fistX: number;
+        let fistY: number;
+
+        if (isWindup) {
+          // Both massive fists hoisted high overhead ready to crush!
+          const tremble = Math.sin(tSec * 28 + side) * 1.5 * s;
+          elX = side * 18 * s + tremble;
+          elY = -39 * s + crouchY;
+          fistX = side * 11 * s + tremble;
+          fistY = -49 * s + crouchY;
+        } else if (isAttack) {
+          // Both massive fists SLAMMED straight into the snow in front of the beast!
+          elX = side * 16 * s + dir.sx * 6 * s;
+          elY = -14 * s + crouchY;
+          fistX = side * 9 * s + dir.sx * 14 * s;
+          fistY = 2 * s + dir.sy * 6 * s;
+        } else {
+          // Heavy apelike chasing stride swing
+          const swing = Math.sin(enemy.walkCycle * 6.5 + (side > 0 ? 0 : Math.PI)) * 5 * s;
+          elX = side * 17 * s;
+          elY = -17 * s + swing * 0.4;
+          fistX = side * 15 * s + swing * 0.5;
+          fistY = -5 * s + swing * 0.6;
+        }
+
+        ctx.strokeStyle = cPrim;
+        ctx.lineWidth = 6.2 * s;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(shX, shY);
+        ctx.lineTo(elX, elY);
+        ctx.lineTo(fistX, fistY);
+        ctx.stroke();
+
+        // Huge oversized fist knuckle + charge glow on windup/smash
+        ctx.fillStyle = isWindup || isAttack ? cAcc : cSec;
+        ctx.strokeStyle = cSec;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(fistX, fistY, (isWindup || isAttack ? 5.6 : 4.5) * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Dramatic Ground-Smash Double Shockwave + Flying Ice/Boulder Shards!
+      if (isWindup) {
+        const warnR = (24 + windupPulse * 9) * s;
+        drawGroundShockwave(
+          ctx,
+          dir.sx * 10 * s,
+          2 * s + dir.sy * 4 * s,
+          warnR,
+          warnR * 0.48,
+          isYeti ? '#38bdf8' : '#f59e0b',
+          0.65
+        );
+      } else if (isAttack) {
+        const sx = dir.sx * 12 * s;
+        const sy = 2 * s + dir.sy * 6 * s;
+        drawGroundShockwave(ctx, sx, sy, 40 * s, 20 * s, isYeti ? '#7dd3fc' : '#fb923c', 0.96);
+        drawGroundShockwave(ctx, sx, sy, 26 * s, 13 * s, '#ffffff', 0.92);
+        // Radiating snow/rock smash spikes
+        ctx.strokeStyle = isYeti ? '#e0f2fe' : '#fde68a';
+        ctx.lineWidth = 2.6 * s;
+        for (let k = 0; k < 8; k++) {
+          const ang = (k / 8) * Math.PI * 2 + 0.25;
+          ctx.beginPath();
+          ctx.moveTo(sx + Math.cos(ang) * 10 * s, sy + Math.sin(ang) * 5 * s);
+          ctx.lineTo(sx + Math.cos(ang) * 34 * s, sy + Math.sin(ang) * 16 * s - 8 * s);
+          ctx.stroke();
+        }
       }
       break;
     }

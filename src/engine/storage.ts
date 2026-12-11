@@ -129,8 +129,9 @@ export function validateSaveData(raw: unknown): SaveGameData | null {
       if (!c || typeof c !== 'object') return undefined;
       const unlockedRealms: RealmId[] = Array.isArray(c.unlockedRealms)
         ? c.unlockedRealms.filter((r): r is RealmId => REALM_ORDER.includes(String(r) as RealmId))
-        : ['sakura-edo'];
+        : ['sakura-edo', 'himavat-peaks'];
       if (!unlockedRealms.includes('sakura-edo')) unlockedRealms.unshift('sakura-edo');
+      if (!unlockedRealms.includes('himavat-peaks')) unlockedRealms.push('himavat-peaks');
       const completedRealms: RealmId[] = Array.isArray(c.completedRealms)
         ? c.completedRealms.filter((r): r is RealmId => REALM_ORDER.includes(String(r) as RealmId))
         : [];

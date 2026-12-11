@@ -493,6 +493,48 @@ export const MONUMENT_CATALOG: Record<RealmId, [MonumentSpec, MonumentSpec]> = {
       widthScale3D: 4.2,
     },
   ],
+  'himavat-peaks': [
+    {
+      id: 'mon-kedarnath-peak',
+      realmId: 'himavat-peaks',
+      country: 'India',
+      name: 'Kedarnath Glacier Sanctum',
+      localName: 'Himavat Snow Ridge Shrine',
+      cityTag: 'Uttarakhand · India',
+      tagline: 'High-Altitude Snow-Crowned Himalayan Sanctuary',
+      touristFact:
+        'Perched amid towering snow-clad Himalayan peaks at 3,583 meters, this ancient stone sanctuary shelters pilgrims from blizzards and glacial winds.',
+      architecture: 'pagoda',
+      offsetX: -2,
+      offsetY: -48,
+      footprintRadius: 12,
+      interiorRadius: 5,
+      primaryRgb: [232, 242, 252],
+      accentRgb: [125, 211, 252],
+      heightScale3D: 4.2,
+      widthScale3D: 3.8,
+    },
+    {
+      id: 'mon-hemkund-sanctum',
+      realmId: 'himavat-peaks',
+      country: 'India',
+      name: 'Hemkund Glacial Temple',
+      localName: 'Lake of Snow Sanctuary',
+      cityTag: 'Garhwal · India',
+      tagline: 'Star-Crowned Alpine Mirror Lake Sanctum',
+      touristFact:
+        'Surrounded by seven snow-draped peaks and glacial waterfalls, Hemkund stands in serene silence above the towering pine valleys.',
+      architecture: 'golden-temple',
+      offsetX: -66,
+      offsetY: 6,
+      footprintRadius: 12,
+      interiorRadius: 5,
+      primaryRgb: [242, 248, 255],
+      accentRgb: [250, 204, 72],
+      heightScale3D: 4.1,
+      widthScale3D: 4.0,
+    },
+  ],
 };
 
 export function createRealmMonuments(

@@ -79,7 +79,13 @@ import {
   saveToSlot,
   serializeSaveExport,
 } from './storage';
-import { castWallRayDDA, is3DPropTile, isRaycastWallTile, sampleWallTexture } from './raycaster3d';
+import {
+  WolfensteinAsciiRenderer,
+  castWallRayDDA,
+  is3DPropTile,
+  isRaycastWallTile,
+  sampleWallTexture,
+} from './raycaster3d';
 import { getEnemySpriteScale, sampleEnemySpriteCell } from './enemySprites3d';
 import { GLYPH_H, GLYPH_TABLE } from './asciiFont';
 import {
@@ -530,10 +536,10 @@ test('multi-realm maps spawn 2 dimensional portals, hidden relic altars, togglea
   assert.equal(applyShieldMitigation(40, armory).finalDamage, 40);
 });
 
-test('10-realm campaign unlocks sequentially upon completing map shrines and quests/kills, with Surya blade & save persistence', () => {
-  assert.equal(REALM_ORDER.length, 10, 'campaign must include at least 10 distinct realms');
+test('11-realm campaign unlocks sequentially upon completing map shrines and quests/kills, with Surya blade & save persistence', () => {
+  assert.equal(REALM_ORDER.length, 11, 'campaign must include 11 distinct realms including Himavat Alpine Peaks');
   assert.equal(SWORD_ORDER.length, 5, 'arsenal must include 5 toggleable swords including Surya');
-  assert.equal(HIDDEN_QUESTS.length, 11, 'all 11 realm hidden quests must be defined');
+  assert.equal(HIDDEN_QUESTS.length, 12, 'all 12 realm hidden quests must be defined');
 
   // Verify required thematic realms exist
   assert.equal(REALMS['haunted-village'].visualTheme, 'haunted');
@@ -541,14 +547,17 @@ test('10-realm campaign unlocks sequentially upon completing map shrines and que
   assert.equal(REALMS['crimson-sea'].visualTheme, 'sea');
   assert.equal(REALMS['swarna-mandir'].visualTheme, 'india-temple');
   assert.equal(REALMS['kailash-dham'].visualTheme, 'india-divine');
+  assert.equal(REALMS['himavat-peaks'].visualTheme, 'alpine');
   assert.equal(getNextRealmId('sakura-edo'), 'frost-peaks');
   assert.equal(getPrevRealmId('sakura-edo'), null);
-  assert.equal(getNextRealmId('takamagahara'), null);
+  assert.equal(getNextRealmId('takamagahara'), 'himavat-peaks');
+  assert.equal(getNextRealmId('himavat-peaks'), null);
 
   const campaign = createInitialCampaign();
   const armory = createInitialArmory();
 
   assert.equal(isRealmUnlocked(campaign, 'sakura-edo'), true);
+  assert.equal(isRealmUnlocked(campaign, 'himavat-peaks'), true);
   assert.equal(isRealmUnlocked(campaign, 'frost-peaks'), false);
   assert.equal(isRealmUnlocked(campaign, 'swarna-mandir'), false);
 
@@ -620,13 +629,13 @@ test('10-realm campaign unlocks sequentially upon completing map shrines and que
   assert.ok(parsed);
   assert.equal(parsed.world.realmId, 'swarna-mandir');
   assert.equal(parsed.armory?.equippedSword, 'surya');
-  assert.deepEqual(parsed.campaign?.unlockedRealms, ['sakura-edo', 'frost-peaks', 'haunted-village']);
+  assert.deepEqual(parsed.campaign?.unlockedRealms, ['sakura-edo', 'himavat-peaks', 'frost-peaks', 'haunted-village']);
   assert.deepEqual(parsed.campaign?.completedRealms, ['sakura-edo', 'frost-peaks']);
 });
 
-test('all 18 Japanese folklore yokai & Indian sacred animals simulate cleanly and render 3D ASCII sprites', () => {
+test('all 20 Japanese folklore yokai, Indian sacred animals & Alpine titans simulate cleanly and render 3D ASCII sprites', () => {
   const archetypes = Object.keys(ENEMY_SPECS) as EnemyArchetype[];
-  assert.equal(archetypes.length, 18, 'expected 18 enemy archetypes (13 Japanese folklore + 5 Indian sacred animals)');
+  assert.equal(archetypes.length, 20, 'expected 20 enemy archetypes (13 Japanese folklore + 5 Indian sacred animals + Yeti & Bigfoot)');
 
   const alwaysWalk = () => true;
   for (let i = 0; i < archetypes.length; i++) {
@@ -1138,9 +1147,9 @@ test('ASCII blood splatter decals stain ground and nearby walls, skip water/lava
   assert.equal(decals.wallDecals.length, 0, 'expired wall blood decals should be purged cleanly');
 });
 
-test('all 18 enemy archetypes have distinct look-and-color matched burst particle death styles', () => {
+test('all 20 enemy archetypes have distinct look-and-color matched burst particle death styles', () => {
   const allArchetypes = Object.keys(ENEMY_SPECS) as (keyof typeof ENEMY_SPECS)[];
-  assert.equal(allArchetypes.length, 18, 'should cover all 18 enemy archetypes');
+  assert.equal(allArchetypes.length, 20, 'should cover all 20 enemy archetypes');
 
   const uniqueSignatures = new Set<string>();
   for (const arch of allArchetypes) {
@@ -1168,7 +1177,7 @@ test('all 18 enemy archetypes have distinct look-and-color matched burst particl
   }
 
   // Every single enemy archetype should have a distinct visual burst signature
-  assert.equal(uniqueSignatures.size, 18, 'every enemy archetype should have a unique death burst color/pattern signature');
+  assert.equal(uniqueSignatures.size, 20, 'every enemy archetype should have a unique death burst color/pattern signature');
 
   // Thematic spot checks
   assert.ok(getDeathBurstStyle('yurei').gravity < 0, 'Yurei spectral dissolve wisps should float upward');
@@ -1179,8 +1188,8 @@ test('all 18 enemy archetypes have distinct look-and-color matched burst particl
   assert.equal(getDeathBurstStyle('sacred-elephant').pattern, 'divine-radiance');
 });
 
-test('all 10 realms include huge country-matched iconic tourist monuments with walkable explorable compounds', () => {
-  assert.equal(REALM_ORDER.length, 10);
+test('all 11 realms include huge country-matched iconic tourist monuments with walkable explorable compounds', () => {
+  assert.equal(REALM_ORDER.length, 11);
 
   for (const realmId of REALM_ORDER) {
     const expectedCountry = getRealmCountry(realmId);
@@ -1444,7 +1453,7 @@ test('monument interiors emit warm breathing sacred light sources and gently ris
 });
 
 test('ASCII Bestiary, Biome Lore, and Samurai Legends track discoveries and persist cleanly', () => {
-  assert.equal(BESTIARY_ORDER.length, 19, 'all 18 enemy archetypes plus river crocodile should be cataloged');
+  assert.equal(BESTIARY_ORDER.length, 21, 'all 20 enemy archetypes plus river crocodile should be cataloged');
   for (const id of BESTIARY_ORDER) {
     const entry = BESTIARY_ENTRIES[id];
     assert.ok(entry && entry.name.length > 0 && entry.lore.length > 20 && entry.tactic.length > 10);
@@ -1575,8 +1584,8 @@ test('2.5D isometric enemies render bespoke silhouettes across all 18 archetypes
     projectIsometric(wx, wy, wz, 20, 20, 0, 42, 21, 30, 640, 360);
 
   const archetypes = Object.keys(ENEMY_SPECS) as EnemyArchetype[];
-  assert.equal(archetypes.length, 18);
-  assert.equal(Object.keys(ENEMY_VISUAL_SPECS).length, 18);
+  assert.equal(archetypes.length, 20);
+  assert.equal(Object.keys(ENEMY_VISUAL_SPECS).length, 20);
 
   const states: Array<'patrol' | 'windup' | 'attack' | 'stagger' | 'dying'> = [
     'patrol',
@@ -1672,6 +1681,211 @@ test('2.5D isometric enemies render bespoke silhouettes across all 18 archetypes
   assert.ok(
     crocStateCalls.leap_snap > crocStateCalls.patrol + 10,
     'crocodile leaping bite snap should draw water eruption, splash arcs, and fang-crunch VFX'
+  );
+});
+
+test('Himavat Alpine Peaks has snow mountains, jump-required elevation tiers, waterfalls, tall pines, undefined paths, snow/rain-only weather, and relentless smashing Yeti & Bigfoot', () => {
+  const realm = REALMS['himavat-peaks'];
+  assert.equal(realm.visualTheme, 'alpine');
+  assert.deepEqual(realm.weatherPool, ['snow', 'rain'], 'Alpine Peaks must strictly allow only snow and rain');
+  assert.deepEqual(realm.enemyRoster, ['yeti', 'bigfoot'], 'Alpine Peaks must feature limited Yeti and Bigfoot titans');
+
+  const world = new ProceduralWorld(77777, 'himavat-peaks');
+  let snowSlopeCount = 0;
+  let tallPineCount = 0;
+  let waterfallCount = 0;
+  let stoneRoadCount = 0;
+  let maxElev = 0;
+  const distinctElevationTiers = new Set<number>();
+
+  for (let y = 8; y < WORLD_HEIGHT - 8; y += 2) {
+    for (let x = 8; x < WORLD_WIDTH - 8; x += 2) {
+      const tile = world.getTile(x, y);
+      if (tile === TileType.SnowSlope) snowSlopeCount++;
+      else if (tile === TileType.TallPine) tallPineCount++;
+      else if (tile === TileType.Waterfall) waterfallCount++;
+      else if (tile === TileType.StoneRoad) stoneRoadCount++;
+      const elev = world.getAlpineElevation(x, y);
+      if (elev > maxElev) maxElev = elev;
+      distinctElevationTiers.add(Math.round(elev * 100));
+    }
+  }
+
+  assert.equal(stoneRoadCount, 0, 'Alpine Peaks must have undefined wild paths with zero StoneRoad highways');
+  assert.ok(snowSlopeCount > 800, `Alpine Peaks mountains must be covered in snow slopes (got ${snowSlopeCount})`);
+  assert.ok(tallPineCount > 120, `Alpine Peaks must include towering alpine pine trees (got ${tallPineCount})`);
+  assert.ok(waterfallCount > 20, `Alpine Peaks must include cascading waterfalls (got ${waterfallCount})`);
+  assert.ok(maxElev >= 1.86, `Alpine Peaks must reach towering climbable mountain heights (got ${maxElev})`);
+  assert.ok(distinctElevationTiers.size >= 4, `Alpine Peaks must have multi-tiered climbable elevation steps (got ${distinctElevationTiers.size})`);
+
+  // Verify waterfalls and tall pines integrate into 3D & 2.5D tile rules
+  assert.equal(isRaycastWallTile(TileType.Waterfall), true, 'Waterfalls must render as cascading 3D cliffs');
+  assert.equal(is3DPropTile(TileType.TallPine), true, 'TallPine must render as towering 3D conifer props');
+  const wfTex = sampleWallTexture(TileType.Waterfall, 0.5, 0.5, 0, 'alpine', 1.25);
+  assert.ok(wfTex.ch >= 33 && wfTex.ch <= 126 && wfTex.b > wfTex.r, 'Waterfall texture must emit bright icy-blue ASCII');
+
+  // Verify Yeti & Bigfoot stats: require 3-4+ hits from a Level-1 samurai, relentless aggro range, and ground-smash AoE
+  for (const kind of ['yeti', 'bigfoot'] as const) {
+    const spec = ENEMY_SPECS[kind];
+    assert.ok(spec.aggroRange >= 35, `${kind} must relentlessly detect & chase the player across long distances`);
+    assert.ok((spec.slamRadius ?? 0) >= 3.6, `${kind} must execute wide ground-smash shockwaves`);
+
+    const enemy = createEnemy(100, kind, 20, 20, realm.difficultyTier);
+    const basicLevel1Hit = 22 * 1.0 * 1.1; // ~24 dmg
+    assert.ok(
+      enemy.maxHp >= basicLevel1Hit * 4,
+      `${kind} HP (${enemy.maxHp}) must take at least 4 basic strikes to fell`
+    );
+
+    // Trigger windup -> smash attack pose
+    enemy.attackCooldown = 0;
+    const evWindup = stepEnemyBehavior(enemy, 21.8, 20, 0.05, 0, 3, () => true);
+    assert.equal(evWindup.windupStarted, true);
+    assert.equal(enemy.state, 'windup');
+
+    enemy.stateTimer = 0.02;
+    const evSmash = stepEnemyBehavior(enemy, 21.8, 20, 0.05, 0, 3, () => true);
+    assert.ok(evSmash.meleeHitDamage > 0, `${kind} smash must deal heavy impact damage`);
+    assert.equal(enemy.state, 'attack', `${kind} must hold smashing ground-impact animation pose`);
+
+    // 3D sprite renders distinct windup (fists raised) vs smash attack (fists slammed + shockwave) frames
+    let diffCells = 0;
+    for (let vy = 0; vy < 18; vy++) {
+      for (let ux = 0; ux < 18; ux++) {
+        const u = (ux + 0.5) / 18;
+        const v = (vy + 0.5) / 18;
+        const wCell = sampleEnemySpriteCell(kind, u, v, 0.5, 'windup');
+        const aCell = sampleEnemySpriteCell(kind, u, v, 0.5, 'attack');
+        if (wCell.hit !== aCell.hit || wCell.ch !== aCell.ch) diffCells++;
+      }
+    }
+    assert.ok(diffCells >= 12, `${kind} 3D sprite must visually animate between windup and ground-smash (diff=${diffCells})`);
+  }
+});
+
+test('3D Alpine mode streams only local 3x3 chunks lazily, renders fast, and draws visible vertical snow step-cliffs & jump-point chevrons', () => {
+  const world = new ProceduralWorld(77777, 'himavat-peaks');
+  const initialChunks = world.getLoadedChunkCount();
+  assert.ok(
+    initialChunks <= 9,
+    `Himavat Alpine Peaks must stream only the immediate 3x3 chunk region on spawn (got ${initialChunks} chunks)`
+  );
+
+  // Non-loading lookups outside the loaded 3x3 neighborhood must return null without force-generating distant chunks
+  assert.equal(world.getTileIfLoaded(12, 12), null);
+  assert.equal(world.getAlpineElevationIfLoaded(12, 12), null);
+  assert.equal(
+    world.getLoadedChunkCount(),
+    initialChunks,
+    'Non-loading lookups must never trigger distant chunk generation'
+  );
+
+  // Locate a climbable +0.62 snow step adjacent to a loaded 0.0 valley tile near spawn
+  let standX = world.spawnX;
+  let standY = world.spawnY;
+  let faceAngle = 0;
+  let foundStep = false;
+  const sx0 = Math.floor(world.spawnX);
+  const sy0 = Math.floor(world.spawnY);
+  for (let dy = -14; dy <= 14 && !foundStep; dy++) {
+    for (let dx = -14; dx <= 14 && !foundStep; dx++) {
+      const tx = sx0 + dx;
+      const ty = sy0 + dy;
+      const t = world.getTileIfLoaded(tx, ty);
+      const e = world.getAlpineElevationIfLoaded(tx, ty);
+      if (t !== TileType.SnowSlope || e === null || e > 0.05) continue;
+      for (const [ox, oy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        const nt = world.getTileIfLoaded(tx + ox, ty + oy);
+        const ne = world.getAlpineElevationIfLoaded(tx + ox, ty + oy);
+        if (nt === TileType.SnowSlope && ne !== null && ne - e >= 0.55 && ne - e <= 0.7) {
+          standX = tx + 0.5 - ox * 0.8;
+          standY = ty + 0.5 - oy * 0.8;
+          faceAngle = Math.atan2(oy, ox);
+          foundStep = true;
+          break;
+        }
+      }
+    }
+  }
+  assert.equal(foundStep, true, 'Must locate a climbable +0.62 snow step inside the initial 3x3 loaded alpine chunks');
+
+  const terminal = new AsciiTerminalBuffer();
+  terminal.resizeForViewport(960, 540, 'large');
+  const renderer = new WolfensteinAsciiRenderer();
+  const emptyU8 = new Uint8Array(1);
+  const emptyF32 = new Float32Array(1);
+
+  const t0 = performance.now();
+  renderer.render(
+    terminal,
+    world,
+    {
+      camX: standX,
+      camY: standY,
+      camAngle: faceAngle,
+      headBobOffset: 0,
+      timeOfDay: 0.48,
+      elapsedSec: 1.2,
+      stance: 'kaze',
+      slashProgress: 0,
+      slashComboStep: 0,
+      skillFlash: 0,
+      burstFlash: 0,
+      playerHitFlash: 0,
+      showKatana: false,
+      lightingFast: false,
+      weather: 'snow',
+      weatherIntensity: 0.9,
+      season: 'winter',
+      snowBuildup: 0.94,
+      playerElevationZ: 0,
+    },
+    [],
+    [],
+    [],
+    emptyU8,
+    emptyF32,
+    emptyF32,
+    emptyF32,
+    emptyF32,
+    emptyU8,
+    emptyU8,
+    emptyU8,
+    emptyU8,
+    0
+  );
+  const renderMs = performance.now() - t0;
+
+  assert.equal(
+    world.getLoadedChunkCount(),
+    initialChunks,
+    '3D Alpine rendering must NOT load any distant chunks outside the active 3x3 neighborhood'
+  );
+  assert.ok(renderMs < 60, `3D Alpine frame render must be fast without lag spikes (took ${renderMs.toFixed(1)}ms)`);
+
+  // Verify glowing '^' jump-point chevrons and '=' climbable snow cornice lips are drawn right in front of the player!
+  let jumpChevronCells = 0;
+  let corniceLipCells = 0;
+  const chars = terminal.back.chars;
+  for (let row = 18; row < 50; row++) {
+    for (let col = 40; col < 120; col++) {
+      const ch = chars[row * terminal.cols + col];
+      if (ch === 94) jumpChevronCells++; // '^'
+      else if (ch === 61) corniceLipCells++; // '='
+    }
+  }
+  assert.ok(
+    jumpChevronCells >= 3,
+    `3D Alpine renderer must draw unmistakable '^' jump-point chevrons on climbable snow ledges (got ${jumpChevronCells})`
+  );
+  assert.ok(
+    corniceLipCells >= 8,
+    `3D Alpine renderer must draw crisp '=' overhanging snow cornice lips on rising ledges (got ${corniceLipCells})`
   );
 });
 

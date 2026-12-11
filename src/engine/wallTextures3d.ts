@@ -27,9 +27,56 @@ export function sampleThemedWallTexture(
   u: number,
   v: number,
   side: 0 | 1,
-  theme: RealmVisualTheme = 'edo'
+  theme: RealmVisualTheme = 'edo',
+  tSec = 0
 ): WallTexelSample {
   const shade = side === 1 ? 0.78 : 1.0;
+
+  // Animated Cascading Alpine Waterfall Wall (streaming cyan-white sheets + foam crest + churning plunge mist!)
+  if (tile === TileType.Waterfall) {
+    const flowV = (v * 3.8 - tSec * 2.6 + Math.sin(u * 14) * 0.25) % 1;
+    const fWrap = flowV < 0 ? flowV + 1 : flowV;
+    const streamRibbon = Math.sin(u * 26 + Math.sin(v * 8 - tSec * 4.5) * 0.9);
+    const isTopCrest = v < 0.12 + Math.sin(u * 18 + tSec * 3.2) * 0.03;
+    const isPlungeMist = v > 0.80 + Math.sin(u * 22 - tSec * 5.2) * 0.04;
+    if (isTopCrest || isPlungeMist) {
+      const foam = ((Math.floor(u * 20 + tSec * 9) + Math.floor(v * 18)) % 3) === 0;
+      return {
+        ch: isPlungeMist ? (foam ? 42 : 126) : foam ? 126 : 61, // '*' '~' '='
+        r: (foam ? 252 : 216) * shade,
+        g: (foam ? 255 : 244) * shade,
+        b: 255 * shade,
+        bgR: (isPlungeMist ? 116 : 86) * shade,
+        bgG: (isPlungeMist ? 196 : 174) * shade,
+        bgB: (isPlungeMist ? 236 : 222) * shade,
+        bold: 1,
+      };
+    }
+    const brightStreak = streamRibbon > 0.35 || fWrap < 0.24;
+    const rockPeek = streamRibbon < -0.78 && fWrap > 0.55;
+    if (rockPeek) {
+      return {
+        ch: 35,
+        r: 76 * shade,
+        g: 112 * shade,
+        b: 142 * shade,
+        bgR: 28 * shade,
+        bgG: 52 * shade,
+        bgB: 78 * shade,
+        bold: 0,
+      };
+    }
+    return {
+      ch: brightStreak ? (fWrap < 0.14 ? 33 : 124) : 58, // '!' '|' ':'
+      r: (brightStreak ? 228 : 118) * shade,
+      g: (brightStreak ? 248 : 214) * shade,
+      b: (brightStreak ? 255 : 248) * shade,
+      bgR: (brightStreak ? 58 : 26) * shade,
+      bgG: (brightStreak ? 156 : 112) * shade,
+      bgB: (brightStreak ? 218 : 178) * shade,
+      bold: brightStreak ? 1 : 0,
+    };
+  }
 
   if (tile === TileType.ShrineWall) {
     // 1. INDIAN SACRED TEMPLE (Swarna Mandir & Kailash Dham)
@@ -469,6 +516,34 @@ export function sampleThemedWallTexture(
       bgG: (ridge ? 58 : 44) * shade,
       bgB: (ridge ? 34 : 28) * shade,
       bold: ridge ? 1 : 0,
+    };
+  }
+  if (theme === 'alpine') {
+    // High-altitude snow-covered Himalayan mountain cliff: deep snowpack cornice + snow-draped glacier crags
+    const snowCornice = v < 0.36 + Math.sin(u * 10) * 0.07;
+    if (snowCornice) {
+      const sparkle = ((Math.floor(u * 22) + Math.floor(v * 16)) % 5) === 0;
+      return {
+        ch: sparkle ? 42 : v < 0.12 ? 94 : 126, // '*' '^' '~'
+        r: (sparkle ? 252 : 234) * shade,
+        g: (sparkle ? 255 : 244) * shade,
+        b: 255 * shade,
+        bgR: 146 * shade,
+        bgG: 174 * shade,
+        bgB: 204 * shade,
+        bold: sparkle ? 1 : 0,
+      };
+    }
+    const snowLedge = strata > 0.18;
+    return {
+      ch: snowLedge ? 47 : 35,
+      r: (snowLedge ? 218 : 138) * shade,
+      g: (snowLedge ? 236 : 168) * shade,
+      b: (snowLedge ? 252 : 202) * shade,
+      bgR: (snowLedge ? 104 : 58) * shade,
+      bgG: (snowLedge ? 134 : 78) * shade,
+      bgB: (snowLedge ? 168 : 108) * shade,
+      bold: snowLedge ? 1 : 0,
     };
   }
   if (theme === 'frost') {

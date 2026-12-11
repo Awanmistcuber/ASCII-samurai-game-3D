@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { REALMS } from '../engine/realms';
+import { REALMS, REALM_ORDER } from '../engine/realms';
 import { ShrinePoint } from '../engine/types';
 import {
   AtlasTerrain,
@@ -27,36 +27,37 @@ function getAtlasTerrainColor(code: AtlasTerrain, theme: string): string {
   const isHaunted = theme === 'haunted';
   const isCelestial = theme === 'celestial';
   const isFrost = theme === 'frost';
+  const isAlpine = theme === 'alpine';
 
   switch (code) {
     case AtlasTerrain.SakuraGrass:
-      return isIndia ? '#5c4b22' : isHaunted ? '#16282a' : isFrost ? '#4a607a' : isCelestial ? '#5c5878' : '#233b28';
+      return isAlpine ? '#d8edf9' : isIndia ? '#5c4b22' : isHaunted ? '#16282a' : isFrost ? '#4a607a' : isCelestial ? '#5c5878' : '#233b28';
     case AtlasTerrain.BambooGrass:
-      return isIndia ? '#4a5a26' : isHaunted ? '#132428' : isFrost ? '#3f5670' : '#1d442b';
+      return isAlpine ? '#b7d6ea' : isIndia ? '#4a5a26' : isHaunted ? '#132428' : isFrost ? '#3f5670' : '#1d442b';
     case AtlasTerrain.RiverGrass:
-      return isIndia ? '#3f5d38' : '#264938';
+      return isAlpine ? '#9ec6df' : isIndia ? '#3f5d38' : '#264938';
     case AtlasTerrain.CrimsonGround:
-      return isIndia ? '#733e24' : '#462b2c';
+      return isAlpine ? '#eef7fd' : isIndia ? '#733e24' : '#462b2c';
     case AtlasTerrain.AshGround:
-      return isIndia ? '#62402b' : '#332c33';
+      return isAlpine ? '#c7dfef' : isIndia ? '#62402b' : '#332c33';
     case AtlasTerrain.StoneRoad:
-      return isIndia ? '#b88c52' : isCelestial ? '#c4b898' : '#837567';
+      return isAlpine ? '#cbd5e1' : isIndia ? '#b88c52' : isCelestial ? '#c4b898' : '#837567';
     case AtlasTerrain.Water:
-      return isIndia ? '#1d6c7e' : isHaunted ? '#19454e' : '#24609c';
+      return isAlpine ? '#38bdf8' : isIndia ? '#1d6c7e' : isHaunted ? '#19454e' : '#24609c';
     case AtlasTerrain.Bridge:
       return '#c48b51';
     case AtlasTerrain.CastleWall:
       return isIndia ? '#f0c46c' : '#dfd0bc';
     case AtlasTerrain.MountainRim:
-      return '#4c4855';
+      return isAlpine ? '#64748b' : '#4c4855';
     case AtlasTerrain.SakuraGrove:
-      return isIndia ? '#f59e0b' : isHaunted ? '#3d7c74' : '#df86ae';
+      return isAlpine ? '#166534' : isIndia ? '#f59e0b' : isHaunted ? '#3d7c74' : '#df86ae';
     case AtlasTerrain.BambooGrove:
-      return isIndia ? '#65a30d' : '#3cb368';
+      return isAlpine ? '#15803d' : isIndia ? '#65a30d' : '#3cb368';
     case AtlasTerrain.LavaRift:
       return '#e0532c';
     default:
-      return '#233b28';
+      return isAlpine ? '#d8edf9' : '#233b28';
   }
 }
 
@@ -412,7 +413,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         <div className="shrink-0 flex items-center justify-between gap-2.5 border-b border-[#2e2724] px-3 py-2.5 sm:px-5 sm:py-3.5 bg-[#110f14]">
           <div className="min-w-0">
             <h2 className="font-display text-sm sm:text-lg md:text-xl font-bold tracking-wide text-[#f6eee0] truncate">
-              Map {REALMS[atlasData.realmId].index}/10 · {REALMS[atlasData.realmId].name} — Atlas
+              Map {REALMS[atlasData.realmId].index}/{REALM_ORDER.length} · {REALMS[atlasData.realmId].name} — Atlas
             </h2>
             <p className="text-[10px] sm:text-xs font-terminal text-[#a89a86] tabular-nums mt-0.5 truncate">
               {REALMS[atlasData.realmId].regionTag} · {biomeName} · ({playerX}, {playerY}) · {exploredPct}% Charted

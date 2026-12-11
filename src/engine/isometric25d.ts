@@ -119,18 +119,66 @@ export function getTileElevationInfo(
   tile: TileType,
   wx: number,
   wy: number,
-  getTile: (x: number, y: number) => TileType
+  getTile: (x: number, y: number) => TileType,
+  getBaseElevation?: (x: number, y: number) => number
 ): TileElevationInfo {
+  const baseElev = getBaseElevation ? getBaseElevation(Math.floor(wx), Math.floor(wy)) : 0;
+
   switch (tile) {
+    case TileType.SnowSlope:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev,
+        isStair: false,
+        isRaisedLedge: baseElev > 0.2,
+        isWall: false,
+      };
+
+    case TileType.TallPine:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 3.45,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
+
+    case TileType.Waterfall:
+      return {
+        groundZ: baseElev,
+        topZ: Math.max(baseElev + 2.85, 2.85),
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
+
     case TileType.Water:
     case TileType.LavaRift:
-      return { groundZ: -0.26, topZ: -0.26, isStair: false, isRaisedLedge: false, isWall: false };
+      return {
+        groundZ: baseElev - 0.26,
+        topZ: baseElev - 0.26,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: false,
+      };
 
     case TileType.Bridge:
-      return { groundZ: 0.16, topZ: 0.16, isStair: false, isRaisedLedge: true, isWall: false };
+      return {
+        groundZ: baseElev + 0.16,
+        topZ: baseElev + 0.16,
+        isStair: false,
+        isRaisedLedge: true,
+        isWall: false,
+      };
 
     case TileType.StoneRoad:
-      return { groundZ: 0.10, topZ: 0.10, isStair: false, isRaisedLedge: false, isWall: false };
+      return {
+        groundZ: baseElev + 0.10,
+        topZ: baseElev + 0.10,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: false,
+      };
 
     case TileType.StoneFloor:
     case TileType.ToriiCore:
@@ -149,7 +197,13 @@ export function getTileElevationInfo(
         tile === TileType.MonumentCore ||
         tile === TileType.Chest;
       if (isSpecialPedestal) {
-        return { groundZ: 0.56, topZ: 0.64, isStair: false, isRaisedLedge: true, isWall: false };
+        return {
+          groundZ: baseElev + 0.56,
+          topZ: baseElev + 0.64,
+          isStair: false,
+          isRaisedLedge: true,
+          isWall: false,
+        };
       }
       const n = getTile(ix, iy - 1);
       const s = getTile(ix, iy + 1);
@@ -161,42 +215,109 @@ export function getTileElevationInfo(
         t === TileType.AshGround ||
         t === TileType.StoneRoad ||
         t === TileType.Water ||
-        t === TileType.Reed;
+        t === TileType.Reed ||
+        t === TileType.SnowSlope;
       const bordersLow = isLow(n) || isLow(s) || isLow(e) || isLow(w);
       if (bordersLow) {
-        return { groundZ: 0.28, topZ: 0.28, isStair: true, isRaisedLedge: true, isWall: false };
+        return {
+          groundZ: baseElev + 0.28,
+          topZ: baseElev + 0.28,
+          isStair: true,
+          isRaisedLedge: true,
+          isWall: false,
+        };
       }
-      return { groundZ: 0.52, topZ: 0.52, isStair: false, isRaisedLedge: true, isWall: false };
+      return {
+        groundZ: baseElev + 0.52,
+        topZ: baseElev + 0.52,
+        isStair: false,
+        isRaisedLedge: true,
+        isWall: false,
+      };
     }
 
     case TileType.MonumentFloor:
     case TileType.MonumentArch:
-      return { groundZ: 0.56, topZ: 0.56, isStair: false, isRaisedLedge: true, isWall: false };
+      return {
+        groundZ: baseElev + 0.56,
+        topZ: baseElev + 0.56,
+        isStair: false,
+        isRaisedLedge: true,
+        isWall: false,
+      };
 
     case TileType.MonumentWall:
-      return { groundZ: 0.52, topZ: 2.85, isStair: false, isRaisedLedge: false, isWall: true };
+      return {
+        groundZ: baseElev + 0.52,
+        topZ: baseElev + 2.85,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
 
     case TileType.ShrineWall:
-      return { groundZ: 0.52, topZ: 2.15, isStair: false, isRaisedLedge: false, isWall: true };
+      return {
+        groundZ: baseElev + 0.52,
+        topZ: baseElev + 2.15,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
 
     case TileType.RockWall:
-      return { groundZ: 0.0, topZ: 2.35, isStair: false, isRaisedLedge: false, isWall: true };
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 2.35,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
 
     case TileType.ToriiPillar:
-      return { groundZ: 0.52, topZ: 2.55, isStair: false, isRaisedLedge: false, isWall: true };
+      return {
+        groundZ: baseElev + 0.52,
+        topZ: baseElev + 2.55,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
 
     case TileType.SakuraTree:
-      return { groundZ: 0.0, topZ: 2.0, isStair: false, isRaisedLedge: false, isWall: true };
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 2.0,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
 
     case TileType.Bamboo:
-      return { groundZ: 0.0, topZ: 2.25, isStair: false, isRaisedLedge: false, isWall: true };
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 2.25,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
 
     case TileType.Brazier:
     case TileType.Lantern:
-      return { groundZ: 0.28, topZ: 1.05, isStair: false, isRaisedLedge: false, isWall: true };
+      return {
+        groundZ: baseElev + 0.28,
+        topZ: baseElev + 1.05,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
 
     default:
-      return { groundZ: 0.0, topZ: 0.0, isStair: false, isRaisedLedge: false, isWall: false };
+      return {
+        groundZ: baseElev,
+        topZ: baseElev,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: false,
+      };
   }
 }
 

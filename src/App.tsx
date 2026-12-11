@@ -53,8 +53,8 @@ const INITIAL_HUD: HudSnapshot = {
   realmId: 'sakura-edo',
   realmName: 'Sakura Edo Valley',
   realmIndex: 1,
-  totalRealms: 10,
-  unlockedRealms: ['sakura-edo'],
+  totalRealms: 11,
+  unlockedRealms: ['sakura-edo', 'himavat-peaks'],
   completedRealms: [],
   realmKills: 0,
   realmRequiredKills: 4,
@@ -182,6 +182,14 @@ export default function App() {
     setBestiaryOpen(false);
     setBestiaryDirectFromPlay(false);
     engineRef.current?.startNewGame(seed);
+    setControlsGuideMode('launch');
+  }, []);
+
+  const handleStartAlpine = useCallback(() => {
+    setTitleSettingsOpen(false);
+    setBestiaryOpen(false);
+    setBestiaryDirectFromPlay(false);
+    engineRef.current?.startNewGame(undefined, 'himavat-peaks');
     setControlsGuideMode('launch');
   }, []);
 
@@ -455,6 +463,7 @@ export default function App() {
           touchControlsActive={touchControlsActive}
           isCompactLandscape={device.isCompactLandscape}
           onStartNew={() => handleStartNew()}
+          onStartAlpine={handleStartAlpine}
           onContinue={handleContinue}
           onOpenSettings={() => {
             refreshSlots();

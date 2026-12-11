@@ -1,4 +1,4 @@
-import { EnemyArchetype } from './types';
+import { EnemyArchetype, EnemyState } from './types';
 
 export interface SpriteCellSample {
   hit: boolean;
@@ -29,6 +29,10 @@ export function getEnemySpriteScale(archetype: EnemyArchetype): {
   widthScale: number;
 } {
   switch (archetype) {
+    case 'bigfoot':
+      return { heightScale: 1.62, widthScale: 1.56 };
+    case 'yeti':
+      return { heightScale: 1.56, widthScale: 1.52 };
     case 'gashadokuro':
       return { heightScale: 1.52, widthScale: 1.24 };
     case 'sacred-elephant':
@@ -60,16 +64,192 @@ export function getEnemySpriteScale(archetype: EnemyArchetype): {
 }
 
 /**
- * Procedural 3D micro-ASCII sprite sampler for all 18 Japanese folklore Yokai
- * and Indian National & Sacred Animal Guardians.
+ * Procedural 3D micro-ASCII sprite sampler for all 20 Japanese folklore Yokai,
+ * Indian National & Sacred Animal Guardians, and Himalayan Alpine Titans (Yeti & Bigfoot).
  */
 export function sampleEnemySpriteCell(
   archetype: EnemyArchetype,
   u: number,
   v: number,
-  tSec: number
+  tSec: number,
+  state?: EnemyState
 ): SpriteCellSample {
   const dx = Math.abs(u - 0.5);
+
+  // ---------------- HIMALAYAN ALPINE TITANS (YETI & BIGFOOT) ----------------
+  if (archetype === 'yeti' || archetype === 'bigfoot') {
+    const isYeti = archetype === 'yeti';
+    const isWindup = state === 'windup';
+    const isSmash = state === 'attack';
+    // Fur & face palettes
+    const furR = isYeti ? 236 : 126;
+    const furG = isYeti ? 245 : 86;
+    const furB = isYeti ? 255 : 58;
+    const furBgR = isYeti ? 132 : 56;
+    const furBgG = isYeti ? 166 : 36;
+    const furBgB = isYeti ? 196 : 24;
+    const faceR = isYeti ? 156 : 92;
+    const faceG = isYeti ? 204 : 62;
+    const faceB = isYeti ? 238 : 44;
+    const eyeR = isYeti ? 110 : 255;
+    const eyeG = isYeti ? 245 : 196;
+    const eyeB = isYeti ? 255 : 52;
+    const smashR = isYeti ? 125 : 251;
+    const smashG = isYeti ? 232 : 168;
+    const smashB = isYeti ? 255 : 64;
+
+    const crouchV = isSmash ? v - 0.08 : isWindup ? v + 0.04 : v;
+    const furNoise = ((Math.floor(u * 22) * 13 + Math.floor(v * 20) * 7) % 5);
+
+    // 1. Explosive Ground-Smash Shockwave at feet during 'attack'
+    if (isSmash && v >= 0.78 && v <= 0.99) {
+      const waveRipple = Math.sin(u * 24 + tSec * 22);
+      if (dx > 0.14 && dx < 0.49 && (v > 0.86 || waveRipple > 0.15)) {
+        const outer = dx > 0.34;
+        return {
+          hit: true,
+          ch: outer ? (u < 0.5 ? 47 : 92) : v > 0.90 ? 61 : 42, // '/' '\' '=' '*'
+          fr: outer ? 255 : smashR,
+          fg: outer ? 252 : smashG,
+          fb: outer ? 245 : smashB,
+          br: isYeti ? 54 : 118,
+          bg: isYeti ? 134 : 62,
+          bb: isYeti ? 176 : 24,
+          bold: 1,
+        };
+      }
+    }
+
+    // 2. Massive Smashing Arms & Fists (Raised high overhead in 'windup', slammed straight to ground in 'attack'!)
+    if (isWindup) {
+      // Arms hoisted high overhead preparing to smash!
+      if (v >= 0.02 && v < 0.44 && dx >= 0.20 && dx < 0.47) {
+        const fist = v < 0.19;
+        const energyPulse = fist && ((Math.floor(tSec * 16 + u * 12) % 2) === 0);
+        return {
+          hit: true,
+          ch: fist ? (energyPulse ? 42 : 64) : 35, // '*' '@' '#'
+          fr: energyPulse ? 255 : fist ? smashR : furR,
+          fg: energyPulse ? 252 : fist ? smashG : furG,
+          fb: energyPulse ? 240 : fist ? smashB : furB,
+          br: fist ? (isYeti ? 64 : 128) : furBgR,
+          bg: fist ? (isYeti ? 148 : 68) : furBgG,
+          bb: fist ? (isYeti ? 188 : 26) : furBgB,
+          bold: 1,
+        };
+      }
+    } else if (isSmash) {
+      // Both colossal fists slammed straight downward onto the snow/ground!
+      if (v >= 0.42 && v < 0.90 && dx >= 0.18 && dx < 0.45) {
+        const fist = v > 0.68;
+        return {
+          hit: true,
+          ch: fist ? 64 : 77, // '@' or 'M'
+          fr: fist ? 255 : furR,
+          fg: fist ? smashG : furG,
+          fb: fist ? smashB : furB,
+          br: fist ? (isYeti ? 74 : 138) : furBgR,
+          bg: fist ? (isYeti ? 156 : 74) : furBgG,
+          bb: fist ? (isYeti ? 196 : 28) : furBgB,
+          bold: 1,
+        };
+      }
+    } else {
+      // Heavy swinging apelike arms at sides while relentlessly chasing
+      const armSwing = Math.sin(tSec * 7.5 + (u < 0.5 ? 0 : Math.PI)) * 0.06;
+      const armV = crouchV + armSwing;
+      if (armV >= 0.28 && armV < 0.78 && dx >= 0.27 && dx < 0.46) {
+        const knuckle = armV > 0.66;
+        return {
+          hit: true,
+          ch: knuckle ? 87 : furNoise === 0 ? 77 : 35, // 'W' 'M' '#'
+          fr: knuckle ? faceR : furR,
+          fg: knuckle ? faceG : furG,
+          fb: knuckle ? faceB : furB,
+          br: furBgR,
+          bg: furBgG,
+          bb: furBgB,
+          bold: 1,
+        };
+      }
+    }
+
+    // 3. Crown & Shaggy Conical Head + Heavy Brow + Glowing Eyes + Fanged Roar
+    if (crouchV >= 0.08 && crouchV < 0.34 && dx < 0.21 + (crouchV - 0.08) * 0.32) {
+      const snowCap = !isYeti && crouchV < 0.15 && furNoise < 3;
+      const inFace = crouchV >= 0.16 && crouchV < 0.31 && dx < 0.15;
+      const isEye = inFace && Math.abs(dx - 0.075) < 0.036 && crouchV >= 0.19 && crouchV < 0.24;
+      const isMouth = inFace && dx < 0.095 && crouchV >= 0.25 && crouchV < 0.30;
+      const isFang = isMouth && (Math.abs(dx - 0.065) < 0.025 || (isWindup || isSmash));
+      if (isEye) {
+        return { hit: true, ch: 64, fr: eyeR, fg: eyeG, fb: eyeB, br: 18, bg: 28, bb: 44, bold: 1 };
+      }
+      if (isMouth) {
+        return {
+          hit: true,
+          ch: isFang ? 86 : 61, // 'V' fangs or '=' roar
+          fr: isFang ? 255 : 220,
+          fg: isFang ? 250 : 62,
+          fb: isFang ? 240 : 62,
+          br: 62,
+          bg: 18,
+          bb: 22,
+          bold: 1,
+        };
+      }
+      if (snowCap) {
+        return { hit: true, ch: 94, fr: 238, fg: 248, fb: 255, br: 138, bg: 164, bb: 192, bold: 1 };
+      }
+      return {
+        hit: true,
+        ch: inFace ? 79 : furNoise < 2 ? 77 : 35,
+        fr: inFace ? faceR : furR,
+        fg: inFace ? faceG : furG,
+        fb: inFace ? faceB : furB,
+        br: inFace ? faceR * 0.45 : furBgR,
+        bg: inFace ? faceG * 0.45 : furBgG,
+        bb: inFace ? faceB * 0.45 : furBgB,
+        bold: 1,
+      };
+    }
+
+    // 4. Hulking Broad Shaggy Shoulders & Barrel Chest
+    if (crouchV >= 0.30 && crouchV < 0.72 && dx < 0.33 - Math.max(0, crouchV - 0.52) * 0.26) {
+      const snowShoulder = !isYeti && crouchV < 0.37 && dx > 0.14;
+      const chestMark = crouchV >= 0.38 && crouchV < 0.58 && dx < 0.16;
+      if (snowShoulder) {
+        return { hit: true, ch: 42, fr: 238, fg: 248, fb: 255, br: 132, bg: 158, bb: 186, bold: 1 };
+      }
+      return {
+        hit: true,
+        ch: chestMark ? 87 : furNoise === 0 ? 77 : furNoise === 1 ? 37 : 35,
+        fr: chestMark ? Math.min(255, furR * 0.88 + 18) : furR,
+        fg: chestMark ? Math.min(255, furG * 0.86 + 14) : furG,
+        fb: chestMark ? Math.min(255, furB * 0.86 + 10) : furB,
+        br: furBgR,
+        bg: furBgG,
+        bb: furBgB,
+        bold: chestMark ? 1 : 0,
+      };
+    }
+
+    // 5. Heavy Pillar Legs & Giant Footprints
+    if (crouchV >= 0.72 && crouchV < 0.97 && Math.abs(dx - 0.16) < 0.115) {
+      const foot = crouchV > 0.89;
+      return {
+        hit: true,
+        ch: foot ? 61 : 72, // '=' giant foot or 'H' leg
+        fr: foot ? faceR : furR * 0.92,
+        fg: foot ? faceG : furG * 0.92,
+        fb: foot ? faceB : furB * 0.92,
+        br: furBgR,
+        bg: furBgG,
+        bb: furBgB,
+        bold: 1,
+      };
+    }
+    return MISS;
+  }
 
   // ---------------- JAPANESE FOLKLORE YOKAI ----------------
   if (archetype === 'kitsune') {

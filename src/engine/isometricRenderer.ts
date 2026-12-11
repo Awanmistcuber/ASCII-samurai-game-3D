@@ -139,7 +139,23 @@ function getIsoTilePalette(
                 : { topRgb: [184, 198, 212], sideRgb: [112, 134, 152] };
 
     case TileType.RockWall:
+      if (theme === 'alpine') {
+        return { topRgb: [236, 246, 255], sideRgb: [108, 142, 178] };
+      }
       return { topRgb: [108, 138, 152], sideRgb: [52, 76, 92] };
+
+    case TileType.SnowSlope:
+      return { topRgb: [232, 244, 255], sideRgb: [132, 168, 204] };
+
+    case TileType.TallPine:
+      return { topRgb: [224, 242, 252], sideRgb: [42, 92, 68] };
+
+    case TileType.Waterfall:
+      return {
+        topRgb: [168 + wave * 72, 236 + wave * 18, 255],
+        sideRgb: [68 + wave * 78, 192 + wave * 48, 246],
+        emissive: true,
+      };
 
     case TileType.ToriiPillar:
       return { topRgb: [226, 74, 62], sideRgb: [148, 42, 38] };
@@ -167,7 +183,7 @@ function getIsoTilePalette(
       return { topRgb: [232, 224, 210], sideRgb: [154, 146, 136] };
 
     case TileType.SakuraTree:
-      return theme === 'frost'
+      return theme === 'frost' || theme === 'alpine'
         ? { topRgb: [184, 224, 248], sideRgb: [96, 118, 132] }
         : theme === 'haunted'
           ? { topRgb: [112, 186, 168], sideRgb: [54, 72, 74] }
@@ -191,6 +207,7 @@ function getIsoTilePalette(
 
     default:
       // Grass / courtyard ground
+      if (theme === 'alpine') return { topRgb: [216, 232, 248], sideRgb: [118, 152, 186] };
       if (theme === 'frost') return { topRgb: [132, 172, 196], sideRgb: [66, 96, 118] };
       if (theme === 'india-temple' || theme === 'india-divine') {
         return { topRgb: [188, 142, 78], sideRgb: [112, 78, 44] };
@@ -319,10 +336,11 @@ export class IsometricHybridRenderer {
     const hScale = this.heightScaleCells;
 
     const getTile = (x: number, y: number) => world.getTile(x, y);
+    const getBaseElev = theme === 'alpine' ? (x: number, y: number) => world.getAlpineElevation(x, y) : undefined;
     const baseTileX = Math.floor(view.camX);
     const baseTileY = Math.floor(view.camY);
 
-    // Cover full viewport diamond with safe overdraw margin for tall walls
+    // Cover full viewport diamond with safe overdraw margin for tall walls & snow mountains
     const radius = 19;
     const minX = baseTileX - radius;
     const maxX = baseTileX + radius;
@@ -349,7 +367,7 @@ export class IsometricHybridRenderer {
         if (distFromCam > radius + 2.5) continue;
 
         const tile = getTile(tx, ty);
-        const rawElev = getTileElevationInfo(tile, tx, ty, getTile);
+        const rawElev = getTileElevationInfo(tile, tx, ty, getTile, getBaseElev);
         const isCutawayWall =
           activeInteriorMon !== null &&
           tile === TileType.MonumentWall &&
@@ -375,8 +393,8 @@ export class IsometricHybridRenderer {
         if (
           centerProj.x < -tileW * 2 ||
           centerProj.x > cols + tileW * 2 ||
-          centerProj.y < -hScale * 3 ||
-          centerProj.y > rows + hScale * 3.5
+          centerProj.y < -hScale * 5.5 ||
+          centerProj.y > rows + hScale * 5.5
         ) {
           continue;
         }
@@ -384,9 +402,9 @@ export class IsometricHybridRenderer {
         // Compute directional cast shadow from taller neighboring blocks to the NW (-x, -y)
         let shadowFactor = 1.0;
         if (!elev.isWall) {
-          const nw1 = getTileElevationInfo(getTile(tx - 1, ty), tx - 1, ty, getTile).topZ;
-          const nw2 = getTileElevationInfo(getTile(tx, ty - 1), tx, ty - 1, getTile).topZ;
-          const nw3 = getTileElevationInfo(getTile(tx - 1, ty - 1), tx - 1, ty - 1, getTile).topZ;
+          const nw1 = getTileElevationInfo(getTile(tx - 1, ty), tx - 1, ty, getTile, getBaseElev).topZ;
+          const nw2 = getTileElevationInfo(getTile(tx, ty - 1), tx, ty - 1, getTile, getBaseElev).topZ;
+          const nw3 = getTileElevationInfo(getTile(tx - 1, ty - 1), tx - 1, ty - 1, getTile, getBaseElev).topZ;
           const maxNeighbor = Math.max(nw1, nw2, nw3);
           if (maxNeighbor > elev.groundZ + 0.85) {
             shadowFactor = 0.44;
@@ -560,8 +578,17 @@ export class IsometricHybridRenderer {
         const depth = tx + ty;
 
         // Determine extruded vertical span (from base floor below to topZ)
-        const baseZ = elev.isWall ? Math.min(0, elev.groundZ) : -0.35;
-        const topZ = elev.topZ;
+        const baseZ =
+          theme === 'alpine'
+            ? tile === TileType.TallPine
+              ? elev.groundZ
+              : tile === TileType.Waterfall
+                ? -0.35
+                : Math.min(-0.35, elev.groundZ - 0.95)
+            : elev.isWall
+              ? Math.min(0, elev.groundZ)
+              : -0.35;
+        const topZ = tile === TileType.TallPine ? elev.groundZ + 0.22 : elev.topZ;
 
         // Project top diamond center and bottom base center
         const topPt = projectIsometric(
@@ -593,12 +620,21 @@ export class IsometricHybridRenderer {
 
         const extrudeRows = Math.max(0, Math.round(botPt.y - topPt.y));
 
-        // 1. Extruded Left (SW) & Right (SE) Vertical Block Faces (only when raised/wall)
-        if (extrudeRows > 0 && (elev.isWall || elev.isRaisedLedge || tile === TileType.StoneRoad)) {
+        // 1. Extruded Left (SW) & Right (SE) Vertical Block Faces (walls, raised ledges, snow mountain tiers & waterfalls)
+        const shouldExtrude =
+          extrudeRows > 0 &&
+          (elev.isWall ||
+            elev.isRaisedLedge ||
+            tile === TileType.StoneRoad ||
+            tile === TileType.SnowSlope ||
+            tile === TileType.Waterfall ||
+            (theme === 'alpine' && elev.groundZ > 0.08));
+        if (shouldExtrude) {
           const minC = Math.max(0, Math.floor(topPt.x - tileW));
           const maxC = Math.min(cols - 1, Math.ceil(topPt.x + tileW));
           const hasWallBlood =
             elev.isWall && battleDecals !== undefined && battleDecals.hasWallDecalsOnTile(tx, ty);
+          const isWaterfallTile = tile === TileType.Waterfall;
 
           for (let col = minC; col <= maxC; col++) {
             const relX = (col - topPt.x) / tileW; // -1..+1
@@ -612,13 +648,15 @@ export class IsometricHybridRenderer {
             const rEnd = Math.min(rows - 1, Math.floor(rimY + extrudeRows));
 
             // Directional shading: Left SW face catches ice-blue/amber light; Right SE face falls into deep teal shadow
-            const faceLight = (isLeftFace ? 0.94 : 0.36) * ambientLevel;
+            const faceLight = isWaterfallTile
+              ? (isLeftFace ? 1.18 : 0.92) * ambientLevel
+              : (isLeftFace ? 0.94 : 0.36) * ambientLevel;
             const faceId = isLeftFace ? 2 : 3;
 
             for (let row = rStart; row <= rEnd; row++) {
               const fracV = (row - rimY) / Math.max(1, extrudeRows);
               // Subtle vertical AO darkening near ground contact + horizontal stone mortar/plank bands
-              const ao = 1.0 - fracV * 0.28;
+              const ao = isWaterfallTile ? 1.0 : 1.0 - fracV * 0.28;
               const brickBand = elev.isWall && Math.floor(fracV * 5) % 2 === 0 ? 1.06 : 0.94;
               const stairBand = elev.isStair && Math.floor(fracV * 3) % 2 === 0 ? 1.18 : 0.85;
               const mult = ao * (elev.isStair ? stairBand : brickBand);
@@ -628,7 +666,7 @@ export class IsometricHybridRenderer {
                 palette.sideRgb[1],
                 palette.sideRgb[2],
                 faceLight * mult,
-                isLeftFace ? shadowFactor * 0.95 : shadowFactor * 0.78,
+                isWaterfallTile ? 1.0 : isLeftFace ? shadowFactor * 0.95 : shadowFactor * 0.78,
                 ptR,
                 ptG,
                 ptB,
@@ -642,6 +680,32 @@ export class IsometricHybridRenderer {
               let bg = colShaded.bg;
               let bb = colShaded.bb;
               let bold = colShaded.luminance > 0.72 ? 1 : 0;
+
+              if (isWaterfallTile) {
+                // Animated downward-rushing glacial waterfall curtain + churning white foam base!
+                const streamPhase = (fracV * 3.5 - view.elapsedSec * 2.8 + Math.sin(col * 0.9) * 0.35) % 1;
+                const sWrap = streamPhase < 0 ? streamPhase + 1 : streamPhase;
+                if (fracV > 0.78) {
+                  ch = (col + Math.floor(view.elapsedSec * 12)) % 2 === 0 ? 42 : 126; // '*' '~' foam mist
+                  fr = 246 * distAtten;
+                  fg = 252 * distAtten;
+                  fb = 255 * distAtten;
+                  br = 96 * distAtten;
+                  bg = 186 * distAtten;
+                  bb = 228 * distAtten;
+                  bold = 1;
+                } else {
+                  const bright = sWrap < 0.34;
+                  ch = bright ? (sWrap < 0.16 ? 33 : 124) : 58; // '!' '|' ':'
+                  fr = (bright ? 236 : 128) * distAtten;
+                  fg = (bright ? 250 : 216) * distAtten;
+                  fb = 255 * distAtten;
+                  br = (bright ? 54 : 24) * distAtten;
+                  bg = (bright ? 152 : 108) * distAtten;
+                  bb = (bright ? 216 : 176) * distAtten;
+                  bold = bright ? 1 : 0;
+                }
+              }
 
               if (hasWallBlood && battleDecals) {
                 const splat = battleDecals.sampleWallDecal(
@@ -1168,17 +1232,19 @@ export class IsometricHybridRenderer {
       );
 
     const getTile = (x: number, y: number) => world.getTile(x, y);
+    const theme = REALMS[world.realmId].visualTheme;
+    const getBaseElev = theme === 'alpine' ? (x: number, y: number) => world.getAlpineElevation(x, y) : undefined;
 
     // Draw crisp glowing ground beacons for visible Portals, Relic Altars & Shrines
     for (const p of world.portals) {
       if (Math.hypot(p.x - view.camX, p.y - view.camY) > 17) continue;
-      const gZ = getTileElevationInfo(TileType.Portal, p.x, p.y, getTile).groundZ;
+      const gZ = getTileElevationInfo(TileType.Portal, p.x, p.y, getTile, getBaseElev).groundZ;
       const pt = proj(p.x + 0.5, p.y + 0.5, gZ + 0.35);
       this.drawPortalBeacon(ctx, pt.x, pt.y, p.colorRgb, REALMS[p.targetRealm].name, view.elapsedSec);
     }
     for (const r of world.relicAltars) {
       if (r.claimed || Math.hypot(r.x - view.camX, r.y - view.camY) > 17) continue;
-      const gZ = getTileElevationInfo(TileType.RelicAltar, r.x, r.y, getTile).groundZ;
+      const gZ = getTileElevationInfo(TileType.RelicAltar, r.x, r.y, getTile, getBaseElev).groundZ;
       const pt = proj(r.x + 0.5, r.y + 0.5, gZ + 0.35);
       this.drawRelicBeacon(ctx, pt.x, pt.y, r.colorRgb, r.title, view.elapsedSec);
     }
@@ -1194,11 +1260,144 @@ export class IsometricHybridRenderer {
     };
     const items: DrawItem[] = [];
 
+    // 0.0. Alpine Tall Snow-Draped Pine Trees & Cascading Waterfall Plunge Mist (2.5D depth-sorted!)
+    if (theme === 'alpine') {
+      const scanR = 17;
+      const cx0 = Math.floor(view.camX);
+      const cy0 = Math.floor(view.camY);
+      for (let ty = cy0 - scanR; ty <= cy0 + scanR; ty++) {
+        for (let tx = cx0 - scanR; tx <= cx0 + scanR; tx++) {
+          const t = getTile(tx, ty);
+          if (t === TileType.TallPine) {
+            const gZ = world.getAlpineElevation(tx, ty);
+            const pxW = tx + 0.5;
+            const pyW = ty + 0.5;
+            const sway = Math.sin(view.elapsedSec * 1.9 + tx * 0.7 + ty * 1.1) * 2.4;
+            items.push({
+              depth: pxW + pyW + 0.08,
+              wx: pxW,
+              wy: pyW,
+              wz: gZ + 1.8,
+              skipWallOcclusion: true,
+              draw: () => {
+                const basePt = proj(pxW, pyW, gZ);
+                const s = tileWPx / 42;
+                // Tall towering multi-tiered snow-covered alpine conifer!
+                const treeH = 98 * s;
+                const trunkH = 22 * s;
+                ctx.save();
+                // Ground shadow
+                ctx.fillStyle = 'rgba(8, 22, 38, 0.42)';
+                ctx.beginPath();
+                ctx.ellipse(basePt.x + 4 * s, basePt.y + 2 * s, 14 * s, 6.5 * s, 0, 0, Math.PI * 2);
+                ctx.fill();
+                // Sturdy dark alpine timber trunk
+                ctx.fillStyle = '#4a3222';
+                ctx.fillRect(basePt.x - 3 * s, basePt.y - trunkH, 6 * s, trunkH + 2 * s);
+                // 4 towering tiered evergreen pine boughs draped in gleaming white snow
+                const tiers = [
+                  { yOff: 18, w: 22, h: 28 },
+                  { yOff: 38, w: 18.5, h: 26 },
+                  { yOff: 56, w: 14.5, h: 24 },
+                  { yOff: 72, w: 10, h: 24 },
+                ];
+                for (let ti = 0; ti < tiers.length; ti++) {
+                  const tier = tiers[ti];
+                  const topY = basePt.y - (tier.yOff + tier.h) * s;
+                  const botY = basePt.y - tier.yOff * s;
+                  const tipShift = sway * ((ti + 1) / 4);
+                  // Dark evergreen pine needles
+                  ctx.fillStyle = ti % 2 === 0 ? '#14532d' : '#166534';
+                  ctx.strokeStyle = '#052e16';
+                  ctx.lineWidth = 1.2;
+                  ctx.beginPath();
+                  ctx.moveTo(basePt.x + tipShift, topY);
+                  ctx.lineTo(basePt.x + tier.w * s + tipShift * 0.5, botY);
+                  ctx.lineTo(basePt.x - tier.w * s + tipShift * 0.5, botY);
+                  ctx.closePath();
+                  ctx.fill();
+                  ctx.stroke();
+                  // Thick snowpack blanket over upper 55% of each tier
+                  ctx.fillStyle = '#f0f9ff';
+                  ctx.beginPath();
+                  ctx.moveTo(basePt.x + tipShift, topY);
+                  ctx.lineTo(basePt.x + tier.w * 0.74 * s + tipShift * 0.7, topY + tier.h * 0.56 * s);
+                  ctx.quadraticCurveTo(
+                    basePt.x + tipShift * 0.8,
+                    topY + tier.h * 0.44 * s,
+                    basePt.x - tier.w * 0.74 * s + tipShift * 0.7,
+                    topY + tier.h * 0.56 * s
+                  );
+                  ctx.closePath();
+                  ctx.fill();
+                }
+                ctx.restore();
+                return {
+                  minPxX: basePt.x - 24 * s,
+                  minPxY: basePt.y - treeH,
+                  maxPxX: basePt.x + 24 * s,
+                  maxPxY: basePt.y + 8 * s,
+                };
+              },
+            });
+          } else if (t === TileType.Waterfall) {
+            const gZ = world.getAlpineElevation(tx, ty);
+            const pxW = tx + 0.5;
+            const pyW = ty + 0.5;
+            items.push({
+              depth: pxW + pyW + 0.52,
+              wx: pxW,
+              wy: pyW,
+              wz: gZ + 0.4,
+              skipWallOcclusion: true,
+              draw: () => {
+                const topPt = proj(pxW, pyW, Math.max(gZ + 2.85, 2.85));
+                const botPt = proj(pxW, pyW, -0.25);
+                const s = tileWPx / 42;
+                ctx.save();
+                // Shimmering vertical water ribbons pouring down the cliff
+                for (let k = -2; k <= 2; k++) {
+                  const phase = ((view.elapsedSec * 2.4 + k * 0.27 + tx * 0.13) % 1 + 1) % 1;
+                  const rx = topPt.x + k * 4.2 * s;
+                  const ry = topPt.y + phase * (botPt.y - topPt.y) * 0.85;
+                  ctx.strokeStyle = k % 2 === 0 ? 'rgba(224, 248, 255, 0.78)' : 'rgba(56, 189, 248, 0.72)';
+                  ctx.lineWidth = (k === 0 ? 3.2 : 2.1) * s;
+                  ctx.lineCap = 'round';
+                  ctx.beginPath();
+                  ctx.moveTo(rx, ry);
+                  ctx.lineTo(rx, Math.min(botPt.y, ry + 18 * s));
+                  ctx.stroke();
+                }
+                // Churning white waterfall plunge spray mist clouds at the base
+                const puff = Math.sin(view.elapsedSec * 6.5 + tx + ty) * 2.5 * s;
+                ctx.fillStyle = 'rgba(232, 248, 255, 0.62)';
+                ctx.beginPath();
+                ctx.ellipse(botPt.x, botPt.y + 2 * s, 16 * s + puff, 7 * s, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(186, 230, 253, 0.85)';
+                ctx.lineWidth = 1.6;
+                ctx.beginPath();
+                ctx.ellipse(botPt.x, botPt.y + 3 * s, 21 * s + puff, 9.5 * s, 0, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.restore();
+                return {
+                  minPxX: botPt.x - 24 * s,
+                  minPxY: topPt.y - 6 * s,
+                  maxPxX: botPt.x + 24 * s,
+                  maxPxY: botPt.y + 14 * s,
+                };
+              },
+            });
+          }
+        }
+      }
+    }
+
     // 0. Huge Iconic Country-Matched Tourist Monuments (massive exterior roofs outside; RPG cutaway sanctum inside!)
     for (let i = 0; i < world.monuments.length; i++) {
       const m = world.monuments[i];
       if (Math.hypot(m.x + 0.5 - view.camX, m.y + 0.5 - view.camY) > 30) continue;
-      const gZ = getTileElevationInfo(TileType.MonumentCore, m.x, m.y, getTile).groundZ;
+      const gZ = getTileElevationInfo(TileType.MonumentCore, m.x, m.y, getTile, getBaseElev).groundZ;
       const insideInterior = isPointInsideMonumentInterior(view.playerX, view.playerY, m);
       items.push({
         depth: insideInterior ? m.x + m.y - 0.15 : m.x + m.y + 0.6,
@@ -1223,7 +1422,7 @@ export class IsometricHybridRenderer {
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
       if (Math.hypot(e.x - view.camX, e.y - view.camY) > 19) continue;
-      const gZ = getTileElevationInfo(getTile(e.x, e.y), e.x, e.y, getTile).groundZ;
+      const gZ = getTileElevationInfo(getTile(e.x, e.y), e.x, e.y, getTile, getBaseElev).groundZ;
       const hoverZ =
         e.archetype === 'yurei' || e.archetype === 'tengu' || e.archetype === 'yuki-onna'
           ? 0.25 + Math.sin(view.elapsedSec * 4 + e.id) * 0.1
@@ -1267,7 +1466,7 @@ export class IsometricHybridRenderer {
       const p = projectiles[i];
       if (!p.active) continue;
       if (Math.hypot(p.x - view.camX, p.y - view.camY) > 20) continue;
-      const gZ = getTileElevationInfo(getTile(p.x, p.y), p.x, p.y, getTile).groundZ;
+      const gZ = getTileElevationInfo(getTile(p.x, p.y), p.x, p.y, getTile, getBaseElev).groundZ;
       const airZ = gZ + 0.58;
       items.push({
         depth: p.x + p.y + 0.15,

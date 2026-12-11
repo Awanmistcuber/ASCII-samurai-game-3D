@@ -8,6 +8,7 @@ interface TitleOverlayProps {
   touchControlsActive: boolean;
   isCompactLandscape: boolean;
   onStartNew: () => void;
+  onStartAlpine: () => void;
   onContinue: () => void;
   onOpenSettings: () => void;
 }
@@ -19,6 +20,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   touchControlsActive,
   isCompactLandscape,
   onStartNew,
+  onStartAlpine,
   onContinue,
   onOpenSettings,
 }) => {
@@ -140,11 +142,11 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             isCompactLandscape ? 'text-xs mb-3.5 line-clamp-2' : 'text-sm mb-6 md:mb-8'
           }`}
         >
-          Explore ten realms rendered in dynamic-lit micro-ASCII. Wield Wind, Flame, and Thunder
-          stances, step inside peaceful monuments, and purify the sacred Torii Shrines.
+          Explore eleven realms rendered in dynamic-lit micro-ASCII. Wield Wind, Flame, and Thunder
+          stances, scale snow-cloaked Alpine Peaks, and purify the sacred Torii Shrines.
         </p>
 
-        {/* Primary CTA cluster (<= 3 actions, >= 44px touch targets) */}
+        {/* Primary CTA cluster (>= 44px touch targets) */}
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
           <button
             type="button"
@@ -153,6 +155,15 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             className="min-h-[44px] px-6 py-2.5 bg-[#c84b44] hover:bg-[#dc5850] active:scale-[0.98] text-[#fdf8f0] font-semibold text-sm tracking-wide rounded-sm transition-transform duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5ede0]"
           >
             Start Game
+          </button>
+
+          <button
+            type="button"
+            data-start-alpine="true"
+            onClick={onStartAlpine}
+            className="min-h-[44px] px-5 py-2.5 bg-[#11212e] hover:bg-[#193042] active:scale-[0.98] border border-[#38bdf8] text-[#e0f2fe] font-semibold text-sm tracking-wide rounded-sm transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7dd3fc]"
+          >
+            Alpine Peaks
           </button>
 
           {hasContinue && latestSave && (

@@ -11,7 +11,8 @@ export type RealmId =
   | 'swarna-mandir'
   | 'kailash-dham'
   | 'sunken-armada'
-  | 'takamagahara';
+  | 'takamagahara'
+  | 'himavat-peaks';
 
 export type RealmVisualTheme =
   | 'edo'
@@ -23,7 +24,8 @@ export type RealmVisualTheme =
   | 'india-temple'
   | 'india-divine'
   | 'wreck'
-  | 'celestial';
+  | 'celestial'
+  | 'alpine';
 
 export type SwordId = 'iron' | 'flame' | 'ice' | 'surya' | 'mythic';
 
@@ -38,7 +40,8 @@ export type HiddenQuestId =
   | 'quest-surya-blade'
   | 'quest-kailash-trident'
   | 'quest-armada-heart'
-  | 'quest-celestial-crown';
+  | 'quest-celestial-crown'
+  | 'quest-alpine-fang';
 
 export interface RealmDefinition {
   id: RealmId;
@@ -74,6 +77,7 @@ export const REALM_ORDER: RealmId[] = [
   'kailash-dham',
   'sunken-armada',
   'takamagahara',
+  'himavat-peaks',
 ];
 
 export const REALMS: Record<RealmId, RealmDefinition> = {
@@ -357,6 +361,34 @@ export const REALMS: Record<RealmId, RealmDefinition> = {
     requiredKills: 8,
     realmQuestId: 'quest-celestial-crown',
   },
+  'himavat-peaks': {
+    id: 'himavat-peaks',
+    index: 11,
+    name: 'Himavat Alpine Peaks',
+    subtitle: 'Snow-Capped Steep Mountains, Tall Pines, Glacial Valleys & Waterfalls',
+    regionTag: 'Himalayan India',
+    visualTheme: 'alpine',
+    seedOffset: 11882409,
+    defaultWeather: 'snow',
+    weatherPool: ['snow', 'rain'],
+    defaultTimeOfDay: 0.44,
+    biomeNames: {
+      0: 'Snowy Glacial Valley',
+      1: 'Towering Pine Gorge',
+      2: 'Cascade Waterfall Basin',
+      3: 'Steep Snowswitch Ridges',
+      4: 'Yeti Summit Crags',
+    },
+    skyTopRgb: [14, 26, 52],
+    skyHorizRgb: [146, 184, 218],
+    accentHex: '#bae6fd',
+    portalColorRgb: [186, 230, 253],
+    enemyRoster: ['yeti', 'bigfoot'],
+    difficultyTier: 1.5,
+    requiredShrines: 3,
+    requiredKills: 4,
+    realmQuestId: 'quest-alpine-fang',
+  },
 };
 
 export interface SwordDefinition {
@@ -546,6 +578,14 @@ export const HIDDEN_QUESTS: readonly HiddenQuestDefinition[] = [
     rewardLabel: 'Grand Legend Title',
     clue: 'Ascend Takamagahara Celestial Spire and claim the Immortal Relic.',
   },
+  {
+    id: 'quest-alpine-fang',
+    title: 'Fang of the White Summit',
+    realm: 'himavat-peaks',
+    rewardKind: 'blessing',
+    rewardLabel: '+12 Attack · +35 HP',
+    clue: 'Scale the steep snow ridges of Himavat Alpine Peaks to find the hidden Summit Altar.',
+  },
 ];
 
 export interface PortalPoint {
@@ -600,7 +640,7 @@ export function createInitialArmory(): ArmoryState {
 
 export function createInitialCampaign(): CampaignState {
   return {
-    unlockedRealms: ['sakura-edo'],
+    unlockedRealms: ['sakura-edo', 'himavat-peaks'],
     completedRealms: [],
     realmStats: {},
   };
@@ -748,7 +788,7 @@ export function unlockQuestReward(
   const bonusAttack =
     questId === 'quest-haunted-lantern'
       ? 8
-      : questId === 'quest-kailash-trident'
+      : questId === 'quest-kailash-trident' || questId === 'quest-alpine-fang'
         ? 12
         : questId === 'quest-armada-heart'
           ? 10
@@ -758,9 +798,11 @@ export function unlockQuestReward(
   const bonusMaxHp =
     questId === 'quest-ruins-seal' || questId === 'quest-kailash-trident'
       ? 30
-      : questId === 'quest-celestial-crown'
-        ? 50
-        : 0;
+      : questId === 'quest-alpine-fang'
+        ? 35
+        : questId === 'quest-celestial-crown'
+          ? 50
+          : 0;
   const bonusMaxStamina = questId === 'quest-sea-compass' ? 25 : 0;
 
   return {

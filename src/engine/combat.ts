@@ -482,6 +482,34 @@ export const ENEMY_SPECS: Record<EnemyArchetype, EnemyArchetypeSpec> = {
     windupSec: 0.54,
     dashSpeed: 21.0,
   },
+
+  // Alpine Summit Colossi (Limited, Tough 3-4+ Hit, Relentless Smashing Pursuers)
+  yeti: {
+    name: 'Himalayan Yeti',
+    policy: 'heavy',
+    hp: 195,
+    speed: 5.4,
+    damage: 26,
+    attackRange: 3.1,
+    aggroRange: 36,
+    xp: 120,
+    score: 580,
+    windupSec: 0.62,
+    slamRadius: 3.8,
+  },
+  bigfoot: {
+    name: 'Alpine Bigfoot',
+    policy: 'heavy',
+    hp: 215,
+    speed: 5.1,
+    damage: 29,
+    attackRange: 3.2,
+    aggroRange: 38,
+    xp: 135,
+    score: 640,
+    windupSec: 0.66,
+    slamRadius: 4.0,
+  },
 };
 
 export function createEnemy(
@@ -628,10 +656,19 @@ export function stepEnemyBehavior(
         const slamR = spec.slamRadius ?? 3.3;
         events.slamAoeRadius = slamR;
         if (dist <= slamR && clearSight) events.meleeHitDamage = enemy.attackDamage;
-        enemy.state = 'recover';
-        enemy.stateTimer = 0.78;
-        enemy.attackCooldown = 2.3;
-        enemy.hasAttackToken = false;
+        const isAlpineSmasher = enemy.archetype === 'yeti' || enemy.archetype === 'bigfoot';
+        if (isAlpineSmasher) {
+          // Hold dedicated smashing-down pose for 0.28s so both 3D and 2.5D show the crushing fist impact
+          enemy.state = 'attack';
+          enemy.vx = 0;
+          enemy.vy = 0;
+          enemy.stateTimer = 0.28;
+        } else {
+          enemy.state = 'recover';
+          enemy.stateTimer = 0.78;
+          enemy.attackCooldown = 2.3;
+          enemy.hasAttackToken = false;
+        }
       } else {
         if (dist <= enemy.attackRange + 0.75 && clearSight) {
           events.meleeHitDamage = enemy.attackDamage;
@@ -647,6 +684,16 @@ export function stepEnemyBehavior(
 
   if (enemy.state === 'attack') {
     enemy.stateTimer -= dt;
+    if (policy === 'heavy') {
+      // Yeti & Bigfoot hold their ground-smash impact pose before recovering quickly to keep chasing
+      if (enemy.stateTimer <= 0) {
+        enemy.state = 'recover';
+        enemy.stateTimer = 0.48;
+        enemy.attackCooldown = 1.35;
+        enemy.hasAttackToken = false;
+      }
+      return events;
+    }
     const prevX = enemy.x;
     const prevY = enemy.y;
     const nx = enemy.x + enemy.vx * dt;
@@ -686,7 +733,8 @@ export function stepEnemyBehavior(
     return events;
   }
 
-  if (dist > enemy.aggroRange + 4) {
+  const leashExtra = enemy.archetype === 'yeti' || enemy.archetype === 'bigfoot' ? 24 : 4;
+  if (dist > enemy.aggroRange + leashExtra) {
     enemy.state = 'idle';
     enemy.hasAttackToken = false;
     const hdx = enemy.homeX - enemy.x;

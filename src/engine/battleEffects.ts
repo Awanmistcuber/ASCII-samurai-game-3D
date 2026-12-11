@@ -410,6 +410,38 @@ export const ARCHETYPE_DEATH_STYLES: Record<EnemyArchetype, DeathBurstStyle> = {
     lifeRange: [0.58, 1.22],
     ringRadius: 2.3,
   },
+  yeti: {
+    archetype: 'yeti',
+    pattern: 'ice-shatter',
+    primaryRgb: [232, 246, 255], // Glacial snow-fur burst
+    secondaryRgb: [125, 211, 252], // Ice boulder shards
+    accentRgb: [255, 255, 255], // Avalanche frost flash
+    bloodRgb: [110, 178, 224],
+    glyphs: codes('*#^/\\+X'),
+    particleCount: 54,
+    burstSpeed: 7.2,
+    upwardVel: 4.5,
+    gravity: 6.2,
+    drag: 1.7,
+    lifeRange: [0.6, 1.3],
+    ringRadius: 2.8,
+  },
+  bigfoot: {
+    archetype: 'bigfoot',
+    pattern: 'bone-collapse',
+    primaryRgb: [146, 98, 64], // Shaggy umber-brown fur & timber
+    secondaryRgb: [108, 122, 134], // Shattered alpine boulder dust
+    accentRgb: [232, 244, 255], // Snow kickup debris
+    bloodRgb: [176, 26, 36],
+    glyphs: codes('#@X/\\*='),
+    particleCount: 56,
+    burstSpeed: 7.0,
+    upwardVel: 4.8,
+    gravity: 7.8,
+    drag: 1.5,
+    lifeRange: [0.62, 1.32],
+    ringRadius: 2.9,
+  },
 };
 
 export function getDeathBurstStyle(archetype: EnemyArchetype): DeathBurstStyle {

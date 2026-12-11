@@ -143,6 +143,8 @@ export const BESTIARY_ORDER: BestiaryId[] = [
   'sacred-elephant',
   'king-cobra',
   'sacred-bull',
+  'yeti',
+  'bigfoot',
   'crocodile',
 ];
 
@@ -362,6 +364,28 @@ export const BESTIARY_ENTRIES: Record<BestiaryId, BestiaryEntry> = {
     lore: 'Snow-white temple guardian draped in saffron garlands and bronze bells. Unyielding as granite, it lowers curved horns and charges like an avalanche across sacred flagstone.',
     tactic: 'Sidestep its straight-line bull rush with Dash [Shift/Space], then unleash a full Flame combo into its flank.',
     unlockHint: 'Defeat a Sacred Nandi Bull guarding Indian sanctuaries.',
+  }),
+  yeti: buildArchetypeEntry('yeti', {
+    japaneseTitle: 'Yukiotoko · Himavat Yeti',
+    category: 'beast',
+    categoryLabel: 'Alpine Colossus',
+    threatRank: 'V',
+    accentHex: '#bae6fd',
+    habitat: 'Himavat Alpine Peaks & Snow-Capped Ridges',
+    lore: 'A towering snow-furred apex colossus stalking the steepest Himalayan passes. Rare in number yet terrifyingly relentless, it tracks trespassers across ridges and valleys before slamming twin glacial fists into the snowpack.',
+    tactic: 'Cannot be felled in a single clash—land 4+ strikes or chain Flame + Thunder Overload reactions, and Jump [Space] or Dash [Shift] clear of its seismic double-fist smash.',
+    unlockHint: 'Defeat a Himalayan Yeti in Himavat Alpine Peaks.',
+  }),
+  bigfoot: buildArchetypeEntry('bigfoot', {
+    japaneseTitle: 'Satori · Alpine Bigfoot',
+    category: 'beast',
+    categoryLabel: 'Alpine Colossus',
+    threatRank: 'V',
+    accentHex: '#d97706',
+    habitat: 'Himavat Alpine Peaks, Pine Gorges & Waterfall Valleys',
+    lore: 'An ancient shaggy mountain giant striding silently through towering snow-laden pines and misty waterfall basins. Once alerted, it pursues relentlessly across steep slopes and pulverizes stone with earth-shaking overhead smashes.',
+    tactic: 'Endures heavy punishment with iron poise—parry its smashing impact with Perfect Parry [RMB/K] or leap upward with Sky Plunge [B] to break its guard.',
+    unlockHint: 'Defeat an Alpine Bigfoot in Himavat Alpine Peaks.',
   }),
   crocodile: {
     id: 'crocodile',

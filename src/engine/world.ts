@@ -38,9 +38,12 @@ export interface WorldChunk {
   key: number;
   tiles: Uint8Array; // 256 bytes: TileType
   biomes: Uint8Array; // 256 bytes: BiomeId (low 4 bits) | variant (high 4 bits)
+  elevations: Float32Array; // 256 floats on alpine realms (0 length otherwise) for O(1) height lookups
   lastAccessTick: number;
   lights: LightSource[];
 }
+
+const EMPTY_ELEVATIONS = new Float32Array(0);
 
 const SHRINE_TITLES: readonly string[] = [
   'Torii of First Blossoms',
@@ -48,6 +51,14 @@ const SHRINE_TITLES: readonly string[] = [
   'Sanctuary of the Kamo Bridge',
   'Vermilion Terrace Altar',
   'Caldera Seal of the Oni',
+];
+
+const ALPINE_SHRINE_TITLES: readonly string[] = [
+  'Shrine of the Frozen Cascade',
+  'Pine Gorge Ridge Sanctuary',
+  'Glacier Pass Torii',
+  'Snowstorm Crest Altar',
+  'Himavat Summit Sanctum',
 ];
 
 export function isTileWalkable(tile: TileType): boolean {
@@ -66,6 +77,7 @@ export function isTileWalkable(tile: TileType): boolean {
     case TileType.MonumentCore:
     case TileType.MonumentArch:
     case TileType.MonumentFloor:
+    case TileType.SnowSlope:
       return true;
     default:
       return false;
@@ -88,6 +100,8 @@ export function isTileOpaque(tile: TileType): boolean {
     case TileType.SakuraTree:
     case TileType.Bamboo:
     case TileType.ToriiPillar:
+    case TileType.TallPine:
+    case TileType.Waterfall:
       return true;
     default:
       return false;
@@ -118,6 +132,7 @@ export class ProceduralWorld {
 
   private readonly chunkCache: Map<number, WorldChunk> = new Map();
   private accessTick = 0;
+  private readonly isAlpine: boolean;
   private readonly roadSegments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
   private readonly shrineLookup: Map<number, ShrinePoint> = new Map();
   private readonly chestLookup: Map<number, ChestPoint> = new Map();
@@ -127,6 +142,7 @@ export class ProceduralWorld {
   constructor(seed: number, realmId: RealmId = 'sakura-edo') {
     this.baseSeed = seed >>> 0;
     this.realmId = realmId;
+    this.isAlpine = REALMS[realmId].visualTheme === 'alpine';
     this.seed = ((seed >>> 0) + REALMS[realmId].seedOffset) >>> 0;
     this.spawnX = Math.floor(WORLD_WIDTH * 0.5);
     this.spawnY = Math.floor(WORLD_HEIGHT * 0.5);
@@ -143,22 +159,27 @@ export class ProceduralWorld {
       WORLD_HEIGHT
     );
 
+    const isAlpineRealm = this.isAlpine;
     for (const shrine of this.shrines) {
       this.shrineLookup.set(shrine.y * WORLD_WIDTH + shrine.x, shrine);
-      this.roadSegments.push({
-        x1: this.spawnX,
-        y1: this.spawnY,
-        x2: shrine.x,
-        y2: shrine.y,
-      });
+      if (!isAlpineRealm) {
+        this.roadSegments.push({
+          x1: this.spawnX,
+          y1: this.spawnY,
+          x2: shrine.x,
+          y2: shrine.y,
+        });
+      }
     }
-    for (const mon of this.monuments) {
-      this.roadSegments.push({
-        x1: this.spawnX,
-        y1: this.spawnY,
-        x2: mon.x,
-        y2: mon.y,
-      });
+    if (!isAlpineRealm) {
+      for (const mon of this.monuments) {
+        this.roadSegments.push({
+          x1: this.spawnX,
+          y1: this.spawnY,
+          x2: mon.x,
+          y2: mon.y,
+        });
+      }
     }
     for (const chest of this.chests) {
       this.chestLookup.set(chest.y * WORLD_WIDTH + chest.x, chest);
@@ -170,8 +191,8 @@ export class ProceduralWorld {
       this.relicLookup.set(relic.y * WORLD_WIDTH + relic.x, relic);
     }
 
-    // Pre-warm center chunks around spawn
-    this.ensureChunksAround(this.spawnX, this.spawnY, 2);
+    // Pre-warm immediate local chunks around spawn (compact 3x3 = 9 chunks on Alpine so the whole map is never loaded at once)
+    this.ensureChunksAround(this.spawnX, this.spawnY, isAlpineRealm ? 1 : 2);
   }
 
   private generatePortalLocations(): PortalPoint[] {
@@ -211,6 +232,7 @@ export class ProceduralWorld {
       'quest-kailash-blessing': [this.spawnX - 17, this.spawnY + 14],
       'quest-armada-crown': [this.spawnX + 21, this.spawnY + 13],
       'quest-celestial-oath': [this.spawnX + 15, this.spawnY - 15],
+      'quest-alpine-fang': [this.spawnX + 24, this.spawnY - 22],
     };
     return realmQuests.map((q) => {
       const [rx, ry] = coordsByQuest[q.id] ?? [this.spawnX + 16, this.spawnY - 12];
@@ -252,9 +274,10 @@ export class ProceduralWorld {
       const d = p.dist + jitterD;
       const x = Math.max(18, Math.min(WORLD_WIDTH - 19, Math.round(this.spawnX + Math.cos(a) * d)));
       const y = Math.max(18, Math.min(WORLD_HEIGHT - 19, Math.round(this.spawnY + Math.sin(a) * d)));
+      const titles = REALMS[this.realmId].visualTheme === 'alpine' ? ALPINE_SHRINE_TITLES : SHRINE_TITLES;
       return {
         id: idx,
-        name: SHRINE_TITLES[idx],
+        name: titles[idx],
         biome: p.biome,
         x,
         y,
@@ -342,6 +365,121 @@ export class ProceduralWorld {
     return riverBand < 0.022;
   }
 
+  /**
+   * Computes continuous multi-tiered alpine mountain height (0.0 valley .. 3.72 snow peak)
+   * for Himavat Alpine Peaks. Uses O(1) cached chunk elevations whenever the chunk is loaded.
+   * Returns 0 for all other realms.
+   */
+  public getAlpineElevation(wx: number, wy: number): number {
+    if (!this.isAlpine) return 0;
+
+    const ix = Math.floor(wx);
+    const iy = Math.floor(wy);
+    if (ix >= 0 && iy >= 0 && ix < WORLD_WIDTH && iy < WORLD_HEIGHT) {
+      const chunk = this.chunkCache.get(getChunkKey(ix >> 4, iy >> 4));
+      if (chunk && chunk.elevations.length > 0) {
+        return chunk.elevations[((iy & 15) << 4) | (ix & 15)];
+      }
+    }
+    return this.computeAlpineElevationRaw(ix, iy);
+  }
+
+  /**
+   * O(1) non-loading alpine elevation lookup for fast 3D streaming rays.
+   * Returns null when the chunk is outside the currently streamed local window.
+   */
+  public getAlpineElevationIfLoaded(ix: number, iy: number): number | null {
+    if (!this.isAlpine) return 0;
+    if (ix < 0 || iy < 0 || ix >= WORLD_WIDTH || iy >= WORLD_HEIGHT) return 3.72;
+    const chunk = this.chunkCache.get(getChunkKey(ix >> 4, iy >> 4));
+    if (!chunk || chunk.elevations.length === 0) return null;
+    return chunk.elevations[((iy & 15) << 4) | (ix & 15)];
+  }
+
+  private computeAlpineElevationRaw(ix: number, iy: number): number {
+    // Flatten spawn valley basin so player starts in a scenic glacial clearing surrounded by rising slopes
+    const sdx = ix - this.spawnX;
+    const sdy = iy - this.spawnY;
+    const spawnDist = Math.hypot(sdx, sdy);
+    if (spawnDist <= 7.5) return 0;
+
+    // Flatten monument sanctuaries onto a consistent alpine terrace so walk-in architecture stays level
+    for (let m = 0; m < this.monuments.length; m++) {
+      const mon = this.monuments[m];
+      if (Math.abs(ix - mon.x) <= mon.footprintRadius + 2 && Math.abs(iy - mon.y) <= mon.footprintRadius + 2) {
+        return this.sampleRawAlpineTier(mon.x, mon.y);
+      }
+    }
+
+    // Flatten shrine sanctum pads so Torii plazas sit cleanly on their mountain ridge/valley tier
+    for (let s = 0; s < this.shrines.length; s++) {
+      const sh = this.shrines[s];
+      if (Math.abs(ix - sh.x) <= 5 && Math.abs(iy - sh.y) <= 5) {
+        return this.sampleRawAlpineTier(sh.x, sh.y);
+      }
+    }
+
+    // Dramatic showcase snow mountain ridge just north-east & west of spawn so tall climbable peaks are visible immediately
+    const rawTier = this.sampleRawAlpineTier(ix, iy);
+    // Smooth ramp away from spawn basin (7.5 -> 16 tiles) so spawn valley steps gently into mountain slopes
+    if (spawnDist < 14) {
+      const maxAllowedTier = Math.floor((spawnDist - 6.5) / 2.6);
+      return Math.min(rawTier, Math.max(0, maxAllowedTier) * 0.62);
+    }
+    return rawTier;
+  }
+
+  private sampleRawAlpineTier(ix: number, iy: number): number {
+    // Deep winding glacial valley trenches (carves dramatic valleys between high ridges)
+    const valleyNoise = fbm2D(ix * 0.022, iy * 0.022, this.seed + 419, 3);
+    const valleyRibbon = Math.abs(valleyNoise - 0.5);
+    if (valleyRibbon < 0.052) {
+      return 0; // Deep valley floor
+    }
+
+    // Broad towering mountain massifs + sharper ridge crests
+    const macroMountain = fbm2D(ix * 0.028, iy * 0.028, this.seed + 131, 4);
+    const ridgeNoise = 1 - Math.abs(fbm2D(ix * 0.048, iy * 0.048, this.seed + 733, 3) * 2 - 1);
+    // Valley walls rise smoothly from the valley floor into steep alpine peaks
+    const valleyBlend = Math.min(1, (valleyRibbon - 0.052) / 0.14);
+    const combined = (macroMountain * 0.62 + ridgeNoise * 0.38) * valleyBlend;
+
+    // Quantize into 7 crisp climbable mountain elevation tiers (0.0 -> 3.72, step = 0.62)
+    // Player walk step-up threshold is 0.42..0.46, jump apex is ~1.1+ => Jump is REQUIRED to climb each tier!
+    const tierFloat = Math.max(0, Math.min(6, Math.floor((combined - 0.14) * 9.2)));
+    return Math.round(tierFloat * 62) * 0.01;
+  }
+
+  /**
+   * Returns true if (wx, wy) in Himavat Alpine Peaks is a scenic cascading waterfall cliff face.
+   */
+  public isAlpineWaterfallAt(wx: number, wy: number): boolean {
+    if (!this.isAlpine) return false;
+    const ix = Math.floor(wx);
+    const iy = Math.floor(wy);
+    const sdx = ix - this.spawnX;
+    const sdy = iy - this.spawnY;
+
+    // Guaranteed iconic showcase twin waterfall cliffs right beside the spawn glacial valley!
+    if (sdy === -8 && (sdx === 7 || sdx === 8 || sdx === 9)) return true;
+    if (sdx === 10 && (sdy === -3 || sdy === -2 || sdy === -1)) return true;
+    if (sdx === -10 && (sdy === 5 || sdy === 6)) return true;
+
+    const myElev = this.getAlpineElevation(ix, iy);
+    if (myElev < 1.24) return false;
+
+    // Procedural cliff waterfalls wherever high snow ledges drop steeply into a lower terrace or glacial valley
+    const nElev = this.getAlpineElevation(ix, iy - 1);
+    const sElev = this.getAlpineElevation(ix, iy + 1);
+    const eElev = this.getAlpineElevation(ix + 1, iy);
+    const wElev = this.getAlpineElevation(ix - 1, iy);
+    const minNeighbor = Math.min(nElev, sElev, eElev, wElev);
+    if (myElev - minNeighbor < 0.58) return false;
+
+    const wfNoise = fbm2D(ix * 0.11, iy * 0.11, this.seed + 1907, 2);
+    return wfNoise > 0.66;
+  }
+
   private generateChunk(cx: number, cy: number): WorldChunk {
     const tiles = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
     const biomes = new Uint8Array(CHUNK_SIZE * CHUNK_SIZE);
@@ -354,13 +492,69 @@ export class ProceduralWorld {
     const isRuinsRealm = theme === 'ruins';
     const isHauntedRealm = theme === 'haunted';
     const isIndiaRealm = theme === 'india-temple' || theme === 'india-divine';
+    const isAlpineRealm = this.isAlpine;
+    const elevations = isAlpineRealm ? new Float32Array(CHUNK_SIZE * CHUNK_SIZE) : EMPTY_ELEVATIONS;
+
+    // Precompute 20x20 elevation pad & 18x18 waterfall mask ONCE for alpine chunks (18x faster chunk streaming!)
+    let elevPad: Float32Array | null = null;
+    let wfPad: Uint8Array | null = null;
+    if (isAlpineRealm) {
+      elevPad = new Float32Array(20 * 20);
+      for (let py = 0; py < 20; py++) {
+        const wyP = baseY + py - 2;
+        const rowOff = py * 20;
+        for (let px = 0; px < 20; px++) {
+          elevPad[rowOff + px] = this.computeAlpineElevationRaw(baseX + px - 2, wyP);
+        }
+      }
+      wfPad = new Uint8Array(18 * 18);
+      for (let py = 0; py < 18; py++) {
+        const wyP = baseY + py - 1;
+        const sdy = wyP - this.spawnY;
+        const epRow = (py + 1) * 20;
+        const wfRow = py * 18;
+        for (let px = 0; px < 18; px++) {
+          const wxP = baseX + px - 1;
+          const sdx = wxP - this.spawnX;
+          if (
+            (sdy === -8 && (sdx === 7 || sdx === 8 || sdx === 9)) ||
+            (sdx === 10 && (sdy === -3 || sdy === -2 || sdy === -1)) ||
+            (sdx === -10 && (sdy === 5 || sdy === 6))
+          ) {
+            wfPad[wfRow + px] = 1;
+            continue;
+          }
+          const myE = elevPad[epRow + (px + 1)];
+          if (myE < 1.24) continue;
+          const minN = Math.min(
+            elevPad[epRow - 20 + (px + 1)],
+            elevPad[epRow + 20 + (px + 1)],
+            elevPad[epRow + (px + 2)],
+            elevPad[epRow + px]
+          );
+          if (myE - minN >= 0.58 && fbm2D(wxP * 0.11, wyP * 0.11, this.seed + 1907, 2) > 0.66) {
+            wfPad[wfRow + px] = 1;
+          }
+        }
+      }
+      for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+        const epRow = (ly + 2) * 20 + 2;
+        const outRow = ly * CHUNK_SIZE;
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          elevations[outRow + lx] = elevPad[epRow + lx];
+        }
+      }
+    }
+
     const lanternRgb: [number, number, number] = isHauntedRealm
       ? [116, 238, 212]
-      : isIndiaRealm
-        ? [255, 192, 72]
-        : isSeaRealm
-          ? [124, 212, 248]
-          : [255, 196, 118];
+      : isAlpineRealm
+        ? [168, 224, 255]
+        : isIndiaRealm
+          ? [255, 192, 72]
+          : isSeaRealm
+            ? [124, 212, 248]
+            : [255, 196, 118];
 
     for (let ly = 0; ly < CHUNK_SIZE; ly++) {
       const wy = baseY + ly;
@@ -397,7 +591,7 @@ export class ProceduralWorld {
         // Hidden Quest Ancient Relic Altar (with small open clearing around it)
         const relic = this.relicLookup.get(wy * WORLD_WIDTH + wx);
         if (relic) {
-          tiles[idx] = relic.claimed ? TileType.StoneFloor : TileType.RelicAltar;
+          tiles[idx] = relic.claimed ? (isAlpineRealm ? TileType.SnowSlope : TileType.StoneFloor) : TileType.RelicAltar;
           if (!relic.claimed) {
             lights.push({
               x: wx + 0.5,
@@ -413,10 +607,40 @@ export class ProceduralWorld {
           continue;
         }
 
-        // Guaranteed open Courtyard / Flagship Deck / Temple Mandapa at spawn
+        // Guaranteed open Courtyard / Alpine Glacial Base Camp at spawn
         const sdxSpawn = wx - this.spawnX;
         const sdySpawn = wy - this.spawnY;
         const spawnDist = Math.hypot(sdxSpawn, sdySpawn);
+        if (isAlpineRealm && Math.abs(sdxSpawn) <= 8 && Math.abs(sdySpawn) <= 8) {
+          // Showcase alpine valley clearing: NO walled courtyard or roads — open snow, tall pines, warm campfires, and nearby waterfall plunge pool!
+          if (sdySpawn === -8 && (sdxSpawn === 7 || sdxSpawn === 8)) {
+            tiles[idx] = TileType.Waterfall;
+            lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 9.0, r: 165, g: 230, b: 255, intensity: 0.95, flicker: 0.12 });
+          } else if (
+            (sdySpawn === -7 || sdySpawn === -6) &&
+            sdxSpawn >= 6 &&
+            sdxSpawn <= 8
+          ) {
+            tiles[idx] = TileType.Water;
+          } else if (
+            (sdxSpawn === -4 && sdySpawn === -4) ||
+            (sdxSpawn === 4 && sdySpawn === 4)
+          ) {
+            tiles[idx] = TileType.Brazier;
+            lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 11.5, r: 255, g: 186, b: 104, intensity: 1.2, flicker: 0.18 });
+          } else if (
+            (sdxSpawn === -6 && sdySpawn === -5) ||
+            (sdxSpawn === -7 && sdySpawn === 2) ||
+            (sdxSpawn === 6 && sdySpawn === 6) ||
+            (sdxSpawn === -5 && sdySpawn === 7)
+          ) {
+            tiles[idx] = TileType.TallPine;
+          } else {
+            tiles[idx] = TileType.SnowSlope;
+          }
+          continue;
+        }
+
         if (Math.abs(sdxSpawn) <= 8 && Math.abs(sdySpawn) <= 8) {
           if (
             (Math.abs(sdxSpawn) === 8 || Math.abs(sdySpawn) === 8) &&
@@ -525,7 +749,10 @@ export class ProceduralWorld {
           const mon = this.monuments[m];
           const sample = sampleMonumentCompoundTile(mon, wx, wy);
           if (sample) {
-            tiles[idx] = sample.tile;
+            tiles[idx] =
+              isAlpineRealm && sample.tile === TileType.StoneRoad
+                ? TileType.SnowSlope
+                : sample.tile;
             if (sample.light) {
               lights.push({
                 x: wx + 0.5,
@@ -550,6 +777,69 @@ export class ProceduralWorld {
           tiles[idx] = chest.opened ? TileType.StoneFloor : TileType.Chest;
           if (!chest.opened) {
             lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 6.5, r: 250, g: 215, b: 110, intensity: 0.85, flicker: 0.1 });
+          }
+          continue;
+        }
+
+        // Himavat Alpine Peaks: snow-only steep mountains, glacial valleys, tall pines, waterfalls, & NO roads (undefined paths!)
+        if (isAlpineRealm && wfPad) {
+          const wfIdx = (ly + 1) * 18 + (lx + 1);
+          if (wfPad[wfIdx]) {
+            tiles[idx] = TileType.Waterfall;
+            lights.push({
+              x: wx + 0.5,
+              y: wy + 0.5,
+              radius: 8.5,
+              r: 170,
+              g: 232,
+              b: 255,
+              intensity: 0.9,
+              flicker: 0.14,
+            });
+            continue;
+          }
+
+          const elev = elevations[idx];
+          const nearWaterfall =
+            wfPad[wfIdx - 18] === 1 ||
+            wfPad[wfIdx + 18] === 1 ||
+            wfPad[wfIdx - 1] === 1 ||
+            wfPad[wfIdx + 1] === 1;
+
+          // Glacial river streams & waterfall plunge pools along deep valley floors
+          if (elev <= 0.05) {
+            const valleyStreamNoise = fbm2D(wx * 0.022, wy * 0.022, this.seed + 419, 3);
+            const inStream = Math.abs(valleyStreamNoise - 0.5) < 0.018;
+            if (nearWaterfall || inStream) {
+              tiles[idx] = TileType.Water;
+              continue;
+            }
+          }
+
+          const pineDensity = fbm2D(wx * 0.075, wy * 0.075, this.seed + 317, 2);
+          const rollAlpine = hash2D(wx, wy, this.seed + 823);
+
+          // Tall alpine pine forests thrive in valleys and lower/mid mountain slopes; highest peaks are windswept snow & crags
+          if (elev <= 1.9 && pineDensity > 0.54 && rollAlpine > 0.58) {
+            tiles[idx] = TileType.TallPine;
+          } else if (elev >= 2.48 && pineDensity > 0.78 && rollAlpine > 0.72) {
+            tiles[idx] = TileType.RockWall;
+          } else if (elev <= 0.62 && rollAlpine > 0.992) {
+            // Rare snow-cairn wayfinder lantern buried deep in the wilderness
+            tiles[idx] = TileType.Lantern;
+            lights.push({
+              x: wx + 0.5,
+              y: wy + 0.5,
+              radius: 9.5,
+              r: 176,
+              g: 228,
+              b: 255,
+              intensity: 1.0,
+              flicker: 0.15,
+            });
+          } else {
+            // Pure snow-covered mountain slope / valley floor (no defined stone roads!)
+            tiles[idx] = TileType.SnowSlope;
           }
           continue;
         }
@@ -673,6 +963,7 @@ export class ProceduralWorld {
       key: getChunkKey(cx, cy),
       tiles,
       biomes,
+      elevations,
       lastAccessTick: ++this.accessTick,
       lights,
     };
@@ -733,6 +1024,21 @@ export class ProceduralWorld {
     const cy = iy >> 4;
     const chunk = this.getChunk(cx, cy);
     if (!chunk) return TileType.RockWall;
+    return chunk.tiles[((iy & 15) << 4) | (ix & 15)] as TileType;
+  }
+
+  /**
+   * Non-loading O(1) tile lookup for lazy 3D streaming rays & distant prop scans.
+   * Returns null if the chunk is outside the currently streamed window around the player.
+   */
+  public getTileIfLoaded(wx: number, wy: number): TileType | null {
+    const ix = Math.floor(wx);
+    const iy = Math.floor(wy);
+    if (ix < 0 || iy < 0 || ix >= WORLD_WIDTH || iy >= WORLD_HEIGHT) {
+      return TileType.RockWall;
+    }
+    const chunk = this.chunkCache.get(getChunkKey(ix >> 4, iy >> 4));
+    if (!chunk) return null;
     return chunk.tiles[((iy & 15) << 4) | (ix & 15)] as TileType;
   }
 
@@ -826,7 +1132,8 @@ export class ProceduralWorld {
 
     for (let cy = startCy; cy <= endCy; cy++) {
       for (let cx = startCx; cx <= endCx; cx++) {
-        const chunk = this.getChunk(cx, cy);
+        // Only gather lights from already-loaded chunks so lighting never force-loads distant map regions!
+        const chunk = this.chunkCache.get(getChunkKey(cx, cy));
         if (!chunk) continue;
         for (let i = 0; i < chunk.lights.length; i++) {
           const l = chunk.lights[i];
@@ -1044,6 +1351,21 @@ export class ProceduralWorld {
 
           const roadDist = this.distanceToRoad(wx, wy);
           const visualTheme = REALMS[this.realmId].visualTheme;
+          if (visualTheme === 'alpine') {
+            const elev = this.getAlpineElevation(wx, wy);
+            if (elev <= 0.05) {
+              const vs = fbm2D(wx * 0.022, wy * 0.022, this.seed + 419, 3);
+              terrain[rowOff + col] =
+                Math.abs(vs - 0.5) < 0.022 ? AtlasTerrain.Water : AtlasTerrain.RiverGrass;
+            } else if (elev >= 2.45) {
+              terrain[rowOff + col] = AtlasTerrain.MountainRim;
+            } else {
+              const pineD = fbm2D(wx * 0.075, wy * 0.075, this.seed + 317, 2);
+              terrain[rowOff + col] =
+                pineD > 0.62 ? AtlasTerrain.BambooGrove : AtlasTerrain.SakuraGrass;
+            }
+            continue;
+          }
           if (visualTheme === 'sea' || visualTheme === 'wreck') {
             if (roadDist < 2.4) {
               terrain[rowOff + col] = AtlasTerrain.Bridge;
