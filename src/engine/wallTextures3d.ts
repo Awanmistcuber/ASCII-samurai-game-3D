@@ -546,6 +546,37 @@ export function sampleThemedWallTexture(
       bold: snowLedge ? 1 : 0,
     };
   }
+  if (theme === 'canyon') {
+    // Stratified Bryce/Grand Canyon terracotta, crimson, ochre, and cream-peach sandstone cliffs
+    const band = Math.floor((v * 9.5 + Math.sin(u * 8.0) * 0.45)) % 4;
+    const sunlitCap = v < 0.14 + Math.sin(u * 10) * 0.03;
+    if (sunlitCap) {
+      return {
+        ch: 61, // '=' sunlit rim cap
+        r: 252 * shade,
+        g: 178 * shade,
+        b: 112 * shade,
+        bgR: 162 * shade,
+        bgG: 86 * shade,
+        bgB: 48 * shade,
+        bold: 1,
+      };
+    }
+    const rBand = band === 0 ? 228 : band === 1 ? 186 : band === 2 ? 238 : 154;
+    const gBand = band === 0 ? 114 : band === 1 ? 74 : band === 2 ? 156 : 58;
+    const bBand = band === 0 ? 64 : band === 1 ? 52 : band === 2 ? 96 : 48;
+    const flute = Math.sin(u * 26.0) > 0.35;
+    return {
+      ch: flute ? 124 : strata > 0.25 ? 61 : 35, // '|' '=' '#'
+      r: rBand * shade,
+      g: gBand * shade,
+      b: bBand * shade,
+      bgR: rBand * 0.46 * shade,
+      bgG: gBand * 0.44 * shade,
+      bgB: bBand * 0.46 * shade,
+      bold: band === 2 || flute ? 1 : 0,
+    };
+  }
   if (theme === 'frost') {
     const ridge = strata > 0.25;
     return {

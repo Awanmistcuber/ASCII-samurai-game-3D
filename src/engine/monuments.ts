@@ -72,7 +72,7 @@ export interface MonumentSurfaceSample {
 // Primary monuments sit at (-2, -48) and secondary monuments at (-66, +6)
 // relative to spawn (128, 128), placing every huge 23x23..27x27 sanctuary
 // well away from the spawn courtyard, all 5 temple shrines, portals, and relic altars.
-export const MONUMENT_CATALOG: Record<RealmId, [MonumentSpec, MonumentSpec]> = {
+export const MONUMENT_CATALOG: Record<RealmId, readonly MonumentSpec[]> = {
   'sakura-edo': [
     {
       id: 'mon-himeji-castle',
@@ -535,6 +535,7 @@ export const MONUMENT_CATALOG: Record<RealmId, [MonumentSpec, MonumentSpec]> = {
       widthScale3D: 4.0,
     },
   ],
+  'red-canyon': [],
 };
 
 export function createRealmMonuments(

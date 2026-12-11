@@ -220,7 +220,15 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                     </div>
 
                     <div className="text-[10px] font-terminal text-[#9d907e] leading-snug truncate">
-                      <span className="text-[#c8baa6]">Foes:</span> {foePreview}
+                      {r.enemyRoster.length > 0 ? (
+                        <>
+                          <span className="text-[#c8baa6]">Foes:</span> {foePreview}
+                        </>
+                      ) : (
+                        <>
+                          <span className="text-[#fb923c]">Wildlife:</span> Rare Cougar · Giant Condor · Canyon Bat (Peaceful)
+                        </>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[10px] font-terminal pt-1 border-t border-[#26201e]">
@@ -230,11 +238,15 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                       >
                         {isDone
                           ? 'MASTERED'
-                          : isCurrent
-                            ? `Trial: ${shrinesAttuned}/${r.requiredShrines} Shrines · ${realmKills}/${r.requiredKills} Foes`
-                            : isUnlocked
-                              ? `Trial: ${r.requiredShrines} Shrine(s) & ${r.requiredKills} Foes`
-                              : `Unlock: Master Realm ${r.index - 1}`}
+                          : r.enemyRoster.length === 0
+                            ? isCurrent
+                              ? `Exploration: ${shrinesAttuned}/${r.requiredShrines} Checkpoints`
+                              : `Exploration: ${r.requiredShrines} Checkpoints`
+                            : isCurrent
+                              ? `Trial: ${shrinesAttuned}/${r.requiredShrines} Shrines · ${realmKills}/${r.requiredKills} Foes`
+                              : isUnlocked
+                                ? `Trial: ${r.requiredShrines} Shrine(s) & ${r.requiredKills} Foes`
+                                : `Unlock: Master Realm ${r.index - 1}`}
                       </span>
                       <span className="text-[#7f7364] shrink-0">Tier {r.difficultyTier.toFixed(1)}</span>
                     </div>

@@ -40,8 +40,12 @@ import {
 import {
   ATLAS_SIZE,
   AtlasTerrain,
+  CANYON_ABYSS_Z,
+  CANYON_RIM_Z,
+  CANYON_STEP_Z,
   MAX_CACHED_CHUNKS,
   ProceduralWorld,
+  RED_CANYON_VALLEYS,
   TOTAL_WORLD_TILES,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -144,6 +148,7 @@ import {
   stepAmbientCrossfade,
 } from './ambientAudio';
 import { DEFAULT_SETTINGS, EnemyArchetype, SaveGameData, TileType } from './types';
+import { createCanyonWildlife, sample3DWildlifeCell } from './wildlife';
 
 function createMemoryStore(): KeyValueStore {
   const map = new Map<string, string>();
@@ -493,6 +498,14 @@ test('multi-realm maps spawn 2 dimensional portals, hidden relic altars, togglea
   for (const realmId of REALM_ORDER) {
     const w = new ProceduralWorld(20260417, realmId);
     assert.equal(w.realmId, realmId);
+    if (realmId === 'red-canyon') {
+      // Red Canyon has no special places/relics and keeps a single quiet return portal + 7 checkpoints
+      assert.equal(w.portals.length, 1, 'red-canyon must expose 1 quiet return portal');
+      assert.equal(w.relicAltars.length, 0, 'red-canyon must have 0 relic altars / special places');
+      assert.equal(w.monuments.length, 0, 'red-canyon must have 0 monuments / special places');
+      assert.ok(w.shrines.length >= 6, 'red-canyon must include canyon checkpoints');
+      continue;
+    }
     assert.equal(w.portals.length, 2, `${realmId} must expose 2 portals to the other realms`);
     for (const p of w.portals) {
       assert.notEqual(p.targetRealm, realmId);
@@ -536,8 +549,8 @@ test('multi-realm maps spawn 2 dimensional portals, hidden relic altars, togglea
   assert.equal(applyShieldMitigation(40, armory).finalDamage, 40);
 });
 
-test('11-realm campaign unlocks sequentially upon completing map shrines and quests/kills, with Surya blade & save persistence', () => {
-  assert.equal(REALM_ORDER.length, 11, 'campaign must include 11 distinct realms including Himavat Alpine Peaks');
+test('12-realm campaign unlocks sequentially upon completing map shrines and quests/kills, with Surya blade & save persistence', () => {
+  assert.equal(REALM_ORDER.length, 12, 'campaign must include 12 distinct realms including Himavat Alpine Peaks & Red Canyon Abyss');
   assert.equal(SWORD_ORDER.length, 5, 'arsenal must include 5 toggleable swords including Surya');
   assert.equal(HIDDEN_QUESTS.length, 12, 'all 12 realm hidden quests must be defined');
 
@@ -548,16 +561,19 @@ test('11-realm campaign unlocks sequentially upon completing map shrines and que
   assert.equal(REALMS['swarna-mandir'].visualTheme, 'india-temple');
   assert.equal(REALMS['kailash-dham'].visualTheme, 'india-divine');
   assert.equal(REALMS['himavat-peaks'].visualTheme, 'alpine');
+  assert.equal(REALMS['red-canyon'].visualTheme, 'canyon');
   assert.equal(getNextRealmId('sakura-edo'), 'frost-peaks');
   assert.equal(getPrevRealmId('sakura-edo'), null);
   assert.equal(getNextRealmId('takamagahara'), 'himavat-peaks');
-  assert.equal(getNextRealmId('himavat-peaks'), null);
+  assert.equal(getNextRealmId('himavat-peaks'), 'red-canyon');
+  assert.equal(getNextRealmId('red-canyon'), null);
 
   const campaign = createInitialCampaign();
   const armory = createInitialArmory();
 
   assert.equal(isRealmUnlocked(campaign, 'sakura-edo'), true);
   assert.equal(isRealmUnlocked(campaign, 'himavat-peaks'), true);
+  assert.equal(isRealmUnlocked(campaign, 'red-canyon'), true);
   assert.equal(isRealmUnlocked(campaign, 'frost-peaks'), false);
   assert.equal(isRealmUnlocked(campaign, 'swarna-mandir'), false);
 
@@ -568,7 +584,7 @@ test('11-realm campaign unlocks sequentially upon completing map shrines and que
   assert.equal(isRealmUnlocked(campaign, 'frost-peaks'), false);
 
   // Meeting required shrines + claiming the realm quest completes Realm 1 & unlocks Realm 2
-  unlockQuestReward(armory, REALMS['sakura-edo'].realmQuestId);
+  unlockQuestReward(armory, REALMS['sakura-edo'].realmQuestId!);
   const completed1 = evaluateRealmCompletion(campaign, armory, 'sakura-edo', 2, 0);
   assert.equal(completed1.newlyCompleted, true);
   assert.equal(completed1.unlockedNextRealm, 'frost-peaks');
@@ -629,7 +645,7 @@ test('11-realm campaign unlocks sequentially upon completing map shrines and que
   assert.ok(parsed);
   assert.equal(parsed.world.realmId, 'swarna-mandir');
   assert.equal(parsed.armory?.equippedSword, 'surya');
-  assert.deepEqual(parsed.campaign?.unlockedRealms, ['sakura-edo', 'himavat-peaks', 'frost-peaks', 'haunted-village']);
+  assert.deepEqual(parsed.campaign?.unlockedRealms, ['sakura-edo', 'himavat-peaks', 'red-canyon', 'frost-peaks', 'haunted-village']);
   assert.deepEqual(parsed.campaign?.completedRealms, ['sakura-edo', 'frost-peaks']);
 });
 
@@ -1188,10 +1204,16 @@ test('all 20 enemy archetypes have distinct look-and-color matched burst particl
   assert.equal(getDeathBurstStyle('sacred-elephant').pattern, 'divine-radiance');
 });
 
-test('all 11 realms include huge country-matched iconic tourist monuments with walkable explorable compounds', () => {
-  assert.equal(REALM_ORDER.length, 11);
+test('all 11 monument realms include huge country-matched iconic tourist monuments while Red Canyon remains monument-free', () => {
+  assert.equal(REALM_ORDER.length, 12);
 
   for (const realmId of REALM_ORDER) {
+    if (realmId === 'red-canyon') {
+      assert.equal(MONUMENT_CATALOG['red-canyon'].length, 0, 'red-canyon must have zero special monuments');
+      const cw = new ProceduralWorld(77777, 'red-canyon');
+      assert.equal(cw.monuments.length, 0);
+      continue;
+    }
     const expectedCountry = getRealmCountry(realmId);
     const specs = MONUMENT_CATALOG[realmId];
     assert.equal(specs.length, 2, `${realmId} must have 2 iconic tourist monuments`);
@@ -1888,6 +1910,173 @@ test('3D Alpine mode streams only local 3x3 chunks lazily, renders fast, and dra
     `3D Alpine renderer must draw crisp '=' overhanging snow cornice lips on rising ledges (got ${corniceLipCells})`
   );
 });
+
+test('Red Canyon Abyss has deep lethal valleys, crimson bridges, 5 varied 15-21 jump climbable valleys, 0 enemies/special places, checkpoints, rare passive wildlife, and lazy 3x3 chunk streaming', () => {
+  const realm = REALMS['red-canyon'];
+  assert.equal(realm.visualTheme, 'canyon');
+  assert.equal(realm.enemyRoster.length, 0, 'Red Canyon must have ZERO enemies');
+  assert.equal(realm.requiredKills, 0, 'Red Canyon must require ZERO kills');
+
+  const world = new ProceduralWorld(88888, 'red-canyon');
+  const initialChunks = world.getLoadedChunkCount();
+  assert.ok(
+    initialChunks <= 9,
+    `Red Canyon must stream only the local 3x3 chunk neighborhood on spawn (got ${initialChunks} chunks)`
+  );
+  assert.equal(world.monuments.length, 0, 'Red Canyon must have ZERO special monuments');
+  assert.equal(world.relicAltars.length, 0, 'Red Canyon must have ZERO relic altars');
+  assert.equal(world.chests.length, 0, 'Red Canyon must have ZERO chests');
+  assert.ok(world.shrines.length >= 6, `Red Canyon must place expedition checkpoints (got ${world.shrines.length})`);
+
+  // Verify deep lethal gorge + Crimson Suspension Bridge right east of spawn
+  let abyssTiles = 0;
+  let bridgeOverAbyssTiles = 0;
+  for (let y = 122; y <= 134; y++) {
+    for (let x = 132; x <= 156; x++) {
+      const t = world.getTile(x, y);
+      const z = world.getTerrainElevation(x, y);
+      if (t === TileType.CanyonAbyss) {
+        abyssTiles++;
+        assert.ok(
+          CANYON_RIM_Z - z >= 15.0,
+          `CanyonAbyss must plunge >= 15 units below rim (got drop ${(CANYON_RIM_Z - z).toFixed(2)})`
+        );
+      } else if (t === TileType.Bridge) {
+        bridgeOverAbyssTiles++;
+        assert.ok(
+          Math.abs(z - CANYON_RIM_Z) < 0.05,
+          `Crimson suspension bridge must sit at rim height ${CANYON_RIM_Z} (got ${z})`
+        );
+      }
+    }
+  }
+  assert.ok(abyssTiles >= 40, `Expected deep lethal abyss gorge near spawn (got ${abyssTiles} tiles)`);
+  assert.ok(bridgeOverAbyssTiles >= 25, `Expected crimson suspension bridge spanning the gorge (got ${bridgeOverAbyssTiles} tiles)`);
+
+  // Verify all 5 explorable climbable valleys require 15-21 varied jumps and ascend smoothly
+  assert.equal(RED_CANYON_VALLEYS.length, 5);
+  const jumpCounts = new Set<number>();
+  for (const valley of RED_CANYON_VALLEYS) {
+    assert.ok(
+      valley.jumps >= 15 && valley.jumps <= 22,
+      `${valley.name} must require 15-22 jumps (got ${valley.jumps})`
+    );
+    jumpCounts.add(valley.jumps);
+    const floorZ = world.getTerrainElevation(valley.cx, valley.cy);
+    const expectedFloorZ = CANYON_RIM_Z - valley.jumps * CANYON_STEP_Z;
+    assert.ok(
+      Math.abs(floorZ - expectedFloorZ) <= 0.65,
+      `${valley.name} floor elevation ${floorZ.toFixed(2)} must reflect ${valley.jumps} jumps below rim (expected ~${expectedFloorZ.toFixed(2)})`
+    );
+    // Check adjacent radial steps from valley center to rim never exceed jumpable step height (<= 0.65)
+    let maxStep = 0;
+    let prevZ = floorZ;
+    for (let r = 1; r <= valley.radius + 1; r++) {
+      const nextZ = world.getTerrainElevation(valley.cx + r, valley.cy);
+      maxStep = Math.max(maxStep, Math.abs(nextZ - prevZ));
+      prevZ = nextZ;
+    }
+    assert.ok(
+      maxStep <= 0.65,
+      `${valley.name} radial climb steps must stay cleanly jumpable (<= 0.65, got ${maxStep.toFixed(2)})`
+    );
+  }
+  assert.equal(jumpCounts.size, 5, 'Every explorable Red Canyon valley must vary its jump count');
+
+  // Verify strictly limited, rare, non-attacking wildlife (wild-cat, giant-bird, canyon-bat)
+  const wildlife = createCanyonWildlife((x, y) => world.getTerrainElevation(x, y));
+  assert.ok(wildlife.length >= 3 && wildlife.length <= 5, `Wildlife must be strictly limited & rare (got ${wildlife.length})`);
+  const kinds = new Set(wildlife.map((w) => w.kind));
+  assert.equal(kinds.has('wild-cat'), true);
+  assert.equal(kinds.has('giant-bird'), true);
+  assert.equal(kinds.has('canyon-bat'), true);
+  for (const kind of ['wild-cat', 'giant-bird', 'canyon-bat'] as const) {
+    let drawnCells = 0;
+    for (let u = 0.05; u <= 0.95; u += 0.08) {
+      for (let v = 0.05; v <= 0.95; v += 0.08) {
+        if (sample3DWildlifeCell(kind, u, v, 1.5, 0.8)) drawnCells++;
+      }
+    }
+    assert.ok(drawnCells >= 12, `${kind} 3D ASCII silhouette must produce crisp visible cells (got ${drawnCells})`);
+  }
+
+  // Verify fast 3D rendering on Red Canyon without loading distant chunks
+  const freshWorld = new ProceduralWorld(88888, 'red-canyon');
+  const startChunkCount = freshWorld.getLoadedChunkCount();
+  const terminal = new AsciiTerminalBuffer();
+  terminal.resizeForViewport(960, 540, 'large');
+  const renderer = new WolfensteinAsciiRenderer();
+  const emptyU8 = new Uint8Array(1);
+  const emptyF32 = new Float32Array(1);
+  const t0 = performance.now();
+  renderer.render(
+    terminal,
+    freshWorld,
+    {
+      camX: freshWorld.spawnX + 0.5,
+      camY: freshWorld.spawnY + 0.5,
+      camAngle: 0,
+      headBobOffset: 0,
+      timeOfDay: 0.64,
+      elapsedSec: 1.0,
+      stance: 'kaze',
+      slashProgress: 0,
+      slashComboStep: 0,
+      skillFlash: 0,
+      burstFlash: 0,
+      playerHitFlash: 0,
+      showKatana: false,
+      lightingFast: false,
+      inWater: false,
+      crocLeapOverlayProgress: 0,
+      weather: 'clear',
+      weatherIntensity: 0,
+      lightningFlash: 0,
+      season: 'summer',
+      snowBuildup: 0,
+      sakuraProximity: 0,
+      equippedSword: 'iron',
+      shieldActive: false,
+      shieldBlockFlash: 0,
+      portalWarpFlash: 0,
+      hitSparkTimer: 0,
+      parryActive: false,
+      parryFlash: 0,
+      riposteReady: false,
+      cycloneFlash: 0,
+      plungeFlash: 0,
+      verticalLiftOffset: 0,
+      playerElevationZ: CANYON_RIM_Z,
+      unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon'],
+    },
+    [],
+    [],
+    [],
+    emptyU8,
+    emptyF32,
+    emptyF32,
+    emptyF32,
+    emptyF32,
+    emptyU8,
+    emptyU8,
+    emptyU8,
+    emptyU8,
+    0,
+    [],
+    emptyF32,
+    undefined,
+    undefined,
+    wildlife
+  );
+  const renderMs = performance.now() - t0;
+  assert.equal(
+    freshWorld.getLoadedChunkCount(),
+    startChunkCount,
+    '3D Red Canyon rendering must NOT trigger distant chunk generation outside 3x3 neighborhood'
+  );
+  assert.ok(renderMs < 60, `3D Red Canyon frame render must stay fast (took ${renderMs.toFixed(1)}ms)`);
+});
+
 
 
 

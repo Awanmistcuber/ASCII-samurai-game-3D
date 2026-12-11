@@ -61,6 +61,80 @@ const ALPINE_SHRINE_TITLES: readonly string[] = [
   'Himavat Summit Sanctum',
 ];
 
+export const CANYON_RIM_Z = 12.6;
+export const CANYON_STEP_Z = 0.6;
+export const CANYON_ABYSS_Z = -3.6;
+
+export interface ClimbableValleySpec {
+  id: string;
+  name: string;
+  cx: number;
+  cy: number;
+  radius: number;
+  jumps: number;
+  pattern: 'switchback' | 'spiral' | 'pillars' | 'amphitheater' | 'arch-terrace';
+  floorZ: number;
+  rimZ: number;
+}
+
+export const RED_CANYON_VALLEYS: readonly ClimbableValleySpec[] = [
+  {
+    id: 'valley-switchback',
+    name: 'Bryce Switchback Gorge',
+    cx: 96,
+    cy: 128,
+    radius: 22,
+    jumps: 15,
+    pattern: 'switchback',
+    floorZ: Math.round((CANYON_RIM_Z - 15 * CANYON_STEP_Z) * 100) / 100,
+    rimZ: CANYON_RIM_Z,
+  },
+  {
+    id: 'valley-spiral',
+    name: 'Hoodoo Spiral Chasm',
+    cx: 184,
+    cy: 128,
+    radius: 24,
+    jumps: 17,
+    pattern: 'spiral',
+    floorZ: Math.round((CANYON_RIM_Z - 17 * CANYON_STEP_Z) * 100) / 100,
+    rimZ: CANYON_RIM_Z,
+  },
+  {
+    id: 'valley-pillars',
+    name: 'Mesa Pillar Canyon',
+    cx: 92,
+    cy: 56,
+    radius: 26,
+    jumps: 19,
+    pattern: 'pillars',
+    floorZ: Math.round((CANYON_RIM_Z - 19 * CANYON_STEP_Z) * 100) / 100,
+    rimZ: CANYON_RIM_Z,
+  },
+  {
+    id: 'valley-amphitheater',
+    name: 'Grand Crimson Amphitheater',
+    cx: 186,
+    cy: 56,
+    radius: 28,
+    jumps: 21,
+    pattern: 'amphitheater',
+    floorZ: Math.round((CANYON_RIM_Z - 21 * CANYON_STEP_Z) * 100) / 100,
+    rimZ: CANYON_RIM_Z,
+  },
+  {
+    id: 'valley-arch',
+    name: 'Rainbow Arch Basin',
+    cx: 96,
+    cy: 198,
+    radius: 23,
+    jumps: 16,
+    pattern: 'arch-terrace',
+    floorZ: Math.round((CANYON_RIM_Z - 16 * CANYON_STEP_Z) * 100) / 100,
+    rimZ: CANYON_RIM_Z,
+  },
+];
+
 export function isTileWalkable(tile: TileType): boolean {
   switch (tile) {
     case TileType.Grass:
@@ -78,6 +152,8 @@ export function isTileWalkable(tile: TileType): boolean {
     case TileType.MonumentArch:
     case TileType.MonumentFloor:
     case TileType.SnowSlope:
+    case TileType.RedRockSlope:
+    case TileType.CanyonCheckpoint:
       return true;
     default:
       return false;
@@ -86,10 +162,10 @@ export function isTileWalkable(tile: TileType): boolean {
 
 /**
  * Players can wade directly across rivers (at great peril from crocodiles)
- * to reach bridgeless regions such as the south-east shore.
+ * or step off canyon ledges into bottomless red-rock abysses.
  */
 export function isTilePlayerTraversable(tile: TileType): boolean {
-  return tile === TileType.Water || isTileWalkable(tile);
+  return tile === TileType.Water || tile === TileType.CanyonAbyss || isTileWalkable(tile);
 }
 
 export function isTileOpaque(tile: TileType): boolean {
@@ -102,6 +178,7 @@ export function isTileOpaque(tile: TileType): boolean {
     case TileType.ToriiPillar:
     case TileType.TallPine:
     case TileType.Waterfall:
+    case TileType.RedHoodoo:
       return true;
     default:
       return false;
@@ -128,11 +205,13 @@ export class ProceduralWorld {
   public readonly portals: PortalPoint[];
   public readonly relicAltars: RelicAltarPoint[];
   public readonly monuments: MonumentPoint[];
+  public readonly canyonValleys: readonly ClimbableValleySpec[];
   public readonly exploredChunks: Set<number> = new Set();
 
   private readonly chunkCache: Map<number, WorldChunk> = new Map();
   private accessTick = 0;
   private readonly isAlpine: boolean;
+  private readonly isCanyon: boolean;
   private readonly roadSegments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
   private readonly shrineLookup: Map<number, ShrinePoint> = new Map();
   private readonly chestLookup: Map<number, ChestPoint> = new Map();
@@ -142,7 +221,10 @@ export class ProceduralWorld {
   constructor(seed: number, realmId: RealmId = 'sakura-edo') {
     this.baseSeed = seed >>> 0;
     this.realmId = realmId;
-    this.isAlpine = REALMS[realmId].visualTheme === 'alpine';
+    const theme = REALMS[realmId].visualTheme;
+    this.isAlpine = theme === 'alpine';
+    this.isCanyon = theme === 'canyon';
+    this.canyonValleys = this.isCanyon ? RED_CANYON_VALLEYS : [];
     this.seed = ((seed >>> 0) + REALMS[realmId].seedOffset) >>> 0;
     this.spawnX = Math.floor(WORLD_WIDTH * 0.5);
     this.spawnY = Math.floor(WORLD_HEIGHT * 0.5);
@@ -159,10 +241,10 @@ export class ProceduralWorld {
       WORLD_HEIGHT
     );
 
-    const isAlpineRealm = this.isAlpine;
+    const skipRoads = this.isAlpine || this.isCanyon;
     for (const shrine of this.shrines) {
       this.shrineLookup.set(shrine.y * WORLD_WIDTH + shrine.x, shrine);
-      if (!isAlpineRealm) {
+      if (!skipRoads) {
         this.roadSegments.push({
           x1: this.spawnX,
           y1: this.spawnY,
@@ -171,7 +253,7 @@ export class ProceduralWorld {
         });
       }
     }
-    if (!isAlpineRealm) {
+    if (!skipRoads) {
       for (const mon of this.monuments) {
         this.roadSegments.push({
           x1: this.spawnX,
@@ -191,11 +273,25 @@ export class ProceduralWorld {
       this.relicLookup.set(relic.y * WORLD_WIDTH + relic.x, relic);
     }
 
-    // Pre-warm immediate local chunks around spawn (compact 3x3 = 9 chunks on Alpine so the whole map is never loaded at once)
-    this.ensureChunksAround(this.spawnX, this.spawnY, isAlpineRealm ? 1 : 2);
+    // Pre-warm immediate local chunks around spawn (compact 3x3 = 9 chunks on heightfield realms)
+    this.ensureChunksAround(this.spawnX, this.spawnY, skipRoads ? 1 : 2);
   }
 
   private generatePortalLocations(): PortalPoint[] {
+    if (this.isCanyon) {
+      // Single quiet return portal behind the spawn overlook so it doesn't clutter the canyon
+      const def = REALMS['sakura-edo'];
+      return [
+        {
+          id: 'portal-red-canyon-to-sakura-edo',
+          name: `Return Portal · ${def.name}`,
+          x: this.spawnX - 5,
+          y: this.spawnY,
+          targetRealm: 'sakura-edo',
+          colorRgb: def.portalColorRgb,
+        },
+      ];
+    }
     const nextRealm = getNextRealmId(this.realmId) ?? 'sakura-edo';
     const prevRealm = getPrevRealmId(this.realmId) ?? 'swarna-mandir';
     const targets: RealmId[] =
@@ -256,6 +352,20 @@ export class ProceduralWorld {
   }
 
   private generateShrineLocations(): ShrinePoint[] {
+    if (this.isCanyon) {
+      // 7 Canyon Checkpoints placed at the Rim Overlook, across the Crimson Gorge Bridge,
+      // and at the hearts of all 5 deep climbable red-sandstone valleys!
+      return [
+        { id: 0, name: 'Rim Overlook Checkpoint', biome: 0, x: this.spawnX + 4, y: this.spawnY, attuned: false },
+        { id: 1, name: 'Crimson Bridgehead Checkpoint', biome: 2, x: this.spawnX + 26, y: this.spawnY, attuned: false },
+        { id: 2, name: 'Switchback Gorge Floor (15 Jumps)', biome: 3, x: 96, y: 128, attuned: false },
+        { id: 3, name: 'Hoodoo Spiral Basin (17 Jumps)', biome: 1, x: 184, y: 128, attuned: false },
+        { id: 4, name: 'Mesa Pillar Canyon (19 Jumps)', biome: 1, x: 92, y: 56, attuned: false },
+        { id: 5, name: 'Grand Amphitheater (21 Jumps)', biome: 4, x: 186, y: 56, attuned: false },
+        { id: 6, name: 'Rainbow Arch Basin (16 Jumps)', biome: 4, x: 96, y: 198, attuned: false },
+      ];
+    }
+
     // Place 5 shrines in balanced cardinal/biome quadrants around the 256x256 world:
     // 1st shrine is close enough (~22 tiles east-northeast) for early discovery,
     // remaining 4 span the vast outer biomes.
@@ -287,6 +397,7 @@ export class ProceduralWorld {
   }
 
   private generateChestLocations(): ChestPoint[] {
+    if (this.isCanyon) return [];
     const chests: ChestPoint[] = [];
     for (let i = 0; i < 24; i++) {
       const angle = (i / 24) * Math.PI * 2 + hash2D(i, 71, this.seed) * 0.25;
@@ -365,14 +476,16 @@ export class ProceduralWorld {
     return riverBand < 0.022;
   }
 
-  /**
-   * Computes continuous multi-tiered alpine mountain height (0.0 valley .. 3.72 snow peak)
-   * for Himavat Alpine Peaks. Uses O(1) cached chunk elevations whenever the chunk is loaded.
-   * Returns 0 for all other realms.
-   */
-  public getAlpineElevation(wx: number, wy: number): number {
-    if (!this.isAlpine) return 0;
+  public isHeightfieldRealm(): boolean {
+    return this.isAlpine || this.isCanyon;
+  }
 
+  /**
+   * Unified O(1) terrain elevation getter for both Alpine Peaks and Red Canyon Abyss.
+   * Returns 0 for flat realms.
+   */
+  public getTerrainElevation(wx: number, wy: number): number {
+    if (!this.isAlpine && !this.isCanyon) return 0;
     const ix = Math.floor(wx);
     const iy = Math.floor(wy);
     if (ix >= 0 && iy >= 0 && ix < WORLD_WIDTH && iy < WORLD_HEIGHT) {
@@ -381,7 +494,32 @@ export class ProceduralWorld {
         return chunk.elevations[((iy & 15) << 4) | (ix & 15)];
       }
     }
-    return this.computeAlpineElevationRaw(ix, iy);
+    return this.isAlpine
+      ? this.computeAlpineElevationRaw(ix, iy)
+      : this.computeCanyonElevationRaw(ix, iy);
+  }
+
+  /**
+   * O(1) non-loading terrain elevation lookup for fast 3D streaming rays.
+   */
+  public getTerrainElevationIfLoaded(ix: number, iy: number): number | null {
+    if (!this.isAlpine && !this.isCanyon) return 0;
+    if (ix < 0 || iy < 0 || ix >= WORLD_WIDTH || iy >= WORLD_HEIGHT) {
+      return this.isCanyon ? CANYON_RIM_Z : 3.72;
+    }
+    const chunk = this.chunkCache.get(getChunkKey(ix >> 4, iy >> 4));
+    if (!chunk || chunk.elevations.length === 0) return null;
+    return chunk.elevations[((iy & 15) << 4) | (ix & 15)];
+  }
+
+  /**
+   * Computes continuous multi-tiered alpine mountain height (0.0 valley .. 3.72 snow peak)
+   * for Himavat Alpine Peaks. Uses O(1) cached chunk elevations whenever the chunk is loaded.
+   * Returns 0 for all other realms.
+   */
+  public getAlpineElevation(wx: number, wy: number): number {
+    if (!this.isAlpine) return 0;
+    return this.getTerrainElevation(wx, wy);
   }
 
   /**
@@ -390,10 +528,146 @@ export class ProceduralWorld {
    */
   public getAlpineElevationIfLoaded(ix: number, iy: number): number | null {
     if (!this.isAlpine) return 0;
-    if (ix < 0 || iy < 0 || ix >= WORLD_WIDTH || iy >= WORLD_HEIGHT) return 3.72;
-    const chunk = this.chunkCache.get(getChunkKey(ix >> 4, iy >> 4));
-    if (!chunk || chunk.elevations.length === 0) return null;
-    return chunk.elevations[((iy & 15) << 4) | (ix & 15)];
+    return this.getTerrainElevationIfLoaded(ix, iy);
+  }
+
+  /**
+   * Returns true if (ix, iy) lies inside one of the ultra-deep lethal red-rock abyss gorges
+   * (ignoring bridges that span safely overhead).
+   */
+  public isCanyonGorgeChannel(ix: number, iy: number): boolean {
+    if (!this.isCanyon) return false;
+
+    // Never cut lethal abyss into any of the 5 explorable climbable valleys or immediate spawn pad
+    if (Math.hypot(ix - this.spawnX, iy - this.spawnY) <= 8.5) return false;
+    for (let i = 0; i < RED_CANYON_VALLEYS.length; i++) {
+      const v = RED_CANYON_VALLEYS[i];
+      if (Math.hypot(ix - v.cx, iy - v.cy) <= v.radius + 3) return false;
+    }
+
+    // 1) Main Great Gorge (North-South dramatic chasm directly east of spawn at x ~ 142!)
+    const mainGorgeCenter =
+      142.5 +
+      Math.sin((iy - 128) * 0.048) * 4.5 +
+      Math.cos((iy - 128) * 0.022) * 2.5;
+    if (Math.abs(ix - mainGorgeCenter) < 5.4 && iy > 14 && iy < WORLD_HEIGHT - 15) {
+      return true;
+    }
+
+    // 2) Northern Grand Chasm (East-West deep chasm around y ~ 95)
+    const northGorgeCenter =
+      95.5 + Math.sin((ix - 128) * 0.044) * 3.8;
+    if (Math.abs(iy - northGorgeCenter) < 5.0 && ix > 16 && ix < WORLD_WIDTH - 17) {
+      return true;
+    }
+
+    // 3) Southern Emerald River Gorge (East-West deep chasm around y ~ 163)
+    const southGorgeCenter =
+      163.5 + Math.cos((ix - 128) * 0.042) * 4.0;
+    if (Math.abs(iy - southGorgeCenter) < 5.0 && ix > 16 && ix < WORLD_WIDTH - 17) {
+      return true;
+    }
+
+    return false;
+  }
+
+  /**
+   * Returns true if (ix, iy) is a Crimson Suspension Bridge spanning over a deep lethal canyon gorge.
+   */
+  public isCanyonBridgeAt(ix: number, iy: number): boolean {
+    if (!this.isCanyon) return false;
+    // Bridges are 3 tiles wide and extend 2 tiles onto each canyon rim for solid bridgeheads
+    const overGorgeOrAbutment =
+      this.isCanyonGorgeChannel(ix, iy) ||
+      this.isCanyonGorgeChannel(ix - 2, iy) ||
+      this.isCanyonGorgeChannel(ix + 2, iy) ||
+      this.isCanyonGorgeChannel(ix, iy - 2) ||
+      this.isCanyonGorgeChannel(ix, iy + 2);
+    if (!overGorgeOrAbutment) return false;
+
+    // 1) Showcase Crimson Suspension Bridge straight ahead of spawn (y = 127..129, spanning Main Gorge)
+    if (iy >= 127 && iy <= 129 && ix >= 134 && ix <= 152) return true;
+    // 2) Northern Main Gorge Bridge (y = 61..63)
+    if (iy >= 61 && iy <= 63 && ix >= 131 && ix <= 155) return true;
+    // 3) Southern Main Gorge Bridge (y = 195..197)
+    if (iy >= 195 && iy <= 197 && ix >= 131 && ix <= 155) return true;
+
+    // 4) North-West Suspension Bridge across Northern Grand Chasm (x = 122..124)
+    if (ix >= 122 && ix <= 124 && iy >= 87 && iy <= 105) return true;
+    // 5) North-East Suspension Bridge across Northern Grand Chasm (x = 173..175)
+    if (ix >= 173 && ix <= 175 && iy >= 87 && iy <= 105) return true;
+
+    // 6) South-West Suspension Bridge across Southern Emerald River Gorge (x = 118..120)
+    if (ix >= 118 && ix <= 120 && iy >= 155 && iy <= 173) return true;
+    // 7) South-East Suspension Bridge across Southern Emerald River Gorge (x = 174..176)
+    if (ix >= 174 && ix <= 176 && iy >= 155 && iy <= 173) return true;
+
+    return false;
+  }
+
+  public isCanyonAbyssAt(wx: number, wy: number): boolean {
+    if (!this.isCanyon) return false;
+    const ix = Math.floor(wx);
+    const iy = Math.floor(wy);
+    return this.isCanyonGorgeChannel(ix, iy) && !this.isCanyonBridgeAt(ix, iy);
+  }
+
+  /**
+   * Computes Red Canyon Abyss elevation:
+   * - Rim plateau & bridges sit at CANYON_RIM_Z (12.6) with gentle Bryce mesas up to 13.8
+   * - Lethal deep canyon gorges plunge straight down to CANYON_ABYSS_Z (-3.6) — 16.2 units deep!
+   * - 5 explorable climbable valleys carve 15..21 guaranteed stepped jump tiers (0.60/step),
+   *   with distinct terrace geometries from valley to valley.
+   */
+  private computeCanyonElevationRaw(ix: number, iy: number): number {
+    // Bridges span smoothly at rim altitude
+    if (this.isCanyonBridgeAt(ix, iy)) return CANYON_RIM_Z;
+
+    // Ultra-deep lethal gorge abyss
+    if (this.isCanyonGorgeChannel(ix, iy)) return CANYON_ABYSS_Z;
+
+    // Flat spawn rim overlook pad so player spawns calmly looking straight down the crimson bridge & abyss
+    if (Math.hypot(ix - this.spawnX, iy - this.spawnY) <= 7.5) {
+      return CANYON_RIM_Z;
+    }
+
+    // Check 5 explorable climbable terraced red-sandstone valleys (15, 17, 19, 21, 16 jumps!)
+    for (let i = 0; i < RED_CANYON_VALLEYS.length; i++) {
+      const v = RED_CANYON_VALLEYS[i];
+      const dx = ix - v.cx;
+      const dy = iy - v.cy;
+      const rawDist = Math.hypot(dx, dy);
+      if (rawDist <= v.radius + 1.5) {
+        const ang = Math.atan2(dy, dx);
+        let warp = 0;
+        if (v.pattern === 'switchback') {
+          warp = Math.sin(ang * 3 + rawDist * 0.28) * 0.85;
+        } else if (v.pattern === 'spiral') {
+          warp = ((ang + Math.PI) / (Math.PI * 2) - 0.5) * 1.1;
+        } else if (v.pattern === 'pillars') {
+          warp = Math.cos(ang * 4) * 0.9;
+        } else if (v.pattern === 'amphitheater') {
+          warp = Math.sin(ang * 5) * 0.75 + Math.cos(ang * 2) * 0.55;
+        } else {
+          // arch-terrace
+          warp = Math.cos(ang * 2) * 0.95;
+        }
+        const effDist = Math.max(0, rawDist + warp);
+        const floorPad = 2.6;
+        if (effDist <= floorPad) {
+          return v.floorZ;
+        }
+        const t = Math.max(0, Math.min(1, (effDist - floorPad) / (v.radius - floorPad)));
+        const stepIndex = Math.round(t * v.jumps);
+        const z = v.floorZ + stepIndex * CANYON_STEP_Z;
+        return Math.round(z * 100) * 0.01;
+      }
+    }
+
+    // Outer Red Valley / Rainbow Mountain mesa undulations on the high canyon rim (12.6 .. 14.4)
+    const rimNoise = fbm2D(ix * 0.032, iy * 0.032, this.seed + 601, 3);
+    const extraSteps = rimNoise > 0.70 ? 2 : rimNoise > 0.60 ? 1 : 0;
+    return Math.round((CANYON_RIM_Z + extraSteps * CANYON_STEP_Z) * 100) * 0.01;
   }
 
   private computeAlpineElevationRaw(ix: number, iy: number): number {
@@ -493,7 +767,19 @@ export class ProceduralWorld {
     const isHauntedRealm = theme === 'haunted';
     const isIndiaRealm = theme === 'india-temple' || theme === 'india-divine';
     const isAlpineRealm = this.isAlpine;
-    const elevations = isAlpineRealm ? new Float32Array(CHUNK_SIZE * CHUNK_SIZE) : EMPTY_ELEVATIONS;
+    const isCanyonRealm = this.isCanyon;
+    const elevations =
+      isAlpineRealm || isCanyonRealm ? new Float32Array(CHUNK_SIZE * CHUNK_SIZE) : EMPTY_ELEVATIONS;
+
+    if (isCanyonRealm) {
+      for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+        const wyC = baseY + ly;
+        const rowOff = ly * CHUNK_SIZE;
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          elevations[rowOff + lx] = this.computeCanyonElevationRaw(baseX + lx, wyC);
+        }
+      }
+    }
 
     // Precompute 20x20 elevation pad & 18x18 waterfall mask ONCE for alpine chunks (18x faster chunk streaming!)
     let elevPad: Float32Array | null = null;
@@ -550,11 +836,13 @@ export class ProceduralWorld {
       ? [116, 238, 212]
       : isAlpineRealm
         ? [168, 224, 255]
-        : isIndiaRealm
-          ? [255, 192, 72]
-          : isSeaRealm
-            ? [124, 212, 248]
-            : [255, 196, 118];
+        : isCanyonRealm
+          ? [255, 194, 96]
+          : isIndiaRealm
+            ? [255, 192, 72]
+            : isSeaRealm
+              ? [124, 212, 248]
+              : [255, 196, 118];
 
     for (let ly = 0; ly < CHUNK_SIZE; ly++) {
       const wy = baseY + ly;
@@ -603,6 +891,80 @@ export class ProceduralWorld {
               intensity: 1.3,
               flicker: 0.18,
             });
+          }
+          continue;
+        }
+
+        // Red Canyon Abyss: deep lethal gorges, crimson suspension bridges, 5 climbable valleys, Bryce hoodoos & checkpoints!
+        if (isCanyonRealm) {
+          const checkpoint = this.shrineLookup.get(wy * WORLD_WIDTH + wx);
+          if (checkpoint) {
+            tiles[idx] = TileType.CanyonCheckpoint;
+            lights.push({
+              x: wx + 0.5,
+              y: wy + 0.5,
+              radius: 12.0,
+              r: checkpoint.attuned ? 94 : 255,
+              g: checkpoint.attuned ? 234 : 188,
+              b: checkpoint.attuned ? 212 : 76,
+              intensity: 1.25,
+              flicker: 0.14,
+            });
+            continue;
+          }
+          if (this.isCanyonBridgeAt(wx, wy)) {
+            tiles[idx] = TileType.Bridge;
+            continue;
+          }
+          if (this.isCanyonGorgeChannel(wx, wy)) {
+            tiles[idx] = TileType.CanyonAbyss;
+            continue;
+          }
+
+          // Showcase Bryce Canyon Hoodoo spires framing the spawn overlook (never blocking the bridge or valley paths!)
+          const sdxC = wx - this.spawnX;
+          const sdyC = wy - this.spawnY;
+          if (
+            (sdxC === 6 && (sdyC === -5 || sdyC === 5)) ||
+            (sdxC === 2 && (sdyC === -6 || sdyC === 6)) ||
+            (sdxC === -4 && (sdyC === -5 || sdyC === 5))
+          ) {
+            tiles[idx] = TileType.RedHoodoo;
+            continue;
+          }
+          if (Math.hypot(sdxC, sdyC) <= 8) {
+            tiles[idx] = TileType.RedRockSlope;
+            continue;
+          }
+
+          // Keep climbable valley interiors completely open so every 15..21 jump ascent is unobstructed!
+          let insideClimbValley = false;
+          for (let v = 0; v < RED_CANYON_VALLEYS.length; v++) {
+            const val = RED_CANYON_VALLEYS[v];
+            const vd = Math.hypot(wx - val.cx, wy - val.cy);
+            if (vd <= val.radius + 1.5) {
+              insideClimbValley = true;
+              break;
+            }
+          }
+          if (insideClimbValley) {
+            tiles[idx] = TileType.RedRockSlope;
+            continue;
+          }
+
+          // Scatter dramatic Bryce Canyon hoodoo spires along high canyon rims & mesa ridges
+          const hoodooNoise = fbm2D(wx * 0.082, wy * 0.082, this.seed + 413, 2);
+          const rollC = hash2D(wx, wy, this.seed + 719);
+          // Avoid placing hoodoos directly on bridge approaches
+          const nearBridge =
+            this.isCanyonBridgeAt(wx - 2, wy) ||
+            this.isCanyonBridgeAt(wx + 2, wy) ||
+            this.isCanyonBridgeAt(wx, wy - 2) ||
+            this.isCanyonBridgeAt(wx, wy + 2);
+          if (!nearBridge && hoodooNoise > 0.65 && rollC > 0.68) {
+            tiles[idx] = TileType.RedHoodoo;
+          } else {
+            tiles[idx] = TileType.RedRockSlope;
           }
           continue;
         }
@@ -1351,6 +1713,22 @@ export class ProceduralWorld {
 
           const roadDist = this.distanceToRoad(wx, wy);
           const visualTheme = REALMS[this.realmId].visualTheme;
+          if (visualTheme === 'canyon') {
+            if (this.isCanyonBridgeAt(wx, wy)) {
+              terrain[rowOff + col] = AtlasTerrain.Bridge;
+            } else if (this.isCanyonGorgeChannel(wx, wy)) {
+              terrain[rowOff + col] = AtlasTerrain.Water; // Deep turquoise gorge river abyss
+            } else {
+              const elev = this.getTerrainElevation(wx, wy);
+              terrain[rowOff + col] =
+                elev < CANYON_RIM_Z - 3.0
+                  ? AtlasTerrain.LavaRift
+                  : elev < CANYON_RIM_Z - 0.3
+                    ? AtlasTerrain.CrimsonGround
+                    : AtlasTerrain.StoneRoad;
+            }
+            continue;
+          }
           if (visualTheme === 'alpine') {
             const elev = this.getAlpineElevation(wx, wy);
             if (elev <= 0.05) {

@@ -53,8 +53,8 @@ const INITIAL_HUD: HudSnapshot = {
   realmId: 'sakura-edo',
   realmName: 'Sakura Edo Valley',
   realmIndex: 1,
-  totalRealms: 11,
-  unlockedRealms: ['sakura-edo', 'himavat-peaks'],
+  totalRealms: 12,
+  unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon'],
   completedRealms: [],
   realmKills: 0,
   realmRequiredKills: 4,
@@ -191,6 +191,18 @@ export default function App() {
     setBestiaryDirectFromPlay(false);
     engineRef.current?.startNewGame(undefined, 'himavat-peaks');
     setControlsGuideMode('launch');
+  }, []);
+
+  const handleStartCanyon = useCallback(() => {
+    setTitleSettingsOpen(false);
+    setBestiaryOpen(false);
+    setBestiaryDirectFromPlay(false);
+    engineRef.current?.startNewGame(undefined, 'red-canyon');
+    setControlsGuideMode('launch');
+  }, []);
+
+  const handleRespawnAtCheckpoint = useCallback(() => {
+    engineRef.current?.respawnAtCheckpoint();
   }, []);
 
   const handleContinue = useCallback(() => {
@@ -464,6 +476,7 @@ export default function App() {
           isCompactLandscape={device.isCompactLandscape}
           onStartNew={() => handleStartNew()}
           onStartAlpine={handleStartAlpine}
+          onStartCanyon={handleStartCanyon}
           onContinue={handleContinue}
           onOpenSettings={() => {
             refreshSlots();
@@ -639,6 +652,7 @@ export default function App() {
           outcome={hud.outcome}
           onPlayAgain={() => handleStartNew()}
           onReturnToTitle={handleReturnToTitle}
+          onRespawnAtCheckpoint={handleRespawnAtCheckpoint}
         />
       )}
 

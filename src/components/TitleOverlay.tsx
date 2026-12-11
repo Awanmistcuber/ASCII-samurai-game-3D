@@ -9,6 +9,7 @@ interface TitleOverlayProps {
   isCompactLandscape: boolean;
   onStartNew: () => void;
   onStartAlpine: () => void;
+  onStartCanyon: () => void;
   onContinue: () => void;
   onOpenSettings: () => void;
 }
@@ -21,6 +22,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   isCompactLandscape,
   onStartNew,
   onStartAlpine,
+  onStartCanyon,
   onContinue,
   onOpenSettings,
 }) => {
@@ -142,8 +144,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             isCompactLandscape ? 'text-xs mb-3.5 line-clamp-2' : 'text-sm mb-6 md:mb-8'
           }`}
         >
-          Explore eleven realms rendered in dynamic-lit micro-ASCII. Wield Wind, Flame, and Thunder
-          stances, scale snow-cloaked Alpine Peaks, and purify the sacred Torii Shrines.
+          Explore twelve realms rendered in dynamic-lit micro-ASCII. Wield Wind, Flame, and Thunder
+          stances, scale snow-cloaked Alpine Peaks, or brave the bottomless Red Canyon valleys.
         </p>
 
         {/* Primary CTA cluster (>= 44px touch targets) */}
@@ -164,6 +166,15 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             className="min-h-[44px] px-5 py-2.5 bg-[#11212e] hover:bg-[#193042] active:scale-[0.98] border border-[#38bdf8] text-[#e0f2fe] font-semibold text-sm tracking-wide rounded-sm transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7dd3fc]"
           >
             Alpine Peaks
+          </button>
+
+          <button
+            type="button"
+            data-start-canyon="true"
+            onClick={onStartCanyon}
+            className="min-h-[44px] px-5 py-2.5 bg-[#2a140d] hover:bg-[#3d1c12] active:scale-[0.98] border border-[#f97316] text-[#ffedd5] font-semibold text-sm tracking-wide rounded-sm transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fdba74]"
+          >
+            Red Canyon
           </button>
 
           {hasContinue && latestSave && (

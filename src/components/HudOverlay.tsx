@@ -211,7 +211,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </span>
             {!compactTop && <span className="text-[#9e907d]">[M]</span>}
             {!compactTop &&
-              (hud.viewMode === 'isometric' || hud.realmId === 'himavat-peaks' ? (
+              (hud.viewMode === 'isometric' ||
+              hud.realmId === 'himavat-peaks' ||
+              hud.realmId === 'red-canyon' ? (
                 <span className="text-[#93c5fd] tabular-nums">
                   Z:{hud.playerZ.toFixed(1)} · Space Jump
                 </span>
@@ -447,7 +449,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   {hud.weatherLabel}
                 </button>
                 <span className="text-[#5a4e44]">·</span>
-                <span className="text-[#fde047]">★{hud.monumentsDiscovered}/{hud.totalMonuments}</span>
+                {hud.realmId === 'red-canyon' ? (
+                  <span className="text-[#6ee7b7]">CP {hud.shrinesAttuned}/{hud.totalShrines}</span>
+                ) : (
+                  <span className="text-[#fde047]">★{hud.monumentsDiscovered}/{hud.totalMonuments}</span>
+                )}
                 <span className="text-[#d9cfc0]">{hud.score.toLocaleString()}</span>
               </div>
             ) : (
@@ -503,14 +509,23 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 <div className="flex items-center justify-end gap-2 mt-1 text-[10.5px] xl:text-[11px] font-terminal tabular-nums flex-wrap">
                   {hud.completedRealms.includes(hud.realmId) ? (
                     <span className="text-[#5eead4]">REALM MASTERED</span>
+                  ) : hud.realmId === 'red-canyon' ? (
+                    <span className="text-[#f5b478]">
+                      Checkpoints {hud.shrinesAttuned}/{hud.totalShrines}
+                      {(hud.totalWildlife ?? 0) > 0
+                        ? ` · Wildlife ${hud.wildlifeSpotted ?? 0}/${hud.totalWildlife}`
+                        : ''}
+                    </span>
                   ) : (
                     <span className="text-[#e8b878]">
                       Shrines {hud.shrinesAttuned}/{hud.realmRequiredShrines} · Foes {hud.realmKills}/{hud.realmRequiredKills}
                     </span>
                   )}
-                  <span className="text-[#fde047]">
-                    ★ {hud.monumentsDiscovered}/{hud.totalMonuments}
-                  </span>
+                  {hud.totalMonuments > 0 && (
+                    <span className="text-[#fde047]">
+                      ★ {hud.monumentsDiscovered}/{hud.totalMonuments}
+                    </span>
+                  )}
                   <span className="text-[#d9cfc0]">Score {hud.score.toLocaleString()}</span>
                 </div>
               </>

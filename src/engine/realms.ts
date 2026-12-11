@@ -12,7 +12,8 @@ export type RealmId =
   | 'kailash-dham'
   | 'sunken-armada'
   | 'takamagahara'
-  | 'himavat-peaks';
+  | 'himavat-peaks'
+  | 'red-canyon';
 
 export type RealmVisualTheme =
   | 'edo'
@@ -25,7 +26,8 @@ export type RealmVisualTheme =
   | 'india-divine'
   | 'wreck'
   | 'celestial'
-  | 'alpine';
+  | 'alpine'
+  | 'canyon';
 
 export type SwordId = 'iron' | 'flame' | 'ice' | 'surya' | 'mythic';
 
@@ -63,7 +65,7 @@ export interface RealmDefinition {
   difficultyTier: number;
   requiredShrines: number;
   requiredKills: number;
-  realmQuestId: HiddenQuestId;
+  realmQuestId?: HiddenQuestId;
 }
 
 export const REALM_ORDER: RealmId[] = [
@@ -78,6 +80,7 @@ export const REALM_ORDER: RealmId[] = [
   'sunken-armada',
   'takamagahara',
   'himavat-peaks',
+  'red-canyon',
 ];
 
 export const REALMS: Record<RealmId, RealmDefinition> = {
@@ -389,6 +392,33 @@ export const REALMS: Record<RealmId, RealmDefinition> = {
     requiredKills: 4,
     realmQuestId: 'quest-alpine-fang',
   },
+  'red-canyon': {
+    id: 'red-canyon',
+    index: 12,
+    name: 'Red Canyon Abyss',
+    subtitle: 'Bottomless Red Valleys, Crimson Gorge Bridges & Deep Climbable Chasms',
+    regionTag: 'Crimson Valley USA',
+    visualTheme: 'canyon',
+    seedOffset: 12947311,
+    defaultWeather: 'clear',
+    weatherPool: ['clear', 'clear', 'fog', 'clear'],
+    defaultTimeOfDay: 0.64,
+    biomeNames: {
+      0: 'Red Rim',
+      1: 'Hoodoo Spires',
+      2: 'Gorge Bridge',
+      3: 'Bryce Valley',
+      4: 'Arch Basin',
+    },
+    skyTopRgb: [32, 98, 184],
+    skyHorizRgb: [248, 174, 114],
+    accentHex: '#f97316',
+    portalColorRgb: [249, 115, 22],
+    enemyRoster: [],
+    difficultyTier: 1.0,
+    requiredShrines: 6,
+    requiredKills: 0,
+  },
 };
 
 export interface SwordDefinition {
@@ -640,7 +670,7 @@ export function createInitialArmory(): ArmoryState {
 
 export function createInitialCampaign(): CampaignState {
   return {
-    unlockedRealms: ['sakura-edo', 'himavat-peaks'],
+    unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon'],
     completedRealms: [],
     realmStats: {},
   };
@@ -689,7 +719,9 @@ export function evaluateRealmCompletion(
   realmKills: number
 ): { newlyCompleted: boolean; unlockedNextRealm: RealmId | null } {
   const def = REALMS[realmId];
-  const questClaimed = armory.completedQuests.includes(def.realmQuestId);
+  const questClaimed = def.realmQuestId
+    ? armory.completedQuests.includes(def.realmQuestId)
+    : true;
 
   campaign.realmStats[realmId] = {
     shrinesPurified: Math.max(getRealmProgress(campaign, realmId).shrinesPurified, shrinesPurified),

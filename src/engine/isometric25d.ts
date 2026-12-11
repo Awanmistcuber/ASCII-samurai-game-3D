@@ -134,6 +134,42 @@ export function getTileElevationInfo(
         isWall: false,
       };
 
+    case TileType.CanyonAbyss:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: false,
+      };
+
+    case TileType.RedRockSlope:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev,
+        isStair: false,
+        isRaisedLedge: true,
+        isWall: false,
+      };
+
+    case TileType.RedHoodoo:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 3.25,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
+
+    case TileType.CanyonCheckpoint:
+      return {
+        groundZ: baseElev + 0.14,
+        topZ: baseElev + 0.24,
+        isStair: false,
+        isRaisedLedge: true,
+        isWall: false,
+      };
+
     case TileType.TallPine:
       return {
         groundZ: baseElev,
@@ -336,7 +372,8 @@ export function computeAtmosphericIsoColor(
   pointR: number,
   pointG: number,
   pointB: number,
-  distAtten: number
+  distAtten: number,
+  warmCanyon = false
 ): {
   fr: number;
   fg: number;
@@ -347,6 +384,32 @@ export function computeAtmosphericIsoColor(
   luminance: number;
 } {
   const shade = Math.max(0.08, Math.min(1.45, faceLight * shadowFactor));
+  if (warmCanyon) {
+    // Sun-baked Bryce / Grand Canyon palette: deep crimson-umber canyon shadows + golden-peach zenith light
+    const ambUmberR = 34 * (1 - Math.min(1, shade * 0.65));
+    const ambUmberG = 12 * (1 - Math.min(1, shade * 0.72));
+    const ambUmberB = 10 * (1 - Math.min(1, shade * 0.75));
+    const sunBoost = Math.max(0, shade - 0.62) * 56;
+
+    const litR = (baseR * shade + ambUmberR + sunBoost * 1.05 + pointR * 165) * distAtten;
+    const litG = (baseG * shade + ambUmberG + sunBoost * 0.62 + pointG * 135) * distAtten;
+    const litB = (baseB * shade + ambUmberB + sunBoost * 0.28 + pointB * 88) * distAtten;
+
+    const fr = Math.max(18, Math.min(255, litR));
+    const fg = Math.max(10, Math.min(255, litG));
+    const fb = Math.max(10, Math.min(255, litB));
+
+    const br = Math.max(10, Math.min(255, fr * 0.34 + 6));
+    const bg = Math.max(6, Math.min(255, fg * 0.28 + 3));
+    const bb = Math.max(6, Math.min(255, fb * 0.26 + 3));
+
+    const luminance = Math.max(
+      0,
+      Math.min(1, (0.299 * fr + 0.587 * fg + 0.114 * fb) / 255)
+    );
+    return { fr, fg, fb, br, bg, bb, luminance };
+  }
+
   // Preserve underlying material color while injecting atmospheric deep teal shadows & ice/amber lights
   const ambTealR = 12 * (1 - Math.min(1, shade * 0.72));
   const ambTealG = 52 * (1 - Math.min(1, shade * 0.62));

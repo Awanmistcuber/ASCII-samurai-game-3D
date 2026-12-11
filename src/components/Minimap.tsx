@@ -67,6 +67,14 @@ function getMinimapTileColor(tile: TileType): string {
       return '#15803d';
     case TileType.Waterfall:
       return '#38bdf8';
+    case TileType.CanyonAbyss:
+      return '#0f3b44';
+    case TileType.RedRockSlope:
+      return '#c85a32';
+    case TileType.RedHoodoo:
+      return '#fb923c';
+    case TileType.CanyonCheckpoint:
+      return '#facc15';
     default:
       return '#1d3221';
   }

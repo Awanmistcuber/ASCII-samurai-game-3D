@@ -8,6 +8,7 @@ interface GameOverModalProps {
   outcome: RunOutcomeSnapshot;
   onPlayAgain: () => void;
   onReturnToTitle: () => void;
+  onRespawnAtCheckpoint?: () => void;
 }
 
 const EnemyAsciiPortrait: React.FC<{ archetype: EnemyArchetype }> = ({ archetype }) => {
@@ -60,6 +61,9 @@ const DefeatEmblem: React.FC<{ cause: DefeatCause }> = ({ cause }) => {
 
   const isCroc = cause.name.toLowerCase().includes('crocodile');
   const isLava = cause.name.toLowerCase().includes('lava');
+  const isAbyss =
+    cause.name.toLowerCase().includes('canyon') ||
+    cause.name.toLowerCase().includes('abyss');
 
   return (
     <div
@@ -83,6 +87,26 @@ const DefeatEmblem: React.FC<{ cause: DefeatCause }> = ({ cause }) => {
             strokeWidth="1.6"
           />
           <circle cx="14" cy="13" r="1.5" fill="#fde047" />
+        </svg>
+      ) : isAbyss ? (
+        <svg viewBox="0 0 40 40" className="w-10 h-10" fill="none">
+          <path
+            d="M4 10 L14 11 L17 34 L4 34 Z"
+            fill="#c2410c"
+            fillOpacity="0.45"
+            stroke="#fb923c"
+            strokeWidth="1.5"
+          />
+          <path
+            d="M36 10 L26 11 L23 34 L36 34 Z"
+            fill="#9a3412"
+            fillOpacity="0.45"
+            stroke="#f97316"
+            strokeWidth="1.5"
+          />
+          <path d="M12 13 L28 13" stroke="#ef4444" strokeWidth="1.8" strokeDasharray="3 2" />
+          <path d="M17 33 Q20 30 23 33" stroke="#2dd4bf" strokeWidth="1.8" />
+          <path d="M20 17 L20 27 M17 24 L20 27 L23 24" stroke="#fde047" strokeWidth="1.6" />
         </svg>
       ) : isLava ? (
         <svg viewBox="0 0 40 40" className="w-10 h-10" fill="none">
@@ -113,9 +137,11 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   outcome,
   onPlayAgain,
   onReturnToTitle,
+  onRespawnAtCheckpoint,
 }) => {
   const isNewBest = outcome.score > 0 && outcome.score >= outcome.bestScore;
   const defeatCause = outcome.defeatCause;
+  const isCanyonOutcome = outcome.realmName.toLowerCase().includes('canyon');
   const causeCategory =
     defeatCause?.kind === 'enemy'
       ? 'DEFEATED BY · FOE'
@@ -239,10 +265,10 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               </div>
             </div>
 
-            {/* Shrines Purified Visual Bar */}
+            {/* Shrines / Checkpoints Visual Bar */}
             <div className="p-3 bg-[#110f14] border border-[#2d2623]">
               <div className="flex items-center justify-between text-[10px] font-terminal tracking-wider text-[#9c8e7b]">
-                <span>SHRINES</span>
+                <span>{isCanyonOutcome ? 'CHECKPOINTS' : 'SHRINES'}</span>
                 <span className="text-[#e8b878] font-bold tabular-nums">
                   {outcome.shrinesAttuned}/{outcome.totalShrines}
                 </span>
@@ -264,14 +290,26 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               </div>
               <div className="text-[10px] font-terminal text-[#8e8170]">
                 {outcome.shrinesAttuned >= outcome.totalShrines
-                  ? 'All Torii Restored'
+                  ? isCanyonOutcome
+                    ? 'All Checkpoints Reached'
+                    : 'All Torii Restored'
                   : `${outcome.totalShrines - outcome.shrinesAttuned} Remaining`}
               </div>
             </div>
           </div>
         </section>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {!outcome.victory && outcome.canRespawnAtCheckpoint && onRespawnAtCheckpoint && (
+            <button
+              type="button"
+              data-respawn-checkpoint="true"
+              onClick={onRespawnAtCheckpoint}
+              className="flex-1 min-w-[180px] px-5 py-2.5 bg-[#ea580c] hover:bg-[#f97316] text-[#fff8ef] font-semibold text-sm rounded-sm cursor-pointer whitespace-nowrap"
+            >
+              Respawn{outcome.activeCheckpointName ? ` · ${outcome.activeCheckpointName}` : ' at Checkpoint'}
+            </button>
+          )}
           <button
             type="button"
             data-start="true"

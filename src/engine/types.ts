@@ -42,6 +42,33 @@ export enum TileType {
   SnowSlope = 24,
   TallPine = 25,
   Waterfall = 26,
+  CanyonAbyss = 27,
+  RedRockSlope = 28,
+  RedHoodoo = 29,
+  CanyonCheckpoint = 30,
+}
+
+export type WildlifeKind = 'wild-cat' | 'giant-bird' | 'canyon-bat';
+
+export interface WildlifeEntity {
+  id: number;
+  kind: WildlifeKind;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  wingPhase: number;
+  state: 'roam' | 'pause' | 'flee' | 'soar' | 'flutter';
+  stateTimer: number;
+  homeX: number;
+  homeY: number;
+  orbitRadius: number;
+  orbitSpeed: number;
+  baseAltitude: number;
+  discovered: boolean;
 }
 
 export interface StanceConfig {
@@ -391,6 +418,8 @@ export interface RunOutcomeSnapshot {
   realmName: string;
   realmIndex: number;
   defeatCause: DefeatCause | null;
+  canRespawnAtCheckpoint?: boolean;
+  activeCheckpointName?: string | null;
 }
 
 export interface HudSnapshot {
@@ -506,4 +535,7 @@ export interface HudSnapshot {
   muted: boolean;
   worldMapOpen: boolean;
   outcome: RunOutcomeSnapshot | null;
+  activeCheckpointName?: string | null;
+  wildlifeSpotted?: number;
+  totalWildlife?: number;
 }

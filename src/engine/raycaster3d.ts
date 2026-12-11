@@ -22,10 +22,12 @@ import {
   Projectile,
   STANCES,
   TileType,
+  WildlifeEntity,
 } from './types';
 import { sampleThemedWallTexture } from './wallTextures3d';
 import { SeasonType, WeatherType, getWeatherModifiers, hasNearbySakuraTree } from './weather';
-import { ProceduralWorld } from './world';
+import { WILDLIFE_SPECS, sample3DWildlifeCell } from './wildlife';
+import { CANYON_RIM_Z, ProceduralWorld } from './world';
 
 export const RAY_MAX_DIST = 26;
 export const FOV_RAD = 1.12; // ~64 degrees classic Wolfenstein 3D perspective
@@ -61,7 +63,9 @@ export function is3DPropTile(tile: TileType): boolean {
     tile === TileType.Chest ||
     tile === TileType.Portal ||
     tile === TileType.RelicAltar ||
-    tile === TileType.MonumentArch
+    tile === TileType.MonumentArch ||
+    tile === TileType.RedHoodoo ||
+    tile === TileType.CanyonCheckpoint
   );
 }
 
@@ -171,7 +175,7 @@ export function sampleWallTexture(
 }
 
 interface Renderable3DObject {
-  kind: 'prop' | 'enemy' | 'projectile' | 'crocodile' | 'monument';
+  kind: 'prop' | 'enemy' | 'projectile' | 'crocodile' | 'monument' | 'wildlife';
   x: number;
   y: number;
   distSq: number;
@@ -182,6 +186,7 @@ interface Renderable3DObject {
   monument?: MonumentPoint;
   enemy?: EnemyEntity;
   crocodile?: CrocodileEntity;
+  wildlife?: WildlifeEntity;
   projectile?: Projectile;
   variant: number;
 }
@@ -267,7 +272,8 @@ export class WolfensteinAsciiRenderer {
     crocodiles: readonly CrocodileEntity[] = [],
     pZ?: Float32Array,
     battleDecals?: BattleDecalSystem,
-    pGlow?: Uint8Array
+    pGlow?: Uint8Array,
+    wildlife: readonly WildlifeEntity[] = []
   ): void {
     const cols = terminal.cols;
     const rows = terminal.rows;
@@ -304,11 +310,13 @@ export class WolfensteinAsciiRenderer {
     const realmDef = REALMS[realmId];
     const visualTheme: RealmVisualTheme = realmDef.visualTheme;
     const isAlpine3D = visualTheme === 'alpine';
-    const alpinePlayerZ = isAlpine3D ? (view.playerElevationZ ?? 0) : 0;
-    const alpineEyeZ = alpinePlayerZ + 0.72;
-    const alpineElevScale = rows * 0.76;
-    this.useAlpineCellZ = isAlpine3D;
-    if (isAlpine3D) {
+    const isCanyon3D = visualTheme === 'canyon';
+    const isHeightfield3D = isAlpine3D || isCanyon3D;
+    const alpinePlayerZ = isHeightfield3D ? (view.playerElevationZ ?? (isCanyon3D ? CANYON_RIM_Z : 0)) : 0;
+    const alpineEyeZ = alpinePlayerZ + (isCanyon3D ? 0.82 : 0.72);
+    const alpineElevScale = rows * (isCanyon3D ? 0.72 : 0.76);
+    this.useAlpineCellZ = isHeightfield3D;
+    if (isHeightfield3D) {
       const neededCells = cols * rows;
       if (this.alpineCellZBuffer.length < neededCells) {
         this.alpineCellZBuffer = new Float32Array(neededCells);
@@ -318,8 +326,12 @@ export class WolfensteinAsciiRenderer {
     const baseMaxDist = isDenseFog3D
       ? Math.max(13.8, RAY_MAX_DIST * (1 - 0.38 * fogK3D))
       : Math.max(9.5, RAY_MAX_DIST * wm.visibilityScale);
-    // Cap 3D Alpine ray distance to the lazily streamed local chunk neighborhood so distant chunks are never force-generated
-    const effectiveMaxDist = isAlpine3D ? Math.min(baseMaxDist, 16.5) : baseMaxDist;
+    // Cap 3D heightfield ray distance to the lazily streamed local chunk neighborhood so distant chunks are never force-generated
+    const effectiveMaxDist = isAlpine3D
+      ? Math.min(baseMaxDist, 16.5)
+      : isCanyon3D
+        ? Math.min(baseMaxDist, 20.5)
+        : baseMaxDist;
     const compute3DFogFactor = (dist: number, maxDist: number, minFactor: number): number => {
       if (isDenseFog3D) {
         // Smooth volumetric mist falloff: keeps close foreground (0..2.2 tiles) crystal clear
@@ -413,6 +425,7 @@ export class WolfensteinAsciiRenderer {
     const isHauntedSky = visualTheme === 'haunted' || visualTheme === 'shadow';
     const isCelestialSky = visualTheme === 'celestial';
     const isAlpineSky = visualTheme === 'alpine';
+    const isCanyonSky = visualTheme === 'canyon';
 
     for (let col = 0; col < cols; col++) {
       const camNorm = (2 * col) / cols - 1;
@@ -428,12 +441,31 @@ export class WolfensteinAsciiRenderer {
 
       // Realm-specific distant monument / mountain range silhouette!
       let fujiHeight = 0;
+      let canyonArchHoleTop = -1;
+      let canyonArchHoleBot = -1;
       if (isAlpineSky) {
         // Towering snow-covered Himalayan mountain peaks encircling the valley
         const p1 = Math.pow(Math.max(0, Math.cos(rayAngle * 2.0 + 0.35)), 1.45);
         const p2 = Math.pow(Math.max(0, Math.sin(rayAngle * 3.5 - 0.7)), 1.6) * 0.78;
         const p3 = Math.max(0, Math.cos(rayAngle * 7.0 + 1.1)) * 0.24;
         fujiHeight = Math.min(0.40, (p1 * 0.32 + p2 * 0.24 + p3 * 0.14)) * rows;
+      } else if (isCanyonSky) {
+        // Dramatic USA Red Valley flat-topped mesas, Bryce hoodoo buttes & distant Rainbow Bridge arch!
+        const mesaWave = Math.sin(rayAngle * 3.0 + 0.4) * 0.5 + Math.cos(rayAngle * 5.0 - 0.8) * 0.35;
+        const flatMesa = Math.max(0, Math.min(1, Math.floor((mesaWave + 0.65) * 4) / 4));
+        const butteSpire = Math.pow(Math.max(0, Math.sin(rayAngle * 9.0 + 1.2)), 4) * 0.32;
+        fujiHeight = Math.min(0.32, flatMesa * 0.22 + butteSpire * 0.16) * rows;
+        // Iconic Rainbow Bridge sandstone arch silhouette on the distant north-east horizon
+        const archDelta = Math.abs(dFuji);
+        if (archDelta < 0.26) {
+          const archCurve = Math.cos((archDelta / 0.26) * Math.PI * 0.5);
+          fujiHeight = Math.max(fujiHeight, archCurve * rows * 0.27);
+          if (archDelta < 0.17) {
+            const innerCurve = Math.cos((archDelta / 0.17) * Math.PI * 0.5);
+            canyonArchHoleTop = horizon - Math.floor(innerCurve * rows * 0.19);
+            canyonArchHoleBot = horizon - 1;
+          }
+        }
       } else if (isIndiaSky) {
         // Stepped Sacred Temple Shikhara / Kailash Himalayan Spire!
         const shikharaCore = Math.max(0, 1 - Math.abs(dFuji) * 2.8);
@@ -455,14 +487,20 @@ export class WolfensteinAsciiRenderer {
             0.35) *
           rows *
           0.16
-        : isSeaSky
-          ? (Math.sin(rayAngle * 8 + tSec * 0.5) * 0.2 + 0.35) * rows * 0.03
-          : (Math.sin(rayAngle * 5.0) * 0.45 +
-              Math.sin(rayAngle * 11.3 + 1.2) * 0.28 +
-              Math.cos(rayAngle * 19.0) * 0.12 +
-              0.95) *
+        : isCanyonSky
+          ? (Math.abs(Math.sin(rayAngle * 4.8 + 0.3)) * 0.42 +
+              Math.floor(Math.abs(Math.cos(rayAngle * 8.2)) * 3) * 0.16 +
+              0.28) *
             rows *
-            0.075;
+            0.13
+          : isSeaSky
+            ? (Math.sin(rayAngle * 8 + tSec * 0.5) * 0.2 + 0.35) * rows * 0.03
+            : (Math.sin(rayAngle * 5.0) * 0.45 +
+                Math.sin(rayAngle * 11.3 + 1.2) * 0.28 +
+                Math.cos(rayAngle * 19.0) * 0.12 +
+                0.95) *
+              rows *
+              0.075;
 
       const fujiTopRow = horizon - Math.floor(fujiHeight);
       const ridgeTopRow = horizon - Math.floor(ridgeHeight);
@@ -474,7 +512,9 @@ export class WolfensteinAsciiRenderer {
         const skyT = row / Math.max(1, horizon);
 
         // Distant ridge / sea swell line (veiled softly in 3D dense fog for true aerial perspective)
-        if (row >= ridgeTopRow && row < horizon) {
+        const inArchWindow =
+          isCanyonSky && canyonArchHoleTop >= 0 && row >= canyonArchHoleTop && row <= canyonArchHoleBot;
+        if (!inArchWindow && row >= ridgeTopRow && row < horizon) {
           const depthT = (row - ridgeTopRow) / Math.max(1, horizon - ridgeTopRow);
           let rr = (isNight ? 20 : isDuskOrDawn ? 48 : 44) * (1 - depthT * 0.25);
           let rg = (isNight ? 24 : isDuskOrDawn ? 36 : 62) * (1 - depthT * 0.25);
@@ -485,6 +525,12 @@ export class WolfensteinAsciiRenderer {
             rr = (snowCrest ? 188 : 112) * (1 - depthT * 0.18);
             rg = (snowCrest ? 208 : 138) * (1 - depthT * 0.18);
             rb = (snowCrest ? 228 : 168) * (1 - depthT * 0.18);
+          } else if (isCanyonSky) {
+            // Stratified Red Valley & Bryce Canyon crimson/terracotta/ochre distant ridges!
+            const band = Math.floor(depthT * 4);
+            rr = band === 0 ? 196 : band === 1 ? 156 : band === 2 ? 178 : 132;
+            rg = band === 0 ? 96 : band === 1 ? 56 : band === 2 ? 108 : 54;
+            rb = band === 0 ? 62 : band === 1 ? 52 : band === 2 ? 78 : 44;
           } else if (isIndiaSky) {
             rr = 112 * (1 - depthT * 0.25);
             rg = 64 * (1 - depthT * 0.25);
@@ -499,7 +545,25 @@ export class WolfensteinAsciiRenderer {
           let rFr = rr + 24;
           let rFg = rg + 26;
           let rFb = rb + 32;
-          let ch = isSeaSky ? 126 : isAlpineSky ? (depthT < 0.22 ? 94 : depthT < 0.55 ? 47 : 58) : depthT < 0.25 ? 94 : depthT < 0.65 ? 58 : 46;
+          let ch = isSeaSky
+            ? 126
+            : isCanyonSky
+              ? depthT < 0.24
+                ? 61
+                : depthT < 0.62
+                  ? 58
+                  : 46
+              : isAlpineSky
+                ? depthT < 0.22
+                  ? 94
+                  : depthT < 0.55
+                    ? 47
+                    : 58
+                : depthT < 0.25
+                  ? 94
+                  : depthT < 0.65
+                    ? 58
+                    : 46;
           if (isDenseFog3D) {
             const veil = (0.62 + depthT * 0.28) * fogK3D;
             rr = rr * (1 - veil) + fogR * veil;
@@ -514,8 +578,8 @@ export class WolfensteinAsciiRenderer {
           continue;
         }
 
-        // Distant Landmark Silhouette (Mt. Fuji / Indian Shikhara / Ghost Galleon / Celestial Spire)
-        if (fujiHeight > 2 && row >= fujiTopRow && row < horizon) {
+        // Distant Landmark Silhouette (Mt. Fuji / Indian Shikhara / Ghost Galleon / Red Canyon Mesas & Arch)
+        if (!inArchWindow && fujiHeight > 2 && row >= fujiTopRow && row < horizon) {
           const fujiVertT = (row - fujiTopRow) / Math.max(1, horizon - fujiTopRow);
           let fCh = 58;
           let fFr = 0;
@@ -525,7 +589,18 @@ export class WolfensteinAsciiRenderer {
           let fBg = 0;
           let fBb = 0;
           let fBold = 0;
-          if (isIndiaSky) {
+          if (isCanyonSky) {
+            const strata = Math.floor(fujiVertT * 5);
+            const sunlitTop = row <= fujiTopRow + 1;
+            fCh = sunlitTop ? 61 : strata % 2 === 0 ? 35 : 58;
+            fFr = sunlitTop ? 250 : strata === 1 ? 228 : strata === 3 ? 236 : 196;
+            fFg = sunlitTop ? 156 : strata === 1 ? 102 : strata === 3 ? 172 : 76;
+            fFb = sunlitTop ? 92 : strata === 1 ? 66 : strata === 3 ? 128 : 58;
+            fBr = sunlitTop ? 176 : strata === 1 ? 132 : strata === 3 ? 152 : 108;
+            fBg = sunlitTop ? 88 : strata === 1 ? 52 : strata === 3 ? 96 : 44;
+            fBb = sunlitTop ? 48 : strata === 1 ? 38 : strata === 3 ? 72 : 38;
+            fBold = sunlitTop ? 1 : 0;
+          } else if (isIndiaSky) {
             const topGold = row <= fujiTopRow + 2;
             fCh = topGold ? 42 : row % 2 === 0 ? 61 : 35;
             fFr = topGold ? 255 : 228;
@@ -692,20 +767,22 @@ export class WolfensteinAsciiRenderer {
     const rayDirY1 = dirY + planeY;
     const posZ = rows * 0.52;
 
-    if (isAlpine3D) {
-      // Unified front-to-back 3D Alpine Heightfield DDA:
+    if (isHeightfield3D) {
+      // Unified front-to-back 3D Heightfield DDA for BOTH Himavat Alpine Peaks AND Red Canyon Abyss:
       // - Zero per-cell fbm2D calls (reads O(1) cached chunk elevations)
-      // - Never loads distant chunks (uses getTileIfLoaded / getAlpineElevationIfLoaded)
-      // - Renders crisp vertical snow-and-ice step faces, overhanging snow cornices,
-      //   dark base shadow seams, and glowing '^' jump-point markers on climbable ledges!
+      // - Never loads distant chunks (uses getTileIfLoaded / getTerrainElevationIfLoaded)
+      // - Renders crisp vertical step faces, overhanging rims, deep red-rock abyss gorges with
+      //   turquoise canyon rivers far below, crimson suspension bridges, and glowing '^' jump-point markers!
       const startMapX = Math.floor(view.camX);
       const startMapY = Math.floor(view.camY);
-      const startTile = world.getTileIfLoaded(startMapX, startMapY) ?? TileType.SnowSlope;
-      const startElev = world.getAlpineElevationIfLoaded(startMapX, startMapY) ?? alpinePlayerZ;
+      const startTile =
+        world.getTileIfLoaded(startMapX, startMapY) ??
+        (isCanyon3D ? TileType.RedRockSlope : TileType.SnowSlope);
+      const startElev = world.getTerrainElevationIfLoaded(startMapX, startMapY) ?? alpinePlayerZ;
       const pulse = 0.84 + 0.16 * Math.sin(tSec * 4.8);
-      const ambR = Math.max(0.68, ambient.r);
-      const ambG = Math.max(0.72, ambient.g);
-      const ambB = Math.max(0.78, ambient.b);
+      const ambR = isCanyon3D ? Math.max(0.84, ambient.r) : Math.max(0.68, ambient.r);
+      const ambG = isCanyon3D ? Math.max(0.76, ambient.g) : Math.max(0.72, ambient.g);
+      const ambB = isCanyon3D ? Math.max(0.72, ambient.b) : Math.max(0.78, ambient.b);
 
       for (let col = 0; col < cols; col++) {
         const camXNorm = (2 * col) / cols - 1;
@@ -742,7 +819,7 @@ export class WolfensteinAsciiRenderer {
         let prevDist = 0.14;
         let topDrawnRow = rows;
         let side: 0 | 1 = 0;
-        const maxSteps = 28;
+        const maxSteps = isCanyon3D ? 36 : 28;
 
         for (let step = 0; step < maxSteps; step++) {
           if (sideDistX < sideDistY) {
@@ -759,10 +836,10 @@ export class WolfensteinAsciiRenderer {
           const reachedMax = rawDist >= effectiveMaxDist;
           const currDist = Math.max(prevDist + 0.01, Math.min(effectiveMaxDist, rawDist));
 
-          // Peek next tile/elevation (non-loading O(1) lookup) so we can highlight drop-off snow lips cleanly
+          // Peek next tile/elevation (non-loading O(1) lookup) so we can highlight drop-off lips cleanly
           const nextTile = reachedMax ? null : world.getTileIfLoaded(mapX, mapY);
           const nextElev =
-            nextTile !== null ? (world.getAlpineElevationIfLoaded(mapX, mapY) ?? prevElev) : prevElev;
+            nextTile !== null ? (world.getTerrainElevationIfLoaded(mapX, mapY) ?? prevElev) : prevElev;
 
           // 1) Paint horizontal snow/water/shrine plateau surface of (prevTile, prevElev) across [prevDist..currDist]
           if (prevElev < alpineEyeZ - 0.02 && topDrawnRow > 0) {
@@ -775,7 +852,10 @@ export class WolfensteinAsciiRenderer {
             if (platNear >= platFar) {
               const altLift = Math.min(28, prevElev * 8.5);
               const isDropEdge = nextTile !== null && !isRaycastWallTile(nextTile) && nextElev < prevElev - 0.25;
+              const isAbyssDropEdge = isCanyon3D && nextTile === TileType.CanyonAbyss;
               const isWaterPlat = prevTile === TileType.Water;
+              const isCanyonAbyssPlat = isCanyon3D && prevTile === TileType.CanyonAbyss;
+              const isCanyonBridgePlat = isCanyon3D && prevTile === TileType.Bridge;
               const isRoadPlat =
                 prevTile === TileType.StoneRoad ||
                 prevTile === TileType.StoneFloor ||
@@ -786,7 +866,7 @@ export class WolfensteinAsciiRenderer {
               for (let row = platFar; row <= platNear; row++) {
                 const denom = Math.max(0.35, row - horizon + 0.5);
                 const rowDist = Math.min(currDist, Math.max(prevDist, (dzEye * alpineElevScale) / denom));
-                const fogFactor = compute3DFogFactor(rowDist, effectiveMaxDist, 0.06);
+                const fogFactor = compute3DFogFactor(rowDist, effectiveMaxDist, isCanyonAbyssPlat ? 0.14 : 0.06);
 
                 const wxF = view.camX + rayDirX * rowDist;
                 const wyF = view.camY + rayDirY * rowDist;
@@ -804,7 +884,90 @@ export class WolfensteinAsciiRenderer {
                 let bb = 186 + altLift * 1.3;
                 let bold = 0;
 
-                if (isWaterPlat) {
+                if (isCanyonAbyssPlat) {
+                  // Ultra-deep canyon gorge floor far below with shimmering Grand Canyon emerald-turquoise river!
+                  const ripple = Math.sin(wxF * 3.8 + tSec * 3.2 + Math.cos(wyF * 2.9));
+                  const centerRiver = Math.abs(Math.sin((wxF + wyF) * 0.25)) < 0.72;
+                  if (centerRiver) {
+                    ch = ripple > 0.36 ? 126 : ripple < -0.36 ? 61 : 45; // '~' '=' '-'
+                    fr = ripple > 0.36 ? 118 : 42;
+                    fg = ripple > 0.36 ? 242 : 196;
+                    fb = ripple > 0.36 ? 226 : 182;
+                    br = 10;
+                    bg = 48;
+                    bb = 54;
+                    bold = ripple > 0.48 ? 1 : 0;
+                  } else {
+                    ch = 58;
+                    fr = 76;
+                    fg = 32;
+                    fb = 26;
+                    br = 22;
+                    bg = 10;
+                    bb = 10;
+                  }
+                } else if (isCanyonBridgePlat) {
+                  // Iconic Crimson Suspension Bridge deck planks & scarlet safety edge rails!
+                  const railEdge =
+                    fx < 0.11 || fx > 0.89 || fy < 0.11 || fy > 0.89;
+                  const plankSeam = ((Math.floor(fx * 6) + Math.floor(fy * 6)) & 1) === 0;
+                  if (railEdge && isAbyssDropEdge) {
+                    ch = 124; // '|' crimson railing post
+                    fr = 255;
+                    fg = 104;
+                    fb = 92;
+                    br = 138;
+                    bg = 24;
+                    bb = 24;
+                    bold = 1;
+                  } else {
+                    ch = plankSeam ? 61 : 35; // '=' '#'
+                    fr = plankSeam ? 248 : 212;
+                    fg = plankSeam ? 114 : 68;
+                    fb = plankSeam ? 96 : 62;
+                    br = plankSeam ? 122 : 94;
+                    bg = plankSeam ? 28 : 22;
+                    bb = plankSeam ? 26 : 22;
+                    bold = plankSeam ? 1 : 0;
+                  }
+                } else if (isCanyon3D) {
+                  // Bryce Canyon & Red Valley stratified terracotta/crimson/ochre sandstone plateau!
+                  const tierBand = Math.abs(Math.round(prevElev / 0.6)) % 5;
+                  const grain = ((Math.floor(fx * 4) * 11 + Math.floor(fy * 4) * 17 + wxI + wyI) % 13) === 0;
+                  if (isAbyssDropEdge && row === platFar) {
+                    // Warning bright sandstone rim lip overhanging the lethal deep chasm!
+                    ch = 61; // '='
+                    fr = 255;
+                    fg = 216;
+                    fb = 138;
+                    br = 168;
+                    bg = 62;
+                    bb = 36;
+                    bold = 1;
+                  } else if (isDropEdge && row === platFar) {
+                    ch = 126; // '~' sunlit sandstone terrace lip
+                    fr = 252;
+                    fg = 212;
+                    fb = 148;
+                    br = 164;
+                    bg = 74;
+                    bb = 42;
+                    bold = 1;
+                  } else {
+                    ch = grain ? 58 : ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0 ? 46 : 44;
+                    if (tierBand === 0) {
+                      fr = 244; fg = 132; fb = 76; br = 142; bg = 58; bb = 32;
+                    } else if (tierBand === 1) {
+                      fr = 212; fg = 76; fb = 64; br = 114; bg = 34; bb = 30;
+                    } else if (tierBand === 2) {
+                      fr = 242; fg = 166; fb = 88; br = 148; bg = 76; bb = 36;
+                    } else if (tierBand === 3) {
+                      fr = 242; fg = 204; fb = 160; br = 152; bg = 104; bb = 72;
+                    } else {
+                      fr = 224; fg = 98; fb = 78; br = 126; bg = 46; bb = 36;
+                    }
+                  }
+                } else if (isWaterPlat) {
                   const ripple = Math.sin(wxF * 4.5 + tSec * 3.8 + Math.sin(wyF * 3.2));
                   ch = ripple > 0.42 ? 126 : ripple < -0.42 ? 61 : 45;
                   fr = ripple > 0.42 ? 178 : 96;
@@ -1019,7 +1182,107 @@ export class WolfensteinAsciiRenderer {
                 let bold = 0;
                 let emissive = false;
 
-                if (v < 0.24) {
+                if (isCanyon3D) {
+                  // Red Canyon Abyss & Climbable Valley Stratified Sandstone Cliff Faces!
+                  const worldZAtRow = nextElev - v * stepDelta;
+                  const strataIdx = Math.abs(Math.floor(worldZAtRow * 1.45)) % 5;
+                  const isBridgeSide = nextTile === TileType.Bridge && v < 0.14;
+                  if (isBridgeSide) {
+                    // Crimson suspension bridge girder & railing silhouette seen across the chasm!
+                    ch = 61; // '='
+                    fr = 255;
+                    fg = 96;
+                    fb = 84;
+                    br = 148;
+                    bg = 24;
+                    bb = 24;
+                    bold = 1;
+                    emissive = true;
+                  } else if (v < 0.24 && !isSheerCliff) {
+                    if (chevronBand) {
+                      ch = 94; // '^' radiant turquoise-gold jump-point indicator on climbable valley steps!
+                      fr = 255;
+                      fg = 236 * pulse;
+                      fb = 112 * pulse;
+                      br = 156;
+                      bg = 56;
+                      bb = 24;
+                      bold = 1;
+                      emissive = true;
+                    } else if (isClimbableJumpPoint && currDist < 13.5) {
+                      ch = 61; // '=' bright sunlit sandstone rim cap
+                      fr = 255;
+                      fg = 224;
+                      fb = 154;
+                      br = 176;
+                      bg = 78;
+                      bb = 36;
+                      bold = 1;
+                      emissive = true;
+                    } else {
+                      ch = 61;
+                      fr = 246 * faceLight;
+                      fg = 176 * faceLight;
+                      fb = 116 * faceLight;
+                      br = 154 * faceLight;
+                      bg = 72 * faceLight;
+                      bb = 40 * faceLight;
+                      bold = 1;
+                    }
+                  } else if (v >= 0.86 && !isSheerCliff) {
+                    // Deep sandstone shadow crease separating terraced canyon steps
+                    ch = 95; // '_'
+                    fr = 98 * faceLight;
+                    fg = 38 * faceLight;
+                    fb = 28 * faceLight;
+                    br = 34 * faceLight;
+                    bg = 12 * faceLight;
+                    bb = 10 * faceLight;
+                  } else if (
+                    chevronBand &&
+                    !isSheerCliff &&
+                    v >= 0.34 &&
+                    v <= 0.72 &&
+                    Math.abs(wallX - 0.5) < 0.16
+                  ) {
+                    ch = 94; // '^' mid-face climb chevron
+                    fr = 255;
+                    fg = 238 * pulse;
+                    fb = 118 * pulse;
+                    br = 132;
+                    bg = 44;
+                    bb = 22;
+                    bold = 1;
+                    emissive = true;
+                  } else {
+                    // Grand Canyon / Bryce Canyon geological sandstone stratification!
+                    const depthShadow = isSheerCliff ? Math.max(0.32, 1.05 - v * 0.65) : 1.0 - v * 0.24;
+                    const pat = (uCell + Math.floor(worldZAtRow * 3) + mapX + mapY) % 4;
+                    ch = pat === 0 ? 61 : pat === 1 ? 35 : pat === 2 ? 124 : 58; // '=' '#' '|' ':'
+                    let sr = 228;
+                    let sg = 104;
+                    let sb = 58;
+                    let sbr = 124;
+                    let sbg = 46;
+                    let sbb = 28;
+                    if (strataIdx === 1) {
+                      sr = 188; sg = 54; sb = 46; sbr = 92; sbg = 24; sbb = 24;
+                    } else if (strataIdx === 2) {
+                      sr = 236; sg = 148; sb = 74; sbr = 136; sbg = 68; sbb = 32;
+                    } else if (strataIdx === 3) {
+                      sr = 240; sg = 198; sb = 152; sbr = 142; sbg = 96; sbb = 66;
+                    } else if (strataIdx === 4) {
+                      sr = 204; sg = 74; sb = 66; sbr = 108; sbg = 34; sbb = 30;
+                    }
+                    fr = sr * faceLight * depthShadow;
+                    fg = sg * faceLight * depthShadow;
+                    fb = sb * faceLight * depthShadow;
+                    br = sbr * faceLight * depthShadow;
+                    bg = sbg * faceLight * depthShadow;
+                    bb = sbb * faceLight * depthShadow;
+                    bold = isSheerCliff && strataIdx === 3 ? 1 : 0;
+                  }
+                } else if (v < 0.24) {
                   // Crisp overhanging sunlit snow cornice lip + unmistakable radiant '^' jump-point chevrons on climbable steps!
                   if (chevronBand) {
                     ch = 94; // '^' radiant gold-cyan climbable jump-point indicator!
@@ -1837,8 +2100,8 @@ export class WolfensteinAsciiRenderer {
     // ------------------------------------------------------------------
     this.objectsScratch.length = 0;
 
-    // Scan local frustum grid around camera for 3D props (bamboo, sakura, tall pines, torii, lanterns, braziers, chests)
-    const propRadius = isAlpine3D ? 13 : 18;
+    // Scan local frustum grid around camera for 3D props (bamboo, sakura, tall pines, hoodoos, checkpoints, torii, lanterns)
+    const propRadius = isAlpine3D ? 13 : isCanyon3D ? 16 : 18;
     const minTileX = Math.floor(view.camX - propRadius);
     const maxTileX = Math.floor(view.camX + propRadius);
     const minTileY = Math.floor(view.camY - propRadius);
@@ -1846,7 +2109,7 @@ export class WolfensteinAsciiRenderer {
 
     for (let ty = minTileY; ty <= maxTileY; ty++) {
       for (let tx = minTileX; tx <= maxTileX; tx++) {
-        const tile = isAlpine3D ? world.getTileIfLoaded(tx, ty) : world.getTile(tx, ty);
+        const tile = isHeightfield3D ? world.getTileIfLoaded(tx, ty) : world.getTile(tx, ty);
         if (tile === null || !is3DPropTile(tile)) continue;
         const ox = tx + 0.5;
         const oy = ty + 0.5;
@@ -1862,7 +2125,7 @@ export class WolfensteinAsciiRenderer {
         let portal: PortalPoint | undefined;
         let relic: RelicAltarPoint | undefined;
         let archMon: MonumentPoint | undefined;
-        if (tile === TileType.ToriiCore) {
+        if (tile === TileType.ToriiCore || tile === TileType.CanyonCheckpoint) {
           const sh = world.shrines.find((s) => s.x === tx && s.y === ty);
           shrineAttuned = Boolean(sh?.attuned);
         } else if (tile === TileType.Portal) {
@@ -1945,6 +2208,25 @@ export class WolfensteinAsciiRenderer {
       });
     }
 
+    // Add Rare Passive Canyon Wildlife (soaring giant birds, wild cats, canyon bats)
+    for (let i = 0; i < wildlife.length; i++) {
+      const w = wildlife[i];
+      const dx = w.x - view.camX;
+      const dy = w.y - view.camY;
+      const distSq = dx * dx + dy * dy;
+      const maxRange = w.kind === 'giant-bird' ? 38 : 26;
+      if (distSq > maxRange * maxRange || distSq < 0.15) continue;
+      if (dx * dirX + dy * dirY < 0.15) continue;
+      this.objectsScratch.push({
+        kind: 'wildlife',
+        x: w.x,
+        y: w.y,
+        distSq,
+        wildlife: w,
+        variant: w.id & 15,
+      });
+    }
+
     // Add Projectiles
     for (let i = 0; i < projectiles.length; i++) {
       const p = projectiles[i];
@@ -1976,14 +2258,19 @@ export class WolfensteinAsciiRenderer {
 
       const transformX = invDet * (dirY * relX - dirX * relY);
       const transformY = invDet * (-planeY * relX + planeX * relY); // Depth Z
-      const objMaxDist = obj.kind === 'monument' ? Math.max(effectiveMaxDist, 42) : effectiveMaxDist;
+      const objMaxDist =
+        obj.kind === 'monument'
+          ? Math.max(effectiveMaxDist, 42)
+          : obj.kind === 'wildlife' && obj.wildlife?.kind === 'giant-bird'
+            ? Math.max(effectiveMaxDist, 36)
+            : effectiveMaxDist;
       if (transformY <= 0.28 || transformY > objMaxDist) continue;
 
       const screenX = Math.floor((cols * 0.5) * (1 + transformX / transformY));
       const fogFactor = compute3DFogFactor(
         transformY,
         objMaxDist,
-        obj.kind === 'monument' ? 0.28 : obj.kind === 'enemy' ? 0.22 : 0.10
+        obj.kind === 'monument' || obj.kind === 'wildlife' ? 0.28 : obj.kind === 'enemy' ? 0.22 : 0.10
       );
 
       // Compute dynamic light at object world position
@@ -2006,11 +2293,13 @@ export class WolfensteinAsciiRenderer {
       lg = Math.min(1.65, lg);
       lb = Math.min(1.65, lb);
 
-      // On 3D Alpine Peaks, anchor every tree, Yeti, Bigfoot, Torii, Monument, and projectile
-      // directly onto its true mountain terrace elevation!
+      // Anchor every object on Alpine Peaks & Red Canyon directly onto its true 3D elevation (or flight altitude)!
       let objHorizon = horizon;
-      if (isAlpine3D) {
-        const objElev = world.getAlpineElevation(obj.x, obj.y);
+      if (isHeightfield3D) {
+        const objElev =
+          obj.kind === 'wildlife' && obj.wildlife
+            ? obj.wildlife.z
+            : world.getTerrainElevation(obj.x, obj.y);
         objHorizon = horizon - Math.round(((objElev - alpinePlayerZ) * alpineElevScale) / transformY);
       }
 
@@ -2080,6 +2369,24 @@ export class WolfensteinAsciiRenderer {
         this.draw3DCrocodile(
           terminal,
           obj.crocodile,
+          screenX,
+          objHorizon,
+          transformY,
+          rows,
+          cols,
+          tSec,
+          lr,
+          lg,
+          lb,
+          fogFactor,
+          fogR,
+          fogG,
+          fogB
+        );
+      } else if (obj.kind === 'wildlife' && obj.wildlife) {
+        this.draw3DWildlife(
+          terminal,
+          obj.wildlife,
           screenX,
           objHorizon,
           transformY,
@@ -2344,6 +2651,12 @@ export class WolfensteinAsciiRenderer {
     } else if (tile === TileType.MonumentArch) {
       heightScale = 2.35;
       widthScale = 1.08;
+    } else if (tile === TileType.RedHoodoo) {
+      heightScale = 2.55;
+      widthScale = 1.18;
+    } else if (tile === TileType.CanyonCheckpoint) {
+      heightScale = 1.62;
+      widthScale = 1.05;
     }
 
     const sprH = Math.max(3, Math.floor(baseH * heightScale));
@@ -2524,6 +2837,89 @@ export class WolfensteinAsciiRenderer {
               bg = 26 * cyl;
               bb = 20 * cyl;
             }
+          }
+        } else if (tile === TileType.RedHoodoo) {
+          // Iconic Bryce Canyon sculpted terracotta sandstone hoodoo spire (wide caprock, eroded waist, stratified base!)
+          const dxH = Math.abs(u - 0.5);
+          const waistWave =
+            v < 0.22
+              ? 0.28 + Math.sin(v * 14) * 0.05 // mushroom caprock crown
+              : v < 0.42
+                ? 0.14 + Math.sin(v * 20 + variant) * 0.03 // narrow eroded neck
+                : 0.20 + (v - 0.42) * 0.34 + Math.sin(v * 18 + variant) * 0.035; // terraced sandstone pedestal
+          if (dxH <= waistWave && v > 0.05) {
+            hit = true;
+            const cyl = 0.54 + Math.cos(((u - 0.5) / Math.max(0.08, waistWave) + 0.24) * 1.35) * 0.52;
+            const band = Math.floor(v * 7 + variant) % 4;
+            const capHighlight = v < 0.14;
+            ch = capHighlight ? 61 : band === 0 ? 35 : band === 1 ? 61 : band === 2 ? 124 : 58;
+            if (capHighlight) {
+              fr = 250 * cyl; fg = 196 * cyl; fb = 142 * cyl;
+              br = 152 * cyl; bg = 82 * cyl; bb = 46 * cyl;
+              bold = 1;
+            } else if (band === 0) {
+              fr = 238 * cyl; fg = 114 * cyl; fb = 62 * cyl;
+              br = 132 * cyl; bg = 48 * cyl; bb = 26 * cyl;
+            } else if (band === 1) {
+              fr = 196 * cyl; fg = 64 * cyl; fb = 54 * cyl;
+              br = 98 * cyl; bg = 28 * cyl; bb = 26 * cyl;
+            } else if (band === 2) {
+              fr = 242 * cyl; fg = 186 * cyl; fb = 136 * cyl;
+              br = 136 * cyl; bg = 86 * cyl; bb = 56 * cyl;
+            } else {
+              fr = 224 * cyl; fg = 92 * cyl; fb = 58 * cyl;
+              br = 118 * cyl; bg = 42 * cyl; bb = 28 * cyl;
+            }
+          }
+        } else if (tile === TileType.CanyonCheckpoint) {
+          // Glowing Red-Rock Cairn Pedestal + Tall Pole + Waving Crimson-Gold Checkpoint Banner Flag!
+          const pole = Math.abs(u - 0.38) < 0.045 && v > 0.14 && v < 0.86;
+          const orb = Math.hypot((u - 0.38) * 1.5, (v - 0.12) * 2.0) < 0.14;
+          const flagWave = Math.sin(u * 12 - tSec * 6.0) * 0.04;
+          const inFlag =
+            u >= 0.42 &&
+            u <= 0.88 &&
+            v >= 0.16 + flagWave &&
+            v <= 0.44 + flagWave - (u - 0.42) * 0.18;
+          const inCairn =
+            v >= 0.72 && Math.abs(u - 0.42) < 0.16 + (v - 0.72) * 0.95;
+
+          if (orb) {
+            hit = true;
+            emissive = true;
+            bold = 1;
+            ch = 42; // '*'
+            fr = shrineAttuned ? 128 : 255;
+            fg = shrineAttuned ? 255 : 224;
+            fb = shrineAttuned ? 228 : 104;
+            br = shrineAttuned ? 24 : 152;
+            bg = shrineAttuned ? 118 : 96;
+            bb = shrineAttuned ? 104 : 24;
+          } else if (inFlag) {
+            hit = true;
+            emissive = true;
+            bold = 1;
+            ch = (Math.floor(u * 10 + tSec * 4) & 1) === 0 ? 61 : 126; // '=' '~'
+            fr = shrineAttuned ? 94 : 255;
+            fg = shrineAttuned ? 242 : 138;
+            fb = shrineAttuned ? 216 : 64;
+            br = shrineAttuned ? 18 : 164;
+            bg = shrineAttuned ? 98 : 44;
+            bb = shrineAttuned ? 88 : 24;
+          } else if (pole) {
+            hit = true;
+            ch = 124; // '|'
+            fr = 242; fg = 218; fb = 176;
+            br = 96; bg = 64; bb = 42;
+            bold = 1;
+          } else if (inCairn) {
+            hit = true;
+            const rim = v < 0.78;
+            ch = rim ? 61 : 35;
+            fr = rim ? 248 : 208;
+            fg = rim ? 174 : 104;
+            fb = rim ? 112 : 64;
+            br = 112; bg = 48; bb = 28;
           }
         } else if (tile === TileType.ToriiCore) {
           // Iconic 3D Japanese Vermilion Torii Gate with curved kasagi top beam & glowing spirit seal
@@ -4495,6 +4891,88 @@ export class WolfensteinAsciiRenderer {
         72,
         1
       );
+    }
+  }
+
+  /**
+   * Renders rare, passive Red Canyon wildlife (Canyon Cougar, Giant Canyon Condor,
+   * Shadow Gorge Bat) in 3D with full column + heightfield cell Z-buffer occlusion.
+   */
+  private draw3DWildlife(
+    terminal: AsciiTerminalBuffer,
+    w: WildlifeEntity,
+    screenX: number,
+    horizon: number,
+    depth: number,
+    rows: number,
+    cols: number,
+    tSec: number,
+    lr: number,
+    lg: number,
+    lb: number,
+    fog: number,
+    fogR: number,
+    fogG: number,
+    fogB: number
+  ): void {
+    const spec = WILDLIFE_SPECS[w.kind];
+    const baseH = rows / depth;
+    const baseW = (cols * 0.56) / depth;
+
+    const sprH = Math.max(4, Math.min(rows * 1.15, Math.floor(baseH * spec.heightScale3D)));
+    const sprW = Math.max(6, Math.min(cols * 1.15, Math.floor(baseW * spec.widthScale3D)));
+
+    const groundY = horizon + Math.floor(baseH * 0.50);
+    // Airborne wildlife (Condors & Bats) sit centered at their projected altitude (objHorizon already shifted by w.z);
+    // ground wild-cat stands cleanly on its sandstone ledge.
+    const airborne = w.kind !== 'wild-cat';
+    const endY = airborne ? horizon + Math.floor(sprH * 0.5) : groundY;
+    const startY = endY - sprH;
+    const startX = screenX - Math.floor(sprW * 0.5);
+    const endX = startX + sprW;
+
+    const clampStartX = Math.max(0, startX);
+    const clampEndX = Math.min(cols - 1, endX);
+    const clampStartY = Math.max(0, startY);
+    const clampEndY = Math.min(rows - 1, endY);
+
+    for (let col = clampStartX; col <= clampEndX; col++) {
+      if (depth >= this.zBuffer[col]) continue;
+      const u = (col - startX) / Math.max(1, sprW);
+
+      for (let row = clampStartY; row <= clampEndY; row++) {
+        if (this.useAlpineCellZ && depth >= this.alpineCellZBuffer[row * cols + col]) continue;
+        const v = (row - startY) / Math.max(1, sprH);
+
+        const cell = sample3DWildlifeCell(w.kind, u, v, tSec, w.wingPhase);
+        if (!cell.hit) continue;
+
+        const outFr = cell.fr * lr * fog + fogR * (1 - fog);
+        const outFg = cell.fg * lg * fog + fogG * (1 - fog);
+        const outFb = cell.fb * lb * fog + fogB * (1 - fog);
+        const outBr = cell.br * lr * fog + fogR * 0.65 * (1 - fog);
+        const outBg = cell.bg * lg * fog + fogG * 0.65 * (1 - fog);
+        const outBb = cell.bb * lb * fog + fogB * 0.65 * (1 - fog);
+
+        terminal.setCell(col, row, cell.ch, outFr, outFg, outFb, outBr, outBg, outBb, cell.bold);
+      }
+    }
+
+    // Subtle naturalist sighting tag when nearby and unobstructed
+    if (depth < 14 && startY > 2 && screenX >= 8 && screenX < cols - 8 && depth < this.zBuffer[screenX]) {
+      const label = w.discovered ? spec.name : 'Rare Wildlife';
+      const labelRow = Math.max(1, startY - 1);
+      if (!this.useAlpineCellZ || depth < this.alpineCellZBuffer[labelRow * cols + screenX]) {
+        terminal.drawText(
+          screenX - Math.floor(label.length / 2),
+          labelRow,
+          label,
+          255,
+          224,
+          156,
+          1
+        );
+      }
     }
   }
 

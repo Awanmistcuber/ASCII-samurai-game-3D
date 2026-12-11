@@ -114,8 +114,11 @@ import {
   STANCES,
   SaveGameData,
   TileType,
+  WildlifeEntity,
 } from './types';
+import { createCanyonWildlife, stepCanyonWildlife } from './wildlife';
 import {
+  CANYON_RIM_Z,
   ProceduralWorld,
   TOTAL_WORLD_TILES,
   WORLD_HEIGHT,
@@ -274,6 +277,9 @@ export class SamuraiGameEngine {
   // Entities & zero-GC SoA particle ring buffer
   private enemies: EnemyEntity[] = [];
   private crocodiles: CrocodileEntity[] = [];
+  private wildlife: WildlifeEntity[] = [];
+  private activeCheckpoint: { x: number; y: number; z: number; angle: number; name: string } | null = null;
+  private canyonAbyssFallTimer = 0;
   private nextCrocId = 1;
   private crocSpawnTimer = 0.4;
   private crocLeapOverlayTimer = 0;
@@ -835,13 +841,14 @@ export class SamuraiGameEngine {
   public triggerDashOrJump(): void {
     this.ambientAudio.unlock(this.audio.getContext());
     if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
-    if (this.viewMode === 'isometric' || this.isAlpineRealm()) {
+    if (this.viewMode === 'isometric' || this.isHeightfieldRealm()) {
       const groundZNow = this.getGroundElevationAt(this.playerX, this.playerY);
-      if (this.playerZ <= groundZNow + 0.08 && this.plungeAirTimer <= 0) {
-        this.playerVz = this.isAlpineRealm() ? 7.6 : 7.4;
+      if (this.playerZ <= groundZNow + 0.14 && this.plungeAirTimer <= 0) {
+        this.playerVz = this.isCanyonRealm() ? 8.3 : this.isAlpineRealm() ? 7.6 : 7.4;
         this.audio.playDash();
         if (this.isAlpineRealm()) this.spawnSnowJumpPuff(this.playerX, this.playerY, groundZNow);
       } else {
+        this.jumpBufferTimer = 0.16;
         this.dashBufferTimer = 0.14;
       }
     } else {
@@ -889,13 +896,17 @@ export class SamuraiGameEngine {
     this.world = new ProceduralWorld(chosenSeed, realmId);
     this.weatherState = createWeatherState(REALMS[realmId].defaultWeather);
     const isAlpine = REALMS[realmId].visualTheme === 'alpine';
+    const isCanyon = REALMS[realmId].visualTheme === 'canyon';
     this.seasonState = createSeasonState(
-      REALMS[realmId].visualTheme === 'frost' || isAlpine ? 'winter' : 'spring',
+      REALMS[realmId].visualTheme === 'frost' || isAlpine ? 'winter' : isCanyon ? 'summer' : 'spring',
       90,
-      isAlpine ? 0.94 : undefined
+      isAlpine ? 0.94 : isCanyon ? 0 : undefined
     );
     if (isAlpine) {
       this.weatherState.intensity = 0.94;
+    } else if (isCanyon) {
+      this.weatherState.current = 'clear';
+      this.weatherState.intensity = 0;
     }
     this.armory = createInitialArmory();
     this.campaign = createInitialCampaign();
@@ -917,15 +928,17 @@ export class SamuraiGameEngine {
     this.plungeAirTimer = 0;
     this.plungeFlash = 0;
 
-    this.playerX = this.world.spawnX - 2.0;
+    this.playerX = isCanyon ? this.world.spawnX + 0.5 : this.world.spawnX - 2.0;
     this.playerY = this.world.spawnY + 0.5;
     this.playerZ = this.getGroundElevationAt(this.playerX, this.playerY);
     this.playerVz = 0;
-    this.isoCamZ = this.playerZ * 0.45;
+    this.isoCamZ = isCanyon ? this.playerZ : this.playerZ * 0.45;
     const firstShrine = this.world.shrines[0];
-    this.playerAngle = firstShrine
-      ? Math.atan2(firstShrine.y - this.playerY, firstShrine.x - this.playerX)
-      : -0.18;
+    this.playerAngle = isCanyon
+      ? 0.0
+      : firstShrine
+        ? Math.atan2(firstShrine.y - this.playerY, firstShrine.x - this.playerX)
+        : -0.18;
 
     this.playerMaxHp = 120;
     this.playerHp = 120;
@@ -967,6 +980,21 @@ export class SamuraiGameEngine {
     this.clearPools();
     this.enemies = [];
     this.crocodiles = [];
+    this.wildlife = isCanyon
+      ? createCanyonWildlife(
+          (x, y) => this.world.getTerrainElevationIfLoaded(Math.floor(x), Math.floor(y)) ?? CANYON_RIM_Z
+        )
+      : [];
+    this.activeCheckpoint = isCanyon
+      ? {
+          x: this.playerX,
+          y: this.playerY,
+          z: this.playerZ,
+          angle: 0.0,
+          name: 'Rim Overlook',
+        }
+      : null;
+    this.canyonAbyssFallTimer = 0;
     this.crocSpawnTimer = 0.2;
     this.crocLeapOverlayTimer = 0;
     this.wasPlayerInWater = false;
@@ -1055,9 +1083,23 @@ export class SamuraiGameEngine {
     this.playerAngle = -0.18;
     this.playerZ = this.getGroundElevationAt(this.playerX, this.playerY);
     this.playerVz = 0;
-    this.isoCamZ = this.playerZ * 0.45;
+    this.isoCamZ = REALMS[realmId].visualTheme === 'canyon' ? this.playerZ : this.playerZ * 0.45;
     this.crocodiles = [];
     this.crocLeapOverlayTimer = 0;
+    this.canyonAbyssFallTimer = 0;
+    const isCanyonLoaded = REALMS[realmId].visualTheme === 'canyon';
+    this.wildlife = isCanyonLoaded
+      ? createCanyonWildlife((x, y) => this.world.getTerrainElevation(x, y))
+      : [];
+    this.activeCheckpoint = isCanyonLoaded
+      ? {
+          x: this.playerX,
+          y: this.playerY,
+          z: this.playerZ,
+          angle: this.playerAngle,
+          name: 'Rim Overlook',
+        }
+      : null;
     this.wasPlayerInWater = this.world.isWaterAt(this.playerX, this.playerY);
     this.world.ensureChunksAround(this.playerX, this.playerY, this.getActiveChunkRadius());
 
@@ -1273,6 +1315,14 @@ export class SamuraiGameEngine {
     return REALMS[this.world.realmId].visualTheme === 'alpine';
   }
 
+  private isCanyonRealm(): boolean {
+    return REALMS[this.world.realmId].visualTheme === 'canyon';
+  }
+
+  private isHeightfieldRealm(): boolean {
+    return this.isAlpineRealm() || this.isCanyonRealm();
+  }
+
   private getGroundElevationAt(wx: number, wy: number): number {
     const tile = this.world.getTile(wx, wy);
     return getTileElevationInfo(
@@ -1280,8 +1330,44 @@ export class SamuraiGameEngine {
       wx,
       wy,
       (x, y) => this.world.getTile(x, y),
-      (x, y) => this.world.getAlpineElevation(x, y)
+      (x, y) => this.world.getTerrainElevation(x, y)
     ).groundZ;
+  }
+
+  public respawnAtCheckpoint(): void {
+    const cp = this.activeCheckpoint ?? {
+      x: this.world.spawnX + 0.5,
+      y: this.world.spawnY + 0.5,
+      z: this.isCanyonRealm() ? CANYON_RIM_Z : 0,
+      angle: 0.0,
+      name: 'Rim Overlook',
+    };
+    this.playerX = cp.x;
+    this.playerY = cp.y;
+    this.playerZ = Math.max(cp.z, this.getGroundElevationAt(cp.x, cp.y));
+    this.playerAngle = cp.angle;
+    this.playerVz = 0;
+    this.isoCamZ = this.isCanyonRealm() ? this.playerZ : this.playerZ * 0.45;
+    this.playerHp = this.playerMaxHp;
+    this.playerTrailHp = this.playerMaxHp;
+    this.playerStamina = this.playerMaxStamina;
+    this.canyonAbyssFallTimer = 0;
+    this.pendingDefeat = false;
+    this.defeatDelayTimer = 0;
+    this.outcome = null;
+    this.lastDamageSource = null;
+    this.invulnTimer = 1.2;
+    this.playerHitFlash = 0;
+    this.cameraTrauma = 0;
+    this.world.ensureChunksAround(this.playerX, this.playerY, this.getActiveChunkRadius());
+    this.audio.playShrineChime();
+    this.reactionBanner = {
+      text: `RESPAWNED · ${cp.name.toUpperCase()}`,
+      color: '#fde68a',
+      timer: 2.2,
+    };
+    this.terminal.invalidateAll();
+    this.setPhase('playing');
   }
 
   public cycleWeather(): void {
@@ -1459,28 +1545,48 @@ export class SamuraiGameEngine {
       this.world.markRelicClaimed(qid);
     }
     this.weatherState = createWeatherState(REALMS[targetRealm].defaultWeather);
+    const isCanyonTarget = REALMS[targetRealm].visualTheme === 'canyon';
     if (REALMS[targetRealm].visualTheme === 'alpine') {
       this.seasonState = createSeasonState('winter', 90, 0.94);
       this.weatherState.intensity = 0.94;
+    } else if (isCanyonTarget) {
+      this.seasonState = createSeasonState('summer', 90, 0);
+      this.weatherState.current = 'clear';
+      this.weatherState.intensity = 0;
     } else if (REALMS[targetRealm].visualTheme === 'frost') {
       this.seasonState = createSeasonState('winter');
     } else if (this.seasonState.current === 'winter' && REALMS[targetRealm].defaultWeather !== 'snow') {
       this.seasonState = createSeasonState('spring');
     }
     this.timeOfDay = REALMS[targetRealm].defaultTimeOfDay;
-    this.playerX = this.world.spawnX - 2.0;
+    this.playerX = isCanyonTarget ? this.world.spawnX + 0.5 : this.world.spawnX - 2.0;
     this.playerY = this.world.spawnY + 0.5;
     this.playerZ = this.getGroundElevationAt(this.playerX, this.playerY);
     this.playerVz = 0;
-    this.isoCamZ = this.playerZ * 0.45;
+    this.isoCamZ = isCanyonTarget ? this.playerZ : this.playerZ * 0.45;
     const firstShrine = this.world.shrines[0];
-    this.playerAngle = firstShrine
-      ? Math.atan2(firstShrine.y - this.playerY, firstShrine.x - this.playerX)
-      : -0.18;
+    this.playerAngle = isCanyonTarget
+      ? 0.0
+      : firstShrine
+        ? Math.atan2(firstShrine.y - this.playerY, firstShrine.x - this.playerX)
+        : -0.18;
     this.portalWarpFlash = 1.0;
     this.invulnTimer = Math.max(this.invulnTimer, 1.0);
     this.enemies = [];
     this.crocodiles = [];
+    this.wildlife = isCanyonTarget
+      ? createCanyonWildlife((x, y) => this.world.getTerrainElevation(x, y))
+      : [];
+    this.activeCheckpoint = isCanyonTarget
+      ? {
+          x: this.playerX,
+          y: this.playerY,
+          z: this.playerZ,
+          angle: 0.0,
+          name: 'Rim Overlook',
+        }
+      : null;
+    this.canyonAbyssFallTimer = 0;
     this.crocLeapOverlayTimer = 0;
     this.wasPlayerInWater = false;
     this.clearPools();
@@ -1655,6 +1761,7 @@ export class SamuraiGameEngine {
   private spawnInitialEncounters(): void {
     const realmDef = REALMS[this.world.realmId];
     const roster = realmDef.enemyRoster;
+    if (this.isCanyonRealm() || roster.length === 0) return;
     const diff = realmDef.difficultyTier;
 
     // Himavat Alpine Peaks: strictly limited number of relentless Yeti & Bigfoot guardians
@@ -1996,6 +2103,10 @@ export class SamuraiGameEngine {
       this.weatherState.intensity = Math.max(0.86, this.weatherState.intensity);
       this.seasonState.current = 'winter';
       this.seasonState.snowBuildup = Math.max(0.92, this.seasonState.snowBuildup);
+    } else if (this.isCanyonRealm()) {
+      // Sun-baked USA Red Canyon stays clear/dry desert air with zero snow
+      this.seasonState.current = 'summer';
+      this.seasonState.snowBuildup = 0;
     } else {
       const seasonAdvanced = stepSeasonState(this.seasonState, this.weatherState, dt);
       if (seasonAdvanced) {
@@ -2013,9 +2124,33 @@ export class SamuraiGameEngine {
     }
 
     this.processPlayerInput(dt);
+    if (this.phase !== 'playing') return;
     this.updateProjectiles(dt);
     this.updateEnemies(dt);
     this.updateCrocodiles(dt);
+    if (this.wildlife.length > 0) {
+      const spotted = stepCanyonWildlife(
+        this.wildlife,
+        this.playerX,
+        this.playerY,
+        dt,
+        (x, y) => {
+          const t = this.world.getTileIfLoaded(x, y);
+          return t !== null && t !== TileType.CanyonAbyss && t !== TileType.RedHoodoo && t !== TileType.RockWall;
+        },
+        (x, y) => this.world.getTerrainElevationIfLoaded(Math.floor(x), Math.floor(y)) ?? CANYON_RIM_Z
+      );
+      if (spotted) {
+        this.score += 350;
+        this.audio.playShrineChime();
+        this.reactionBanner = {
+          text: `RARE WILDLIFE SPOTTED · ${spotted.name.toUpperCase()}`,
+          color: '#fde68a',
+          timer: 2.8,
+        };
+        this.emitHud();
+      }
+    }
     this.updateDynamicSpawning(dt);
     this.checkInteractables();
 
@@ -2038,8 +2173,8 @@ export class SamuraiGameEngine {
   }
 
   private getActiveChunkRadius(): number {
-    // Stream only the immediate 3x3 chunk neighborhood in 3D Alpine mode so the map loads lazily without frame spikes
-    return this.isAlpineRealm() && this.viewMode === 'first-person' ? 1 : 2;
+    // Stream only the immediate 3x3 chunk neighborhood in 3D Alpine & Red Canyon modes for lag-free FPS
+    return this.isHeightfieldRealm() && this.viewMode === 'first-person' ? 1 : 2;
   }
 
   private getAlpine3DFootSupportElevation(): number {
@@ -2073,17 +2208,19 @@ export class SamuraiGameEngine {
     if (this.justPressedKeys.has('KeyJ')) {
       this.attackBufferTimer = 0.13;
     }
-    const isAlpineFirstPerson = this.viewMode === 'first-person' && this.isAlpineRealm();
-    const groundZNow = isAlpineFirstPerson
-      ? this.getAlpine3DFootSupportElevation()
-      : this.getGroundElevationAt(this.playerX, this.playerY);
+    const isHeightfieldFirstPerson = this.viewMode === 'first-person' && this.isHeightfieldRealm();
+    const isCanyonClimbing = this.isCanyonRealm();
+    const groundZNow =
+      isHeightfieldFirstPerson || isCanyonClimbing
+        ? this.getAlpine3DFootSupportElevation()
+        : this.getGroundElevationAt(this.playerX, this.playerY);
 
     if (this.jumpBufferTimer > 0) this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
     if (this.alpineClimbPromptTimer > 0) {
       this.alpineClimbPromptTimer = Math.max(0, this.alpineClimbPromptTimer - dt);
     }
 
-    if (isAlpineFirstPerson) {
+    if (isHeightfieldFirstPerson || isCanyonClimbing) {
       // Buffer Space jumps cleanly so pressing Space while approaching or right before landing climbs ledges reliably
       if (this.justPressedKeys.has('Space')) {
         this.jumpBufferTimer = 0.16;
@@ -2093,13 +2230,15 @@ export class SamuraiGameEngine {
         this.jumpBufferTimer = 0;
         this.alpineClimbPromptTimer = 0;
         this.audio.playDash();
-        this.spawnSnowJumpPuff(this.playerX, this.playerY, groundZNow);
+        if (this.isAlpineRealm()) {
+          this.spawnSnowJumpPuff(this.playerX, this.playerY, groundZNow);
+        }
       }
       if (this.justPressedKeys.has('ShiftLeft') || this.justPressedKeys.has('ShiftRight')) {
         this.dashBufferTimer = 0.12;
       }
     } else if (this.viewMode === 'isometric') {
-      // 2.5D Isometric jump behavior — kept 100% untouched
+      // 2.5D Isometric jump behavior (including 2.5D Alpine) — kept 100% untouched
       if (this.justPressedKeys.has('Space')) {
         if (this.playerZ <= groundZNow + 0.08 && this.plungeAirTimer <= 0) {
           this.playerVz = this.isAlpineRealm() ? 7.6 : 7.4;
@@ -2265,9 +2404,9 @@ export class SamuraiGameEngine {
       this.settings.weatherEffects ? this.weatherState.intensity : 0,
       this.settings.weatherEffects ? this.seasonState.snowBuildup : 0
     ).multiplier;
-    // In 3D Alpine mode, advance vertical jump velocity BEFORE horizontal ledge collision
-    // so pressing [Space] + [W] against a +0.62 snow step lifts cleanly onto the ledge on the same jump!
-    if (isAlpineFirstPerson && this.plungeAirTimer <= 0) {
+    // In 3D Alpine & Red Canyon modes, advance vertical jump velocity BEFORE horizontal ledge collision
+    // so pressing [Space] + [W] against a +0.60/+0.62 step lifts cleanly onto the ledge on the same jump!
+    if ((isHeightfieldFirstPerson || isCanyonClimbing) && this.plungeAirTimer <= 0) {
       this.playerVz -= 21.0 * dt;
       this.playerZ += this.playerVz * dt;
     }
@@ -2302,14 +2441,15 @@ export class SamuraiGameEngine {
       }
     }
 
-    // Vertical Z-axis elevation & step/ledge physics (supports jumping onto stairs & Sky Plunge leap)
-    const targetGroundZ = isAlpineFirstPerson
-      ? this.getAlpine3DFootSupportElevation()
-      : this.getGroundElevationAt(this.playerX, this.playerY);
+    // Vertical Z-axis elevation & step/ledge physics (supports jumping onto stairs, Alpine slopes & Canyon valleys)
+    const targetGroundZ =
+      isHeightfieldFirstPerson || isCanyonClimbing
+        ? this.getAlpine3DFootSupportElevation()
+        : this.getGroundElevationAt(this.playerX, this.playerY);
     if (this.plungeAirTimer > 0) {
       this.playerZ = targetGroundZ + Math.sin((this.plungeAirTimer / 0.3) * Math.PI) * 1.95;
       this.playerVz = 0;
-    } else if (isAlpineFirstPerson) {
+    } else if (isHeightfieldFirstPerson || isCanyonClimbing) {
       if (this.playerZ <= targetGroundZ) {
         this.playerZ = targetGroundZ;
         this.playerVz = 0;
@@ -2322,7 +2462,32 @@ export class SamuraiGameEngine {
         this.playerVz = 0;
       }
     }
-    this.isoCamZ += (targetGroundZ * 0.45 - this.isoCamZ) * Math.min(1, dt * 8);
+    const desiredIsoCamZ = this.isCanyonRealm() ? targetGroundZ : targetGroundZ * 0.45;
+    this.isoCamZ += (desiredIsoCamZ - this.isoCamZ) * Math.min(1, dt * 8);
+
+    // Red Canyon Lethal Deep Abyss Fall Check (Bridges are NOT abyss, so crossing bridges is 100% safe!)
+    if (this.isCanyonRealm()) {
+      const overAbyss = this.world.isCanyonAbyssAt(this.playerX, this.playerY);
+      if (overAbyss && this.playerZ < CANYON_RIM_Z - 1.25) {
+        this.canyonAbyssFallTimer += dt;
+        this.playerVz = Math.min(this.playerVz, -5.0) - 18.0 * dt;
+        if (this.playerZ <= CANYON_RIM_Z - 4.8 || this.canyonAbyssFallTimer >= 0.48) {
+          this.playerHp = 0;
+          this.playerTrailHp = 0;
+          this.canyonAbyssFallTimer = 0;
+          this.lastDamageSource = {
+            kind: 'hazard',
+            name: 'Red Canyon Abyss',
+            detail: 'Plunged into the bottomless crimson gorge',
+          };
+          this.audio.playPlayerHurt();
+          this.finalizeOutcome(false);
+          return;
+        }
+      } else if (!overAbyss) {
+        this.canyonAbyssFallTimer = 0;
+      }
+    }
 
     if (
       this.world.getTile(this.playerX, this.playerY) === TileType.LavaRift &&
@@ -2339,17 +2504,19 @@ export class SamuraiGameEngine {
 
   private canPlayerStepOnto(wx: number, wy: number): boolean {
     if (!this.world.isPlayerTraversable(wx, wy)) return false;
-    if (!this.isAlpineRealm()) return true;
+    if (!this.isHeightfieldRealm()) return true;
+    // Allow stepping off cliff edges into the Red Canyon lethal abyss!
+    if (this.isCanyonRealm() && this.world.isCanyonAbyssAt(wx, wy)) return true;
     const nextGroundZ = this.getGroundElevationAt(wx, wy);
-    if (this.viewMode === 'first-person') {
-      // Climbable snow ledges (+0.62) require Jump (Space); show a crisp HUD prompt when bumping a jumpable step!
+    if (this.viewMode === 'first-person' || this.isCanyonRealm()) {
+      // Climbable ledges (+0.60 / +0.62) require Jump (Space); show crisp HUD prompt when bumping a jumpable step!
       if (nextGroundZ <= this.playerZ + 0.48) return true;
-      if (nextGroundZ <= this.playerZ + 0.80) {
+      if (nextGroundZ <= this.playerZ + 0.85) {
         this.alpineClimbPromptTimer = 0.55;
       }
       return false;
     }
-    // 2.5D Isometric step-up rule — kept 100% untouched
+    // 2.5D Alpine Isometric step-up rule — kept 100% untouched
     return nextGroundZ <= this.playerZ + 0.42;
   }
 
@@ -3248,8 +3415,8 @@ export class SamuraiGameEngine {
   }
 
   private updateCrocodiles(dt: number): void {
-    // Freezing alpine mountain waterfalls & glacial streams have no crocodiles
-    if (this.isAlpineRealm()) return;
+    // Freezing alpine mountain waterfalls & Red Canyon gorges have no crocodiles
+    if (this.isAlpineRealm() || this.isCanyonRealm()) return;
     const playerInSanctuary = this.world.isInMonumentSanctuary(this.playerX, this.playerY, 2.0);
     const playerInWater = !playerInSanctuary && this.world.isWaterAt(this.playerX, this.playerY);
     const isWaterFn = (wx: number, wy: number) =>
@@ -3411,6 +3578,7 @@ export class SamuraiGameEngine {
   }
 
   private updateDynamicSpawning(dt: number): void {
+    if (this.isCanyonRealm() || REALMS[this.world.realmId].enemyRoster.length === 0) return;
     const maxCap = this.isAlpineRealm() ? MAX_ACTIVE_ALPINE_ENEMIES : MAX_ACTIVE_ENEMIES;
     this.enemySpawnTimer -= dt;
     if (this.enemySpawnTimer > 0 || this.enemies.length >= maxCap) return;
@@ -3509,7 +3677,38 @@ export class SamuraiGameEngine {
       }
     }
     for (const sh of this.world.shrines) {
-      if (Math.hypot(sh.x + 0.5 - this.playerX, sh.y + 0.5 - this.playerY) <= 3.6) {
+      const distToSh = Math.hypot(sh.x + 0.5 - this.playerX, sh.y + 0.5 - this.playerY);
+      if (this.isCanyonRealm()) {
+        // Red Canyon expedition checkpoints auto-activate as soon as you step onto them!
+        if (!sh.attuned && distToSh <= 2.45) {
+          this.world.markShrineAttuned(sh.id);
+          const cpZ = this.getGroundElevationAt(sh.x + 0.5, sh.y + 0.5);
+          this.activeCheckpoint = {
+            x: sh.x + 0.5,
+            y: sh.y + 0.5,
+            z: cpZ,
+            angle: this.playerAngle,
+            name: sh.name,
+          };
+          this.playerHp = this.playerMaxHp;
+          this.playerTrailHp = this.playerMaxHp;
+          this.playerStamina = this.playerMaxStamina;
+          this.score += 400;
+          this.audio.playShrineChime();
+          this.reactionBanner = {
+            text: `CHECKPOINT SAVED · ${sh.name.toUpperCase()}`,
+            color: '#6ee7b7',
+            timer: 2.3,
+          };
+          this.saveGameToSlot(0);
+          this.checkRealmProgression();
+          this.emitHud();
+        }
+        if (distToSh <= 3.6) {
+          this.interactPrompt = `[F] Set Respawn Checkpoint · ${sh.name}`;
+          return;
+        }
+      } else if (distToSh <= 3.6) {
         this.interactPrompt = sh.attuned
           ? `[F] Rest & Save at ${sh.name}`
           : `[F] Purify ${sh.name}`;
@@ -3522,8 +3721,12 @@ export class SamuraiGameEngine {
         return;
       }
     }
-    if (this.viewMode === 'first-person' && this.isAlpineRealm() && this.alpineClimbPromptTimer > 0) {
-      this.interactPrompt = '▲ Snow Ledge — Press [SPACE] + [W] to Jump Up';
+    if (this.alpineClimbPromptTimer > 0) {
+      if (this.isCanyonRealm()) {
+        this.interactPrompt = '▲ Sandstone Ledge — Press [SPACE] + [W] to Jump Up';
+      } else if (this.viewMode === 'first-person' && this.isAlpineRealm()) {
+        this.interactPrompt = '▲ Snow Ledge — Press [SPACE] + [W] to Jump Up';
+      }
     }
   }
 
@@ -3568,6 +3771,33 @@ export class SamuraiGameEngine {
     for (const sh of this.world.shrines) {
       if (Math.hypot(sh.x + 0.5 - this.playerX, sh.y + 0.5 - this.playerY) <= 3.6) {
         const wasAttuned = sh.attuned;
+        if (this.isCanyonRealm()) {
+          if (!wasAttuned) {
+            this.world.markShrineAttuned(sh.id);
+            this.score += 400;
+          }
+          const cpZ = this.getGroundElevationAt(sh.x + 0.5, sh.y + 0.5);
+          this.activeCheckpoint = {
+            x: sh.x + 0.5,
+            y: sh.y + 0.5,
+            z: cpZ,
+            angle: this.playerAngle,
+            name: sh.name,
+          };
+          this.playerHp = this.playerMaxHp;
+          this.playerTrailHp = this.playerMaxHp;
+          this.playerStamina = this.playerMaxStamina;
+          this.audio.playShrineChime();
+          this.reactionBanner = {
+            text: `CHECKPOINT SET · ${sh.name.toUpperCase()}`,
+            color: '#6ee7b7',
+            timer: 2.0,
+          };
+          this.saveGameToSlot(0);
+          this.checkRealmProgression();
+          this.emitHud();
+          return;
+        }
         if (!wasAttuned) {
           this.world.markShrineAttuned(sh.id);
           this.compendium.shrinesPurified += 1;
@@ -3633,6 +3863,8 @@ export class SamuraiGameEngine {
       realmName: realmDef.name,
       realmIndex: realmDef.index,
       defeatCause: resolveDefeatCause(victory, this.lastDamageSource),
+      canRespawnAtCheckpoint: this.isCanyonRealm() && this.activeCheckpoint !== null,
+      activeCheckpointName: this.activeCheckpoint?.name ?? null,
     };
     this.setPhase('gameover');
   }
@@ -4109,7 +4341,8 @@ export class SamuraiGameEngine {
           b: this.pB,
           glow: this.pGlow,
           count: MAX_PARTICLES,
-        }
+        },
+        this.wildlife
       );
     } else {
       const zLift = Math.max(0, this.playerZ - playerGroundZ) * 0.14;
@@ -4153,7 +4386,7 @@ export class SamuraiGameEngine {
           riposteReady: this.riposteTimer > 0,
           cycloneFlash: this.cycloneFlash,
           plungeFlash: this.plungeFlash,
-          verticalLiftOffset: this.isAlpineRealm() ? plungeLift : Math.max(plungeLift, zLift) + climbLift,
+          verticalLiftOffset: this.isHeightfieldRealm() ? plungeLift : Math.max(plungeLift, zLift) + climbLift,
           playerElevationZ: this.playerZ,
           unlockedRealms: this.campaign.unlockedRealms,
         },
@@ -4173,7 +4406,8 @@ export class SamuraiGameEngine {
         this.phase === 'title' ? [] : this.crocodiles,
         this.pZ,
         this.battleDecals,
-        this.pGlow
+        this.pGlow,
+        this.phase === 'title' ? [] : this.wildlife
       );
 
       this.terminal.flushToCanvas(
@@ -4218,8 +4452,9 @@ export class SamuraiGameEngine {
             this.playerY,
             this.playerAngle,
             (wx, wy) =>
-              this.isAlpineRealm() && this.viewMode === 'first-person'
-                ? (this.world.getTileIfLoaded(wx, wy) ?? TileType.SnowSlope)
+              this.isHeightfieldRealm() && this.viewMode === 'first-person'
+                ? (this.world.getTileIfLoaded(wx, wy) ??
+                  (this.isCanyonRealm() ? TileType.RedRockSlope : TileType.SnowSlope))
                 : this.world.getTile(wx, wy),
             this.world.shrines,
             this.enemies,
@@ -4345,6 +4580,9 @@ export class SamuraiGameEngine {
       muted: this.settings.muted,
       worldMapOpen: this.worldMapOpen,
       outcome: this.outcome,
+      activeCheckpointName: this.activeCheckpoint?.name ?? null,
+      wildlifeSpotted: this.wildlife.filter((w) => w.discovered).length,
+      totalWildlife: this.wildlife.length,
     };
   }
 

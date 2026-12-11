@@ -25,6 +25,7 @@ import {
   Projectile,
   STANCES,
   TileType,
+  WildlifeEntity,
 } from './types';
 import {
   SAKURA_BLOSSOM_RADIUS,
@@ -34,6 +35,7 @@ import {
   getWeatherModifiers,
   hasNearbySakuraTree,
 } from './weather';
+import { drawCrispWildlife25D } from './wildlife';
 import { ProceduralWorld } from './world';
 
 export interface IsometricViewParams {
@@ -107,23 +109,30 @@ function getIsoTilePalette(
       };
 
     case TileType.StoneRoad:
-      return theme === 'india-temple' || theme === 'india-divine'
-        ? { topRgb: [182, 148, 96], sideRgb: [118, 86, 54] }
-        : theme === 'sea' || theme === 'wreck'
-          ? { topRgb: [142, 114, 82], sideRgb: [86, 66, 48] }
-          : { topRgb: [122, 146, 158], sideRgb: [72, 92, 108] };
+      return theme === 'canyon'
+        ? { topRgb: [236, 152, 92], sideRgb: [154, 68, 38] }
+        : theme === 'india-temple' || theme === 'india-divine'
+          ? { topRgb: [182, 148, 96], sideRgb: [118, 86, 54] }
+          : theme === 'sea' || theme === 'wreck'
+            ? { topRgb: [142, 114, 82], sideRgb: [86, 66, 48] }
+            : { topRgb: [122, 146, 158], sideRgb: [72, 92, 108] };
 
     case TileType.Bridge:
+      if (theme === 'canyon') {
+        return { topRgb: [224, 58, 52], sideRgb: [138, 26, 26], emissive: true };
+      }
       return { topRgb: [164, 122, 78], sideRgb: [96, 68, 42] };
 
     case TileType.StoneFloor:
-      return theme === 'india-temple' || theme === 'india-divine'
-        ? { topRgb: [214, 168, 92], sideRgb: [142, 98, 52] }
-        : theme === 'frost'
-          ? { topRgb: [158, 198, 224], sideRgb: [86, 126, 154] }
-          : theme === 'celestial'
-            ? { topRgb: [222, 206, 162], sideRgb: [138, 126, 98] }
-            : { topRgb: [142, 168, 184], sideRgb: [74, 102, 118] };
+      return theme === 'canyon'
+        ? { topRgb: [238, 162, 104], sideRgb: [162, 74, 42] }
+        : theme === 'india-temple' || theme === 'india-divine'
+          ? { topRgb: [214, 168, 92], sideRgb: [142, 98, 52] }
+          : theme === 'frost'
+            ? { topRgb: [158, 198, 224], sideRgb: [86, 126, 154] }
+            : theme === 'celestial'
+              ? { topRgb: [222, 206, 162], sideRgb: [138, 126, 98] }
+              : { topRgb: [142, 168, 184], sideRgb: [74, 102, 118] };
 
     case TileType.ShrineWall:
       return theme === 'india-temple' || theme === 'india-divine'
@@ -142,10 +151,34 @@ function getIsoTilePalette(
       if (theme === 'alpine') {
         return { topRgb: [236, 246, 255], sideRgb: [108, 142, 178] };
       }
+      if (theme === 'canyon') {
+        return { topRgb: [228, 106, 62], sideRgb: [136, 46, 34] };
+      }
       return { topRgb: [108, 138, 152], sideRgb: [52, 76, 92] };
 
     case TileType.SnowSlope:
       return { topRgb: [232, 244, 255], sideRgb: [132, 168, 204] };
+
+    case TileType.CanyonAbyss:
+      // Deep emerald-turquoise gorge river flowing far below the red cliffs (Grand Canyon inspired)
+      return {
+        topRgb: [18 + wave * 28, 126 + wave * 44, 134 + wave * 38],
+        sideRgb: [62, 24, 22],
+      };
+
+    case TileType.RedRockSlope: {
+      // Stratified Bryce Canyon & Red Valley mineral bands (burnt orange, crimson-maroon, sunlit ochre)
+      const band = Math.abs(Math.floor(wx * 0.35 + wy * 0.35 + Math.sin(wx * 0.25) * 1.4)) % 3;
+      if (band === 0) return { topRgb: [238, 126, 68], sideRgb: [158, 62, 38] };
+      if (band === 1) return { topRgb: [204, 78, 56], sideRgb: [128, 42, 36] };
+      return { topRgb: [246, 162, 96], sideRgb: [168, 78, 44] };
+    }
+
+    case TileType.RedHoodoo:
+      return { topRgb: [252, 172, 106], sideRgb: [188, 78, 44] };
+
+    case TileType.CanyonCheckpoint:
+      return { topRgb: [255, 214, 114], sideRgb: [188, 92, 46], emissive: true };
 
     case TileType.TallPine:
       return { topRgb: [224, 242, 252], sideRgb: [42, 92, 68] };
@@ -208,6 +241,7 @@ function getIsoTilePalette(
     default:
       // Grass / courtyard ground
       if (theme === 'alpine') return { topRgb: [216, 232, 248], sideRgb: [118, 152, 186] };
+      if (theme === 'canyon') return { topRgb: [224, 122, 72], sideRgb: [148, 62, 38] };
       if (theme === 'frost') return { topRgb: [132, 172, 196], sideRgb: [66, 96, 118] };
       if (theme === 'india-temple' || theme === 'india-divine') {
         return { topRgb: [188, 142, 78], sideRgb: [112, 78, 44] };
@@ -321,12 +355,15 @@ export class IsometricHybridRenderer {
       view.lightningFlash
     );
 
-    // Deep atmospheric teal-obsidian backdrop softly tinted by active weather haze & lightning
+    // Deep atmospheric backdrop: warm sun-baked canyon abyss umber on Red Canyon, teal-obsidian elsewhere
     const bgFog = weatherMods.fogBlend * 0.28;
     const bgFlash = Math.max(0, view.lightningFlash) * 42;
-    const backR = Math.min(255, Math.round(6 * (1 - bgFog) + weatherMods.fogTintR * bgFog + bgFlash));
-    const backG = Math.min(255, Math.round(16 * (1 - bgFog) + weatherMods.fogTintG * bgFog + bgFlash * 1.05));
-    const backB = Math.min(255, Math.round(22 * (1 - bgFog) + weatherMods.fogTintB * bgFog + bgFlash * 1.2));
+    const baseBgR = theme === 'canyon' ? 28 : 6;
+    const baseBgG = theme === 'canyon' ? 11 : 16;
+    const baseBgB = theme === 'canyon' ? 12 : 22;
+    const backR = Math.min(255, Math.round(baseBgR * (1 - bgFog) + weatherMods.fogTintR * bgFog + bgFlash));
+    const backG = Math.min(255, Math.round(baseBgG * (1 - bgFog) + weatherMods.fogTintG * bgFog + bgFlash * 1.05));
+    const backB = Math.min(255, Math.round(baseBgB * (1 - bgFog) + weatherMods.fogTintB * bgFog + bgFlash * 1.2));
     terminal.clearBack(backR, backG, backB);
 
     const centerX = cols * 0.5;
@@ -336,7 +373,12 @@ export class IsometricHybridRenderer {
     const hScale = this.heightScaleCells;
 
     const getTile = (x: number, y: number) => world.getTile(x, y);
-    const getBaseElev = theme === 'alpine' ? (x: number, y: number) => world.getAlpineElevation(x, y) : undefined;
+    const getBaseElev =
+      theme === 'alpine'
+        ? (x: number, y: number) => world.getAlpineElevation(x, y)
+        : theme === 'canyon'
+          ? (x: number, y: number) => world.getTerrainElevation(x, y)
+          : undefined;
     const baseTileX = Math.floor(view.camX);
     const baseTileY = Math.floor(view.camY);
 
@@ -549,7 +591,7 @@ export class IsometricHybridRenderer {
             }
           }
 
-          if (snowBuildup > 0.04) {
+          if (snowBuildup > 0.04 && theme !== 'canyon') {
             const tileJitter = (((tx * 73856093) ^ (ty * 19349663)) >>> 0) % 100;
             const snowWeight =
               tile === TileType.StoneRoad || tile === TileType.StoneFloor || tile === TileType.Bridge
@@ -570,6 +612,19 @@ export class IsometricHybridRenderer {
           }
         }
 
+        // On Red Canyon, add subtle warm golden-terracotta altitude shading on climbable valley terraces
+        if (theme === 'canyon' && tile === TileType.RedRockSlope) {
+          const tierBand = Math.floor(Math.max(0, elev.groundZ) / 0.60) % 4;
+          if (tierBand === 0) {
+            topR = Math.min(255, topR * 1.06);
+            topG = Math.min(255, topG * 1.08);
+          } else if (tierBand === 2) {
+            topR = Math.min(255, topR * 0.94 + 14);
+            topG = Math.max(40, topG * 0.86);
+            topB = Math.max(30, topB * 0.88);
+          }
+        }
+
         const palette: IsoTilePalette = {
           topRgb: [topR, topG, topB],
           sideRgb: [sideR, sideG, sideB],
@@ -578,6 +633,25 @@ export class IsometricHybridRenderer {
         const depth = tx + ty;
 
         // Determine extruded vertical span (from base floor below to topZ)
+        let canyonBaseZ = elev.groundZ - 1.65;
+        if (theme === 'canyon') {
+          if (tile === TileType.CanyonAbyss) {
+            canyonBaseZ = elev.groundZ - 0.15;
+          } else if (tile === TileType.Bridge) {
+            // Crimson suspension bridge deck hovers over open chasm air!
+            canyonBaseZ = elev.groundZ - 0.45;
+          } else if (tile === TileType.RedHoodoo) {
+            canyonBaseZ = elev.groundZ;
+          } else {
+            // Sheer vertical cliff drop whenever bordering the deep CanyonAbyss gorge!
+            const adjAbyss =
+              getTile(tx + 1, ty) === TileType.CanyonAbyss ||
+              getTile(tx, ty + 1) === TileType.CanyonAbyss ||
+              getTile(tx - 1, ty) === TileType.CanyonAbyss ||
+              getTile(tx, ty - 1) === TileType.CanyonAbyss;
+            canyonBaseZ = adjAbyss ? elev.groundZ - 6.8 : elev.groundZ - 1.45;
+          }
+        }
         const baseZ =
           theme === 'alpine'
             ? tile === TileType.TallPine
@@ -585,10 +659,13 @@ export class IsometricHybridRenderer {
               : tile === TileType.Waterfall
                 ? -0.35
                 : Math.min(-0.35, elev.groundZ - 0.95)
-            : elev.isWall
-              ? Math.min(0, elev.groundZ)
-              : -0.35;
-        const topZ = tile === TileType.TallPine ? elev.groundZ + 0.22 : elev.topZ;
+            : theme === 'canyon'
+              ? canyonBaseZ
+              : elev.isWall
+                ? Math.min(0, elev.groundZ)
+                : -0.35;
+        const topZ =
+          tile === TileType.TallPine || tile === TileType.RedHoodoo ? elev.groundZ + 0.22 : elev.topZ;
 
         // Project top diamond center and bottom base center
         const topPt = projectIsometric(
@@ -620,15 +697,18 @@ export class IsometricHybridRenderer {
 
         const extrudeRows = Math.max(0, Math.round(botPt.y - topPt.y));
 
-        // 1. Extruded Left (SW) & Right (SE) Vertical Block Faces (walls, raised ledges, snow mountain tiers & waterfalls)
+        // 1. Extruded Left (SW) & Right (SE) Vertical Block Faces (walls, raised ledges, snow mountain tiers & canyon cliffs)
         const shouldExtrude =
           extrudeRows > 0 &&
+          tile !== TileType.CanyonAbyss &&
           (elev.isWall ||
             elev.isRaisedLedge ||
             tile === TileType.StoneRoad ||
             tile === TileType.SnowSlope ||
+            tile === TileType.RedRockSlope ||
             tile === TileType.Waterfall ||
-            (theme === 'alpine' && elev.groundZ > 0.08));
+            (theme === 'alpine' && elev.groundZ > 0.08) ||
+            (theme === 'canyon' && elev.groundZ > -1.0));
         if (shouldExtrude) {
           const minC = Math.max(0, Math.floor(topPt.x - tileW));
           const maxC = Math.min(cols - 1, Math.ceil(topPt.x + tileW));
@@ -670,7 +750,8 @@ export class IsometricHybridRenderer {
                 ptR,
                 ptG,
                 ptB,
-                distAtten
+                distAtten,
+                theme === 'canyon'
               );
               let ch = mapLuminanceToAscii(colShaded.luminance);
               let fr = colShaded.fr;
@@ -804,7 +885,8 @@ export class IsometricHybridRenderer {
               ptR * floorPointScale,
               ptG * floorPointScale,
               ptB * floorPointScale,
-              distAtten
+              distAtten,
+              theme === 'canyon' && tile !== TileType.CanyonAbyss
             );
 
             // Reserve dense bright glyphs (@ $ %) for walls, stair rims & emissives; keep walkable floors richly textured
@@ -1204,7 +1286,8 @@ export class IsometricHybridRenderer {
       b: Uint8Array;
       glow?: Uint8Array;
       count: number;
-    }
+    },
+    wildlife: readonly WildlifeEntity[] = []
   ): void {
     const cols = terminal.cols;
     const rows = terminal.rows;
@@ -1233,7 +1316,12 @@ export class IsometricHybridRenderer {
 
     const getTile = (x: number, y: number) => world.getTile(x, y);
     const theme = REALMS[world.realmId].visualTheme;
-    const getBaseElev = theme === 'alpine' ? (x: number, y: number) => world.getAlpineElevation(x, y) : undefined;
+    const getBaseElev =
+      theme === 'alpine'
+        ? (x: number, y: number) => world.getAlpineElevation(x, y)
+        : theme === 'canyon'
+          ? (x: number, y: number) => world.getTerrainElevation(x, y)
+          : undefined;
 
     // Draw crisp glowing ground beacons for visible Portals, Relic Altars & Shrines
     for (const p of world.portals) {
@@ -1391,6 +1479,248 @@ export class IsometricHybridRenderer {
           }
         }
       }
+    }
+
+    // 0.05. Red Canyon Sculpted Bryce Hoodoos, Crimson Suspension Bridge Railings & Expedition Checkpoints
+    if (theme === 'canyon') {
+      const scanR = 17;
+      const cx0 = Math.floor(view.camX);
+      const cy0 = Math.floor(view.camY);
+      for (let ty = cy0 - scanR; ty <= cy0 + scanR; ty++) {
+        for (let tx = cx0 - scanR; tx <= cx0 + scanR; tx++) {
+          const t = getTile(tx, ty);
+          if (t === TileType.RedHoodoo) {
+            const gZ = world.getTerrainElevation(tx, ty);
+            const pxW = tx + 0.5;
+            const pyW = ty + 0.5;
+            const seed = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
+            const spireScale = 0.88 + (seed % 32) / 100;
+            items.push({
+              depth: pxW + pyW + 0.1,
+              wx: pxW,
+              wy: pyW,
+              wz: gZ + 1.9,
+              skipWallOcclusion: true,
+              draw: () => {
+                const basePt = proj(pxW, pyW, gZ);
+                const s = (tileWPx / 42) * spireScale;
+                const h = 84 * s;
+                ctx.save();
+                // Warm canyon shadow
+                ctx.fillStyle = 'rgba(42, 12, 10, 0.45)';
+                ctx.beginPath();
+                ctx.ellipse(basePt.x + 5 * s, basePt.y + 2 * s, 13 * s, 5.5 * s, 0, 0, Math.PI * 2);
+                ctx.fill();
+                // Tapered stratified Bryce Canyon sandstone hoodoo shaft (5 glowing mineral bands)
+                const bands = [
+                  { y0: 0, y1: 18, w0: 12.5, w1: 10.5, fill: '#9a3412', lit: '#c2410c' },
+                  { y0: 18, y1: 38, w0: 10.5, w1: 8.2, fill: '#c2410c', lit: '#ea580c' },
+                  { y0: 38, y1: 56, w0: 8.2, w1: 10.2, fill: '#ea580c', lit: '#fb923c' },
+                  { y0: 56, y1: 70, w0: 10.2, w1: 7.4, fill: '#fb923c', lit: '#fed7aa' },
+                  { y0: 70, y1: 84, w0: 8.8, w1: 5.0, fill: '#f97316', lit: '#ffedd5' },
+                ];
+                for (const b of bands) {
+                  const yb = basePt.y - b.y0 * s;
+                  const yt = basePt.y - b.y1 * s;
+                  // Full silhouette
+                  ctx.fillStyle = b.fill;
+                  ctx.beginPath();
+                  ctx.moveTo(basePt.x - b.w0 * s, yb);
+                  ctx.lineTo(basePt.x + b.w0 * s, yb);
+                  ctx.lineTo(basePt.x + b.w1 * s, yt);
+                  ctx.lineTo(basePt.x - b.w1 * s, yt);
+                  ctx.closePath();
+                  ctx.fill();
+                  // Sunlit SW left facet
+                  ctx.fillStyle = b.lit;
+                  ctx.beginPath();
+                  ctx.moveTo(basePt.x - b.w0 * s, yb);
+                  ctx.lineTo(basePt.x - b.w0 * 0.08 * s, yb);
+                  ctx.lineTo(basePt.x - b.w1 * 0.08 * s, yt);
+                  ctx.lineTo(basePt.x - b.w1 * s, yt);
+                  ctx.closePath();
+                  ctx.fill();
+                }
+                ctx.restore();
+                return {
+                  minPxX: basePt.x - 16 * s,
+                  minPxY: basePt.y - h - 4 * s,
+                  maxPxX: basePt.x + 16 * s,
+                  maxPxY: basePt.y + 8 * s,
+                };
+              },
+            });
+          } else if (t === TileType.Bridge) {
+            // Vivid crimson suspension bridge railings & vertical cables suspended above the abyss
+            const gZ = world.getTerrainElevation(tx, ty) + 0.16;
+            const pxW = tx + 0.5;
+            const pyW = ty + 0.5;
+            const edgeN = getTile(tx, ty - 1) !== TileType.Bridge;
+            const edgeS = getTile(tx, ty + 1) !== TileType.Bridge;
+            const edgeW = getTile(tx - 1, ty) !== TileType.Bridge;
+            const edgeE = getTile(tx + 1, ty) !== TileType.Bridge;
+            if (edgeN || edgeS || edgeW || edgeE) {
+              items.push({
+                depth: pxW + pyW + 0.35,
+                wx: pxW,
+                wy: pyW,
+                wz: gZ + 0.65,
+                skipWallOcclusion: true,
+                draw: () => {
+                  const s = tileWPx / 42;
+                  const railH = 16 * s;
+                  const pNW = proj(tx, ty, gZ);
+                  const pNE = proj(tx + 1, ty, gZ);
+                  const pSW = proj(tx, ty + 1, gZ);
+                  const pSE = proj(tx + 1, ty + 1, gZ);
+                  ctx.save();
+                  const drawRail = (a: { x: number; y: number }, b: { x: number; y: number }) => {
+                    // Vertical steel posts
+                    ctx.strokeStyle = '#991b1b';
+                    ctx.lineWidth = 2.0 * s;
+                    ctx.beginPath();
+                    ctx.moveTo(a.x, a.y);
+                    ctx.lineTo(a.x, a.y - railH);
+                    ctx.moveTo(b.x, b.y);
+                    ctx.lineTo(b.x, b.y - railH);
+                    ctx.moveTo((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+                    ctx.lineTo((a.x + b.x) * 0.5, (a.y + b.y) * 0.5 - railH);
+                    ctx.stroke();
+                    // Glowing crimson top handrail & mid cable
+                    ctx.strokeStyle = '#ef4444';
+                    ctx.lineWidth = 2.6 * s;
+                    ctx.beginPath();
+                    ctx.moveTo(a.x, a.y - railH);
+                    ctx.lineTo(b.x, b.y - railH);
+                    ctx.stroke();
+                    ctx.strokeStyle = '#fca5a5';
+                    ctx.lineWidth = 1.2 * s;
+                    ctx.beginPath();
+                    ctx.moveTo(a.x, a.y - railH * 0.52);
+                    ctx.lineTo(b.x, b.y - railH * 0.52);
+                    ctx.stroke();
+                  };
+                  if (edgeN) drawRail(pNW, pNE);
+                  if (edgeS) drawRail(pSW, pSE);
+                  if (edgeW) drawRail(pNW, pSW);
+                  if (edgeE) drawRail(pNE, pSE);
+                  ctx.restore();
+                  const minPxX = Math.min(pNW.x, pNE.x, pSW.x, pSE.x) - 4;
+                  const maxPxX = Math.max(pNW.x, pNE.x, pSW.x, pSE.x) + 4;
+                  const minPxY = Math.min(pNW.y, pNE.y, pSW.y, pSE.y) - railH - 4;
+                  const maxPxY = Math.max(pNW.y, pNE.y, pSW.y, pSE.y) + 4;
+                  return { minPxX, minPxY, maxPxX, maxPxY };
+                },
+              });
+            }
+          } else if (t === TileType.CanyonCheckpoint) {
+            const gZ = world.getTerrainElevation(tx, ty) + 0.16;
+            const pxW = tx + 0.5;
+            const pyW = ty + 0.5;
+            const sh = world.shrines.find((s0) => Math.abs(s0.x - tx) <= 1 && Math.abs(s0.y - ty) <= 1);
+            const activated = sh?.attuned ?? false;
+            const label = sh?.name ?? 'Checkpoint';
+            items.push({
+              depth: pxW + pyW + 0.25,
+              wx: pxW,
+              wy: pyW,
+              wz: gZ + 1.2,
+              skipWallOcclusion: true,
+              draw: () => {
+                const basePt = proj(pxW, pyW, gZ);
+                const s = tileWPx / 42;
+                const flutter = Math.sin(view.elapsedSec * 5.2 + tx) * 3.5 * s;
+                const pulse = 0.55 + 0.45 * Math.sin(view.elapsedSec * 3.6 + tx);
+                ctx.save();
+                // Luminous checkpoint aura ring
+                ctx.strokeStyle = activated
+                  ? `rgba(52, 211, 153, ${0.45 + pulse * 0.4})`
+                  : `rgba(251, 191, 36, ${0.45 + pulse * 0.4})`;
+                ctx.lineWidth = 2.2 * s;
+                ctx.beginPath();
+                ctx.ellipse(basePt.x, basePt.y + 1 * s, 16 * s, 7.5 * s, 0, 0, Math.PI * 2);
+                ctx.stroke();
+                // Stacked red-sandstone expedition cairn
+                ctx.fillStyle = '#c2410c';
+                ctx.beginPath();
+                ctx.ellipse(basePt.x, basePt.y - 2 * s, 10 * s, 4.5 * s, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#ea580c';
+                ctx.beginPath();
+                ctx.ellipse(basePt.x, basePt.y - 7 * s, 7 * s, 3.5 * s, 0, 0, Math.PI * 2);
+                ctx.fill();
+                // Tall expedition flagstaff
+                ctx.strokeStyle = '#fde68a';
+                ctx.lineWidth = 2.4 * s;
+                ctx.beginPath();
+                ctx.moveTo(basePt.x, basePt.y - 8 * s);
+                ctx.lineTo(basePt.x, basePt.y - 46 * s);
+                ctx.stroke();
+                // Fluttering golden/emerald pennant flag
+                ctx.fillStyle = activated ? '#10b981' : '#f59e0b';
+                ctx.beginPath();
+                ctx.moveTo(basePt.x, basePt.y - 45 * s);
+                ctx.quadraticCurveTo(
+                  basePt.x + 12 * s,
+                  basePt.y - 43 * s + flutter,
+                  basePt.x + 22 * s,
+                  basePt.y - 38 * s - flutter * 0.6
+                );
+                ctx.lineTo(basePt.x, basePt.y - 31 * s);
+                ctx.closePath();
+                ctx.fill();
+                // Lantern finial
+                ctx.fillStyle = activated ? '#6ee7b7' : '#fef08a';
+                ctx.beginPath();
+                ctx.arc(basePt.x, basePt.y - 47 * s, 3.5 * s, 0, Math.PI * 2);
+                ctx.fill();
+                // Crisp checkpoint name badge
+                ctx.font = `700 ${Math.max(10, Math.round(10.5 * s))}px ui-monospace, monospace`;
+                ctx.textAlign = 'center';
+                ctx.fillStyle = 'rgba(24, 10, 8, 0.78)';
+                const tw = ctx.measureText(label).width + 10;
+                ctx.fillRect(basePt.x - tw * 0.5, basePt.y - 63 * s, tw, 14 * s);
+                ctx.fillStyle = activated ? '#6ee7b7' : '#fde68a';
+                ctx.fillText(label, basePt.x, basePt.y - 52.5 * s);
+                ctx.restore();
+                return {
+                  minPxX: basePt.x - 36 * s,
+                  minPxY: basePt.y - 66 * s,
+                  maxPxX: basePt.x + 36 * s,
+                  maxPxY: basePt.y + 12 * s,
+                };
+              },
+            });
+          }
+        }
+      }
+    }
+
+    // 0.08. Rare Passive Red Canyon Wildlife (Canyon Cougar, Giant Canyon Condor, Shadow Gorge Bat)
+    for (let i = 0; i < wildlife.length; i++) {
+      const w = wildlife[i];
+      if (Math.hypot(w.x - view.camX, w.y - view.camY) > 22) continue;
+      items.push({
+        depth: w.x + w.y + (w.kind === 'wild-cat' ? 0.05 : 0.45),
+        wx: w.x,
+        wy: w.y,
+        wz: w.z,
+        skipWallOcclusion: w.kind !== 'wild-cat',
+        draw: () => {
+          const s = tileWPx / 42;
+          const pt = proj(w.x, w.y, w.z);
+          const gZ = getBaseElev ? getBaseElev(Math.floor(w.x), Math.floor(w.y)) : w.z;
+          const groundPt = proj(w.x, w.y, gZ);
+          drawCrispWildlife25D(ctx, w, pt.x, pt.y, groundPt.y, view.elapsedSec, s);
+          const pad = (w.kind === 'giant-bird' ? 28 : 20) * s;
+          return {
+            minPxX: pt.x - pad,
+            minPxY: Math.min(pt.y, groundPt.y) - pad,
+            maxPxX: pt.x + pad,
+            maxPxY: Math.max(pt.y, groundPt.y) + 12 * s,
+          };
+        },
+      });
     }
 
     // 0. Huge Iconic Country-Matched Tourist Monuments (massive exterior roofs outside; RPG cutaway sanctum inside!)

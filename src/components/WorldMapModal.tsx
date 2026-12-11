@@ -28,36 +28,37 @@ function getAtlasTerrainColor(code: AtlasTerrain, theme: string): string {
   const isCelestial = theme === 'celestial';
   const isFrost = theme === 'frost';
   const isAlpine = theme === 'alpine';
+  const isCanyon = theme === 'canyon';
 
   switch (code) {
     case AtlasTerrain.SakuraGrass:
-      return isAlpine ? '#d8edf9' : isIndia ? '#5c4b22' : isHaunted ? '#16282a' : isFrost ? '#4a607a' : isCelestial ? '#5c5878' : '#233b28';
+      return isCanyon ? '#b8532e' : isAlpine ? '#d8edf9' : isIndia ? '#5c4b22' : isHaunted ? '#16282a' : isFrost ? '#4a607a' : isCelestial ? '#5c5878' : '#233b28';
     case AtlasTerrain.BambooGrass:
-      return isAlpine ? '#b7d6ea' : isIndia ? '#4a5a26' : isHaunted ? '#132428' : isFrost ? '#3f5670' : '#1d442b';
+      return isCanyon ? '#9e3e28' : isAlpine ? '#b7d6ea' : isIndia ? '#4a5a26' : isHaunted ? '#132428' : isFrost ? '#3f5670' : '#1d442b';
     case AtlasTerrain.RiverGrass:
-      return isAlpine ? '#9ec6df' : isIndia ? '#3f5d38' : '#264938';
+      return isCanyon ? '#d9773a' : isAlpine ? '#9ec6df' : isIndia ? '#3f5d38' : '#264938';
     case AtlasTerrain.CrimsonGround:
-      return isAlpine ? '#eef7fd' : isIndia ? '#733e24' : '#462b2c';
+      return isCanyon ? '#c94c38' : isAlpine ? '#eef7fd' : isIndia ? '#733e24' : '#462b2c';
     case AtlasTerrain.AshGround:
-      return isAlpine ? '#c7dfef' : isIndia ? '#62402b' : '#332c33';
+      return isCanyon ? '#e58e49' : isAlpine ? '#c7dfef' : isIndia ? '#62402b' : '#332c33';
     case AtlasTerrain.StoneRoad:
-      return isAlpine ? '#cbd5e1' : isIndia ? '#b88c52' : isCelestial ? '#c4b898' : '#837567';
+      return isCanyon ? '#f0b174' : isAlpine ? '#cbd5e1' : isIndia ? '#b88c52' : isCelestial ? '#c4b898' : '#837567';
     case AtlasTerrain.Water:
-      return isAlpine ? '#38bdf8' : isIndia ? '#1d6c7e' : isHaunted ? '#19454e' : '#24609c';
+      return isCanyon ? '#0c3a44' : isAlpine ? '#38bdf8' : isIndia ? '#1d6c7e' : isHaunted ? '#19454e' : '#24609c';
     case AtlasTerrain.Bridge:
-      return '#c48b51';
+      return isCanyon ? '#ef4444' : '#c48b51';
     case AtlasTerrain.CastleWall:
       return isIndia ? '#f0c46c' : '#dfd0bc';
     case AtlasTerrain.MountainRim:
-      return isAlpine ? '#64748b' : '#4c4855';
+      return isCanyon ? '#7c2d12' : isAlpine ? '#64748b' : '#4c4855';
     case AtlasTerrain.SakuraGrove:
-      return isAlpine ? '#166534' : isIndia ? '#f59e0b' : isHaunted ? '#3d7c74' : '#df86ae';
+      return isCanyon ? '#fb923c' : isAlpine ? '#166534' : isIndia ? '#f59e0b' : isHaunted ? '#3d7c74' : '#df86ae';
     case AtlasTerrain.BambooGrove:
-      return isAlpine ? '#15803d' : isIndia ? '#65a30d' : '#3cb368';
+      return isCanyon ? '#ea580c' : isAlpine ? '#15803d' : isIndia ? '#65a30d' : '#3cb368';
     case AtlasTerrain.LavaRift:
       return '#e0532c';
     default:
-      return isAlpine ? '#d8edf9' : '#233b28';
+      return isCanyon ? '#b8532e' : isAlpine ? '#d8edf9' : '#233b28';
   }
 }
 
@@ -547,61 +548,65 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 </div>
               </div>
 
-              <div className="border-t border-[#2d2623] pt-3">
-                <h3 className="font-semibold text-[#fde68a] mb-2">Iconic Tourist Monuments</h3>
-                <ul className="space-y-1.5 text-[11px]">
-                  {atlasData.monuments.map((m) => {
-                    const dist = Math.round(Math.hypot(m.x - playerX, m.y - playerY));
-                    const isTarget = targetMonument?.id === m.id;
-                    return (
-                      <li
-                        key={m.id}
-                        onMouseEnter={() => setHoveredMonumentId(m.id)}
-                        onMouseLeave={() => setHoveredMonumentId(null)}
-                        onClick={() => {
-                          setSelectedShrineId(null);
-                          setSelectedMonumentId((prev) => (prev === m.id ? null : m.id));
-                        }}
-                        className="px-2.5 py-2 sm:px-2 sm:py-1.5 border transition-colors cursor-pointer select-none"
-                        style={{
-                          backgroundColor: isTarget
-                            ? 'rgba(42, 34, 22, 0.95)'
-                            : 'rgba(18, 15, 22, 0.78)',
-                          borderColor: isTarget
-                            ? '#fde047'
-                            : m.discovered
-                              ? '#2d6a62'
-                              : '#3a3026',
-                        }}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span className={m.discovered ? 'text-[#5eead4]' : 'text-[#fde047]'}>
-                              ★
-                            </span>
-                            <span
-                              className={`font-semibold truncate ${
-                                m.discovered ? 'text-[#5eead4]' : 'text-[#fef3c7]'
-                              }`}
-                            >
-                              {m.name}
+              {atlasData.monuments.length > 0 && (
+                <div className="border-t border-[#2d2623] pt-3">
+                  <h3 className="font-semibold text-[#fde68a] mb-2">Iconic Tourist Monuments</h3>
+                  <ul className="space-y-1.5 text-[11px]">
+                    {atlasData.monuments.map((m) => {
+                      const dist = Math.round(Math.hypot(m.x - playerX, m.y - playerY));
+                      const isTarget = targetMonument?.id === m.id;
+                      return (
+                        <li
+                          key={m.id}
+                          onMouseEnter={() => setHoveredMonumentId(m.id)}
+                          onMouseLeave={() => setHoveredMonumentId(null)}
+                          onClick={() => {
+                            setSelectedShrineId(null);
+                            setSelectedMonumentId((prev) => (prev === m.id ? null : m.id));
+                          }}
+                          className="px-2.5 py-2 sm:px-2 sm:py-1.5 border transition-colors cursor-pointer select-none"
+                          style={{
+                            backgroundColor: isTarget
+                              ? 'rgba(42, 34, 22, 0.95)'
+                              : 'rgba(18, 15, 22, 0.78)',
+                            borderColor: isTarget
+                              ? '#fde047'
+                              : m.discovered
+                                ? '#2d6a62'
+                                : '#3a3026',
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className={m.discovered ? 'text-[#5eead4]' : 'text-[#fde047]'}>
+                                ★
+                              </span>
+                              <span
+                                className={`font-semibold truncate ${
+                                  m.discovered ? 'text-[#5eead4]' : 'text-[#fef3c7]'
+                                }`}
+                              >
+                                {m.name}
+                              </span>
+                            </div>
+                            <span className="font-terminal tabular-nums text-[10px] text-[#b9aa96] shrink-0">
+                              {m.discovered ? 'VISITED' : `${dist}m`}
                             </span>
                           </div>
-                          <span className="font-terminal tabular-nums text-[10px] text-[#b9aa96] shrink-0">
-                            {m.discovered ? 'VISITED' : `${dist}m`}
-                          </span>
-                        </div>
-                        <p className="text-[10px] font-terminal text-[#9c8e7b] truncate mt-0.5">
-                          {m.cityTag} · {m.tagline}
-                        </p>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
+                          <p className="text-[10px] font-terminal text-[#9c8e7b] truncate mt-0.5">
+                            {m.cityTag} · {m.tagline}
+                          </p>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
 
               <div className="border-t border-[#2d2623] pt-3">
-                <h3 className="font-semibold text-[#e5d8c5] mb-2">Sacred Torii Shrines</h3>
+                <h3 className="font-semibold text-[#e5d8c5] mb-2">
+                  {atlasData.realmId === 'red-canyon' ? 'Canyon Checkpoints' : 'Sacred Torii Shrines'}
+                </h3>
                 <ul className="space-y-1.5 text-[11px]">
                   {shrines.map((s, idx) => {
                     const dist = Math.round(Math.hypot(s.x - playerX, s.y - playerY));
