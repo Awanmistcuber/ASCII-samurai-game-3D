@@ -536,6 +536,7 @@ export const MONUMENT_CATALOG: Record<RealmId, readonly MonumentSpec[]> = {
     },
   ],
   'red-canyon': [],
+  'emerald-sanctuary': [],
 };
 
 export function createRealmMonuments(

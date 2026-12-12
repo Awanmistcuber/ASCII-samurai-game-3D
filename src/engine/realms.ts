@@ -13,7 +13,8 @@ export type RealmId =
   | 'sunken-armada'
   | 'takamagahara'
   | 'himavat-peaks'
-  | 'red-canyon';
+  | 'red-canyon'
+  | 'emerald-sanctuary';
 
 export type RealmVisualTheme =
   | 'edo'
@@ -27,7 +28,8 @@ export type RealmVisualTheme =
   | 'wreck'
   | 'celestial'
   | 'alpine'
-  | 'canyon';
+  | 'canyon'
+  | 'sanctuary';
 
 export type SwordId = 'iron' | 'flame' | 'ice' | 'surya' | 'mythic';
 
@@ -66,6 +68,7 @@ export interface RealmDefinition {
   requiredShrines: number;
   requiredKills: number;
   realmQuestId?: HiddenQuestId;
+  secret?: boolean;
 }
 
 export const REALM_ORDER: RealmId[] = [
@@ -81,6 +84,32 @@ export const REALM_ORDER: RealmId[] = [
   'takamagahara',
   'himavat-peaks',
   'red-canyon',
+];
+
+export const SECRET_REALM_IDS: RealmId[] = ['emerald-sanctuary'];
+export const ALL_REALM_IDS: RealmId[] = [...REALM_ORDER, ...SECRET_REALM_IDS];
+
+/** Follow a canyon bird for 2m 15s (135s) to be guided to the Secret Cave. */
+export const CANYON_BIRD_FOLLOW_TARGET_SEC = 135;
+
+export interface SecretTaskDefinition {
+  id: 'task-follow-canyon-bird';
+  title: string;
+  realm: RealmId;
+  targetSec: number;
+  rewardLabel: string;
+  clue: string;
+}
+
+export const SECRET_TASKS: readonly SecretTaskDefinition[] = [
+  {
+    id: 'task-follow-canyon-bird',
+    title: 'Follow the Canyon Bird',
+    realm: 'red-canyon',
+    targetSec: CANYON_BIRD_FOLLOW_TARGET_SEC,
+    rewardLabel: 'Secret Cave & Hidden Map',
+    clue: 'Track a soaring Canyon Condor across Red Canyon Abyss for 2m 15s until it reveals a hidden cliffside cave.',
+  },
 ];
 
 export const REALMS: Record<RealmId, RealmDefinition> = {
@@ -401,7 +430,7 @@ export const REALMS: Record<RealmId, RealmDefinition> = {
     visualTheme: 'canyon',
     seedOffset: 12947311,
     defaultWeather: 'clear',
-    weatherPool: ['clear', 'rain', 'clear', 'rain', 'fog'],
+    weatherPool: ['clear', 'rain'],
     defaultTimeOfDay: 0.64,
     biomeNames: {
       0: 'Red Rim',
@@ -418,6 +447,34 @@ export const REALMS: Record<RealmId, RealmDefinition> = {
     difficultyTier: 1.0,
     requiredShrines: 6,
     requiredKills: 0,
+  },
+  'emerald-sanctuary': {
+    id: 'emerald-sanctuary',
+    index: 13,
+    name: 'Emerald Blossom Sanctuary',
+    subtitle: 'Secret Flower-Filled Deep Valleys, 10-Storey Waterfalls & Singing Birds',
+    regionTag: 'Hidden Paradise',
+    visualTheme: 'sanctuary',
+    seedOffset: 14928173,
+    defaultWeather: 'clear',
+    weatherPool: ['clear', 'rain'],
+    defaultTimeOfDay: 0.54,
+    biomeNames: {
+      0: 'Blossom Rim',
+      1: 'Orchid Valley',
+      2: 'Ten-Storey Falls',
+      3: 'Emerald Basin',
+      4: 'Songbird Hollow',
+    },
+    skyTopRgb: [28, 134, 212],
+    skyHorizRgb: [176, 236, 222],
+    accentHex: '#34d399',
+    portalColorRgb: [52, 211, 153],
+    enemyRoster: [],
+    difficultyTier: 1.0,
+    requiredShrines: 5,
+    requiredKills: 0,
+    secret: true,
   },
 };
 

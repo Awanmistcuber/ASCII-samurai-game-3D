@@ -188,6 +188,42 @@ export function getTileElevationInfo(
         isWall: false,
       };
 
+    case TileType.WildflowerMeadow:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 0.42,
+        isStair: false,
+        isRaisedLedge: baseElev > 0.4,
+        isWall: false,
+      };
+
+    case TileType.EmeraldCanopyTree:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 3.75,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
+
+    case TileType.GiantWaterfall:
+      return {
+        groundZ: baseElev,
+        topZ: Math.max(baseElev + 3.2, 19.8),
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
+
+    case TileType.SecretCave:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 2.8,
+        isStair: false,
+        isRaisedLedge: true,
+        isWall: false,
+      };
+
     case TileType.TallPine:
       return {
         groundZ: baseElev,

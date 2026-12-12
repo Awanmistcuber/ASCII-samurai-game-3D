@@ -48,9 +48,20 @@ export enum TileType {
   CanyonCheckpoint = 30,
   SaguaroCactus = 31,
   DesertFlora = 32,
+  WildflowerMeadow = 33,
+  EmeraldCanopyTree = 34,
+  GiantWaterfall = 35,
+  SecretCave = 36,
 }
 
-export type WildlifeKind = 'wild-cat' | 'giant-bird' | 'canyon-bat';
+export type WildlifeKind =
+  | 'wild-cat'
+  | 'giant-bird'
+  | 'canyon-bat'
+  | 'songbird'
+  | 'forest-deer'
+  | 'butterfly'
+  | 'white-crane';
 
 export interface WildlifeEntity {
   id: number;
@@ -63,7 +74,7 @@ export interface WildlifeEntity {
   vy: number;
   angle: number;
   wingPhase: number;
-  state: 'roam' | 'pause' | 'flee' | 'soar' | 'flutter';
+  state: 'roam' | 'pause' | 'flee' | 'soar' | 'flutter' | 'guide';
   stateTimer: number;
   homeX: number;
   homeY: number;
@@ -71,6 +82,14 @@ export interface WildlifeEntity {
   orbitSpeed: number;
   baseAltitude: number;
   discovered: boolean;
+  guideWaypointIndex?: number;
+}
+
+export interface SecretCavePoint {
+  x: number;
+  y: number;
+  name: string;
+  targetRealm: import('./realms').RealmId;
 }
 
 export interface StanceConfig {
@@ -370,6 +389,8 @@ export interface SaveGameData {
     season?: 'spring' | 'summer' | 'autumn' | 'winter';
     snowBuildup?: number;
     discoveredMonumentIds?: string[];
+    birdFollowSec?: number;
+    secretCaveUnlocked?: boolean;
   };
   armory?: {
     unlockedSwords: Array<import('./realms').SwordId>;
@@ -505,7 +526,9 @@ export interface HudSnapshot {
         | 'crocodile-leap'
         | 'portal'
         | 'relic'
-        | 'monument';
+        | 'monument'
+        | 'secret-cave'
+        | 'bird-guide';
     }>;
     playerAngle: number;
     subX: number;
@@ -545,6 +568,11 @@ export interface HudSnapshot {
   submerged: boolean;
   cactusSpikeFlash: number;
   canyonRainFill: number;
+  birdFollowSec: number;
+  birdFollowTargetSec: number;
+  birdFollowingActive: boolean;
+  secretCaveUnlocked: boolean;
+  secretRealmUnlocked: boolean;
 }
 
 export interface WaterRipple {

@@ -79,6 +79,14 @@ function getMinimapTileColor(tile: TileType): string {
       return '#22c55e';
     case TileType.DesertFlora:
       return '#84cc16';
+    case TileType.WildflowerMeadow:
+      return '#ec4899';
+    case TileType.EmeraldCanopyTree:
+      return '#16a34a';
+    case TileType.GiantWaterfall:
+      return '#67e8f9';
+    case TileType.SecretCave:
+      return '#34d399';
     default:
       return '#1d3221';
   }
@@ -234,6 +242,27 @@ export const Minimap: React.FC<MinimapProps> = ({
         ctx.lineWidth = 1.2;
         ctx.fillRect(-3.4, -3.4, 6.8, 6.8);
         ctx.strokeRect(-3.4, -3.4, 6.8, 6.8);
+        ctx.restore();
+      } else if (b.kind === 'secret-cave') {
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = '#34d399';
+        ctx.strokeStyle = '#ecfdf5';
+        ctx.lineWidth = 1.6;
+        ctx.fillRect(-4.0, -4.0, 8.0, 8.0);
+        ctx.strokeRect(-4.0, -4.0, 8.0, 8.0);
+        ctx.restore();
+      } else if (b.kind === 'bird-guide') {
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-4.2, 1.5);
+        ctx.lineTo(0, -3.2);
+        ctx.lineTo(4.2, 1.5);
+        ctx.stroke();
         ctx.restore();
       } else {
         const attuned = b.kind === 'shrine-attuned';

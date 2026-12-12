@@ -35,6 +35,38 @@ export const WILDLIFE_SPECS: Record<WildlifeKind, WildlifeSpec> = {
     widthScale3D: 1.15,
     accentHex: '#c084fc',
   },
+  songbird: {
+    kind: 'songbird',
+    name: 'Emerald Songbird',
+    hostile: false,
+    heightScale3D: 0.58,
+    widthScale3D: 0.92,
+    accentHex: '#38bdf8',
+  },
+  'forest-deer': {
+    kind: 'forest-deer',
+    name: 'Blossom Stag',
+    hostile: false,
+    heightScale3D: 1.12,
+    widthScale3D: 1.18,
+    accentHex: '#fbbf24',
+  },
+  butterfly: {
+    kind: 'butterfly',
+    name: 'Sunlit Monarch',
+    hostile: false,
+    heightScale3D: 0.42,
+    widthScale3D: 0.68,
+    accentHex: '#f472b6',
+  },
+  'white-crane': {
+    kind: 'white-crane',
+    name: 'Sanctuary White Crane',
+    hostile: false,
+    heightScale3D: 1.18,
+    widthScale3D: 1.95,
+    accentHex: '#f8fafc',
+  },
 };
 
 export interface WildlifeSpriteSample {
@@ -87,15 +119,15 @@ export function createCanyonWildlife(
       baseAltitude: 0,
       state: 'pause',
     },
-    // Two colossal Canyon Condors soaring slowly high above the deep abysses
+    // Two colossal Canyon Condors soaring slowly — first one circles right near the spawn overlook so players can spot & follow it!
     {
       id: 3,
       kind: 'giant-bird',
-      x: 158.0,
-      y: 96.0,
-      orbitRadius: 19,
+      x: 138.0,
+      y: 120.0,
+      orbitRadius: 17,
       orbitSpeed: 0.24,
-      baseAltitude: 6.0,
+      baseAltitude: 5.2,
       state: 'soar',
     },
     {
@@ -147,7 +179,83 @@ export function createCanyonWildlife(
 }
 
 /**
- * Advances passive canyon wildlife. They NEVER attack the player.
+ * Spawns rich, vibrant passive paradise wildlife across Emerald Blossom Sanctuary
+ * (songbirds, meadow butterflies, soaring white cranes, blossom deer, and gentle wild cats).
+ */
+export function createSanctuaryWildlife(
+  getElevation: (x: number, y: number) => number
+): WildlifeEntity[] {
+  const spawns: Array<{
+    id: number;
+    kind: WildlifeKind;
+    x: number;
+    y: number;
+    orbitRadius: number;
+    orbitSpeed: number;
+    baseAltitude: number;
+    state: WildlifeEntity['state'];
+  }> = [
+    // Joyful songbirds flitting & singing right near spawn and across flower valleys
+    { id: 101, kind: 'songbird', x: 133.5, y: 124.5, orbitRadius: 9, orbitSpeed: 0.72, baseAltitude: 2.4, state: 'flutter' },
+    { id: 102, kind: 'songbird', x: 123.5, y: 132.5, orbitRadius: 10, orbitSpeed: -0.68, baseAltitude: 2.8, state: 'flutter' },
+    { id: 103, kind: 'songbird', x: 152.0, y: 126.0, orbitRadius: 12, orbitSpeed: 0.64, baseAltitude: 3.1, state: 'flutter' },
+    { id: 104, kind: 'songbird', x: 104.0, y: 122.0, orbitRadius: 11, orbitSpeed: -0.75, baseAltitude: 2.5, state: 'flutter' },
+    { id: 105, kind: 'songbird', x: 176.0, y: 118.0, orbitRadius: 12, orbitSpeed: 0.66, baseAltitude: 3.0, state: 'flutter' },
+    // Iridescent butterflies dancing directly above the wildflower carpets
+    { id: 106, kind: 'butterfly', x: 131.0, y: 129.0, orbitRadius: 4.5, orbitSpeed: 1.25, baseAltitude: 1.0, state: 'flutter' },
+    { id: 107, kind: 'butterfly', x: 126.0, y: 123.5, orbitRadius: 5.0, orbitSpeed: -1.15, baseAltitude: 1.1, state: 'flutter' },
+    { id: 108, kind: 'butterfly', x: 135.5, y: 133.0, orbitRadius: 5.5, orbitSpeed: 1.1, baseAltitude: 1.05, state: 'flutter' },
+    { id: 109, kind: 'butterfly', x: 108.0, y: 128.0, orbitRadius: 6.0, orbitSpeed: -1.2, baseAltitude: 1.1, state: 'flutter' },
+    { id: 110, kind: 'butterfly', x: 162.0, y: 132.0, orbitRadius: 6.0, orbitSpeed: 1.18, baseAltitude: 1.15, state: 'flutter' },
+    // Graceful white cranes soaring past the 10-storey waterfalls & emerald gorge
+    { id: 111, kind: 'white-crane', x: 144.0, y: 121.0, orbitRadius: 15, orbitSpeed: 0.28, baseAltitude: 5.6, state: 'soar' },
+    { id: 112, kind: 'white-crane', x: 146.0, y: 137.0, orbitRadius: 16, orbitSpeed: -0.25, baseAltitude: 6.1, state: 'soar' },
+    { id: 113, kind: 'white-crane', x: 118.0, y: 95.0, orbitRadius: 18, orbitSpeed: 0.24, baseAltitude: 5.8, state: 'soar' },
+    // Peaceful Blossom Deer grazing on lush grass & flower plateaus
+    { id: 114, kind: 'forest-deer', x: 122.5, y: 121.5, orbitRadius: 8, orbitSpeed: 0.35, baseAltitude: 0, state: 'roam' },
+    { id: 115, kind: 'forest-deer', x: 164.5, y: 128.5, orbitRadius: 9, orbitSpeed: 0.32, baseAltitude: 0, state: 'pause' },
+    { id: 116, kind: 'forest-deer', x: 96.5, y: 136.5, orbitRadius: 10, orbitSpeed: 0.3, baseAltitude: 0, state: 'roam' },
+    // Two tranquil Emerald Meadow Wildcats
+    { id: 117, kind: 'wild-cat', x: 86.5, y: 112.5, orbitRadius: 8, orbitSpeed: 0.35, baseAltitude: 0, state: 'roam' },
+    { id: 118, kind: 'wild-cat', x: 178.5, y: 162.5, orbitRadius: 8, orbitSpeed: 0.35, baseAltitude: 0, state: 'pause' },
+  ];
+
+  return spawns.map((s) => {
+    const ground = getElevation(s.x, s.y);
+    const isGround = s.kind === 'forest-deer' || s.kind === 'wild-cat';
+    return {
+      id: s.id,
+      kind: s.kind,
+      name: WILDLIFE_SPECS[s.kind].name,
+      x: s.x,
+      y: s.y,
+      z: isGround ? ground : Math.max(ground, CANYON_RIM_Z - 1.2) + s.baseAltitude,
+      vx: 0,
+      vy: 0,
+      angle: s.id * 1.17,
+      wingPhase: s.id * 1.9,
+      state: s.state,
+      stateTimer: 2.0 + (s.id % 3),
+      homeX: s.x,
+      homeY: s.y,
+      orbitRadius: s.orbitRadius,
+      orbitSpeed: s.orbitSpeed,
+      baseAltitude: s.baseAltitude,
+      discovered: false,
+    };
+  });
+}
+
+export interface BirdGuideOptions {
+  secretCave: { x: number; y: number } | null;
+  birdFollowProgress: number; // 0..1
+  secretCaveUnlocked: boolean;
+}
+
+/**
+ * Advances passive canyon & sanctuary wildlife. They NEVER attack the player.
+ * On Red Canyon, when the player stays near a Giant Canyon Condor, it enters Guiding Flight
+ * and leads them gracefully across the rim toward the Secret Cave!
  * Returns the first newly discovered animal if the player spots one up close.
  */
 export function stepCanyonWildlife(
@@ -156,9 +264,13 @@ export function stepCanyonWildlife(
   playerY: number,
   dt: number,
   isSafeGround: (x: number, y: number) => boolean,
-  getElevation: (x: number, y: number) => number
+  getElevation: (x: number, y: number) => number,
+  guideOptions?: BirdGuideOptions
 ): WildlifeEntity | null {
   let newlyDiscovered: WildlifeEntity | null = null;
+  const cave = guideOptions?.secretCave ?? null;
+  const followProgress = Math.max(0, Math.min(1, guideOptions?.birdFollowProgress ?? 0));
+  const caveUnlocked = Boolean(guideOptions?.secretCaveUnlocked);
 
   for (let i = 0; i < animals.length; i++) {
     const w = animals[i];
@@ -172,8 +284,75 @@ export function stepCanyonWildlife(
     }
 
     if (w.kind === 'giant-bird') {
+      w.wingPhase += dt * 3.4;
+
+      // Once Secret Cave is unlocked, the lead condor circles right over the Secret Cave entrance!
+      if (cave && caveUnlocked && w.id === 3) {
+        w.state = 'guide';
+        w.angle += 0.52 * dt;
+        const targetX = cave.x + 0.5 + Math.cos(w.angle) * 6.5;
+        const targetY = cave.y + 0.5 + Math.sin(w.angle) * 6.5;
+        const dtx = targetX - w.x;
+        const dty = targetY - w.y;
+        const dLen = Math.hypot(dtx, dty);
+        const speed = Math.min(10.5, Math.max(3.2, dLen * 1.4));
+        if (dLen > 0.1) {
+          w.vx = (dtx / dLen) * speed;
+          w.vy = (dty / dLen) * speed;
+          w.x += w.vx * dt;
+          w.y += w.vy * dt;
+        }
+        w.z = CANYON_RIM_Z + 3.8 + Math.sin(w.wingPhase * 0.8) * 0.75;
+        continue;
+      }
+
+      // Guiding Flight: when player tracks a Giant Condor closely (within 28 tiles), it glides
+      // scenically around the canyon and sweeps progressively closer to the Secret Cave!
+      if (cave && distToPlayer <= 28.0) {
+        w.state = 'guide';
+        // Scenic rim waypoints leading from the Rim Overlook -> Grand Bridge -> Secret Cave
+        const waypoints: ReadonlyArray<[number, number]> = [
+          [136, 124],
+          [148, 128],
+          [160, 128],
+          [168, 134],
+          [164, 122],
+          [cave.x + 0.5, cave.y + 0.5],
+        ];
+        // As followProgress nears 1.0, bias directly toward the Secret Cave waypoint
+        const wpIdx =
+          followProgress >= 0.78
+            ? waypoints.length - 1
+            : (w.guideWaypointIndex ?? 0) % (waypoints.length - 1);
+        const [wx, wy] = waypoints[wpIdx];
+        const dWp = Math.hypot(wx - w.x, wy - w.y);
+        if (dWp < 5.5 && followProgress < 0.78) {
+          w.guideWaypointIndex = (wpIdx + 1) % (waypoints.length - 1);
+        }
+        // Pace smoothly: if player is close (< 11 tiles) glide forward at 4.6 u/s; if farther, circle gently & wait!
+        if (distToPlayer > 15.5) {
+          w.angle += 0.65 * dt;
+          const holdX = w.x + Math.cos(w.angle) * 2.2 + (playerX - w.x) * 0.18;
+          const holdY = w.y + Math.sin(w.angle) * 2.2 + (playerY - w.y) * 0.18;
+          w.vx = (holdX - w.x) * 1.4;
+          w.vy = (holdY - w.y) * 1.4;
+        } else {
+          const dirX = (wx - w.x) / Math.max(0.1, dWp);
+          const dirY = (wy - w.y) / Math.max(0.1, dWp);
+          const glideSpd = distToPlayer < 8.5 ? 5.2 : 3.4;
+          w.vx = dirX * glideSpd + Math.cos(w.wingPhase * 0.45) * 0.9;
+          w.vy = dirY * glideSpd + Math.sin(w.wingPhase * 0.45) * 0.9;
+          w.angle = Math.atan2(w.vy, w.vx);
+        }
+        w.x += w.vx * dt;
+        w.y += w.vy * dt;
+        w.z = CANYON_RIM_Z + 3.6 + Math.sin(w.wingPhase * 0.7) * 0.7;
+        continue;
+      }
+
+      // Default majestic canyon soaring orbit
+      w.state = 'soar';
       w.angle += w.orbitSpeed * dt;
-      w.wingPhase += dt * 3.1;
       const targetX = w.homeX + Math.cos(w.angle) * w.orbitRadius;
       const targetY = w.homeY + Math.sin(w.angle) * (w.orbitRadius * 0.72);
       w.vx = (targetX - w.x) * 1.8;
@@ -181,6 +360,33 @@ export function stepCanyonWildlife(
       w.x += w.vx * dt;
       w.y += w.vy * dt;
       w.z = CANYON_RIM_Z - 1.2 + w.baseAltitude + Math.sin(w.wingPhase * 0.65) * 0.85;
+      continue;
+    }
+
+    if (w.kind === 'white-crane') {
+      w.angle += w.orbitSpeed * dt;
+      w.wingPhase += dt * 3.6;
+      const targetX = w.homeX + Math.cos(w.angle) * w.orbitRadius;
+      const targetY = w.homeY + Math.sin(w.angle) * (w.orbitRadius * 0.76);
+      w.vx = (targetX - w.x) * 1.9;
+      w.vy = (targetY - w.y) * 1.9;
+      w.x += w.vx * dt;
+      w.y += w.vy * dt;
+      w.z = CANYON_RIM_Z - 0.8 + w.baseAltitude + Math.sin(w.wingPhase * 0.6) * 0.9;
+      continue;
+    }
+
+    if (w.kind === 'songbird' || w.kind === 'butterfly') {
+      w.angle += w.orbitSpeed * dt;
+      w.wingPhase += dt * (w.kind === 'butterfly' ? 14.5 : 10.5);
+      const targetX = w.homeX + Math.cos(w.angle) * w.orbitRadius + Math.sin(w.angle * 2.3) * 1.4;
+      const targetY = w.homeY + Math.sin(w.angle) * (w.orbitRadius * 0.82);
+      w.vx = (targetX - w.x) * 2.4;
+      w.vy = (targetY - w.y) * 2.4;
+      w.x += w.vx * dt;
+      w.y += w.vy * dt;
+      const ground = getElevation(w.x, w.y);
+      w.z = Math.max(ground + 0.75, ground + w.baseAltitude + Math.sin(w.wingPhase * 0.45) * 0.55);
       continue;
     }
 
@@ -199,13 +405,14 @@ export function stepCanyonWildlife(
       continue;
     }
 
-    // Wild Cat (Canyon Cougar): shy, passive stalker on high red-rock rims — flees gracefully if approached
+    // Ground passive wildlife: Wild Cat & Blossom Forest Deer
     w.wingPhase += dt * (w.state === 'flee' ? 9.5 : w.state === 'roam' ? 4.8 : 1.5);
     w.stateTimer -= dt;
 
-    if (distToPlayer < 7.5) {
+    const fleeRadius = w.kind === 'forest-deer' ? 5.2 : 7.5;
+    if (distToPlayer < fleeRadius) {
       w.state = 'flee';
-      w.stateTimer = 2.4;
+      w.stateTimer = 2.2;
       const awayAng = Math.atan2(-dyToPlayer, -dxToPlayer);
       w.angle = awayAng;
     } else if (w.stateTimer <= 0) {
@@ -225,7 +432,7 @@ export function stepCanyonWildlife(
     }
 
     if (w.state === 'roam' || w.state === 'flee') {
-      const spd = w.state === 'flee' ? 4.4 : 1.75;
+      const spd = w.state === 'flee' ? 4.2 : 1.65;
       const nx = w.x + Math.cos(w.angle) * spd * dt;
       const ny = w.y + Math.sin(w.angle) * spd * dt;
       const curElev = getElevation(w.x, w.y);
@@ -237,7 +444,7 @@ export function stepCanyonWildlife(
         w.y = ny;
         w.z = nextElev;
       } else {
-        // Turn gently away from cliffs or hoodoo walls
+        // Turn gently away from cliffs or obstacles
         w.angle += 1.45;
         w.vx = 0;
         w.vy = 0;
@@ -400,6 +607,143 @@ export function sample3DWildlifeCell(
         bb: 30,
         bold: rib ? 1 : 0,
       };
+    }
+    return miss;
+  }
+
+  if (kind === 'white-crane') {
+    const flap = Math.sin(wingPhase) * 0.14;
+    const wingY = 0.45 + adx * adx * 0.42 + flap * (adx * 2.0);
+    const inWing = adx >= 0.08 && adx <= 0.49 && Math.abs(v - wingY) < Math.max(0.04, 0.12 - adx * 0.14);
+    const inBody = adx < 0.10 && v > 0.32 && v < 0.68;
+    const inNeck = adx < 0.045 && v > 0.18 && v <= 0.34;
+    if (inNeck) {
+      const crown = v < 0.23;
+      return {
+        hit: true,
+        ch: crown ? 42 : 124,
+        fr: crown ? 248 : 250,
+        fg: crown ? 78 : 252,
+        fb: crown ? 94 : 255,
+        br: 48,
+        bg: 76,
+        bb: 92,
+        bold: 1,
+      };
+    }
+    if (inBody) {
+      return { hit: true, ch: 87, fr: 248, fg: 252, fb: 255, br: 64, bg: 92, bb: 108, bold: 1 };
+    }
+    if (inWing) {
+      const tip = adx > 0.38;
+      return {
+        hit: true,
+        ch: tip ? (dx < 0 ? 47 : 92) : 61,
+        fr: tip ? 56 : 244,
+        fg: tip ? 68 : 250,
+        fb: tip ? 82 : 255,
+        br: 42,
+        bg: 68,
+        bb: 84,
+        bold: 1,
+      };
+    }
+    return miss;
+  }
+
+  if (kind === 'songbird') {
+    const flap = Math.sin(wingPhase) * 0.16;
+    const wingY = 0.48 + flap * (adx * 2.1);
+    const inWing = adx >= 0.09 && adx <= 0.42 && Math.abs(v - wingY) < 0.09;
+    const inBody = adx < 0.11 && v > 0.34 && v < 0.64;
+    if (inBody) {
+      const breast = v > 0.47;
+      return {
+        hit: true,
+        ch: breast ? 111 : 79,
+        fr: breast ? 255 : 56,
+        fg: breast ? 222 : 210,
+        fb: breast ? 88 : 248,
+        br: 18,
+        bg: 56,
+        bb: 74,
+        bold: 1,
+      };
+    }
+    if (inWing) {
+      return {
+        hit: true,
+        ch: dx < 0 ? 47 : 92,
+        fr: 84,
+        fg: 236,
+        fb: 212,
+        br: 18,
+        bg: 62,
+        bb: 68,
+        bold: 1,
+      };
+    }
+    return miss;
+  }
+
+  if (kind === 'butterfly') {
+    const flap = 0.55 + Math.abs(Math.sin(wingPhase)) * 0.45;
+    const span = 0.36 * flap;
+    const inUpper = adx > 0.04 && adx < span && v > 0.28 && v < 0.54;
+    const inLower = adx > 0.04 && adx < span * 0.78 && v >= 0.52 && v < 0.74;
+    if (adx <= 0.04 && v > 0.32 && v < 0.70) {
+      return { hit: true, ch: 124, fr: 72, fg: 48, fb: 64, br: 28, bg: 20, bb: 24, bold: 1 };
+    }
+    if (inUpper || inLower) {
+      const shimmer = Math.sin(tSec * 6 + u * 8) > 0;
+      return {
+        hit: true,
+        ch: inUpper ? 42 : 43,
+        fr: shimmer ? 255 : 244,
+        fg: shimmer ? 196 : 114,
+        fb: shimmer ? 92 : 196,
+        br: 92,
+        bg: 34,
+        bb: 68,
+        bold: 1,
+      };
+    }
+    return miss;
+  }
+
+  if (kind === 'forest-deer') {
+    const stride = Math.sin(wingPhase) * 0.04;
+    const inAntler = u > 0.14 && u < 0.34 && v > 0.12 && v < 0.28 && Math.abs((u * 16) % 1 - 0.5) < 0.25;
+    const inHead = u > 0.15 && u < 0.32 && v >= 0.26 && v < 0.42;
+    const inNeck = u > 0.24 && u < 0.36 && v >= 0.38 && v < 0.54;
+    const inTorso = u > 0.28 && u < 0.76 && v >= 0.44 && v < 0.66;
+    const inLeg =
+      ((Math.abs(u - (0.34 + stride)) < 0.04 || Math.abs(u - (0.42 - stride)) < 0.04 ||
+        Math.abs(u - (0.64 - stride)) < 0.04 || Math.abs(u - (0.72 + stride)) < 0.04) &&
+        v >= 0.64 &&
+        v < 0.94);
+    if (inAntler) {
+      return { hit: true, ch: 89, fr: 244, fg: 226, fb: 186, br: 48, bg: 38, bb: 22, bold: 1 };
+    }
+    if (inHead || inNeck) {
+      return { hit: true, ch: 79, fr: 232, fg: 174, fb: 106, br: 76, bg: 48, bb: 24, bold: 1 };
+    }
+    if (inTorso) {
+      const spot = Math.sin(u * 38 + v * 28) > 0.72;
+      return {
+        hit: true,
+        ch: spot ? 111 : 35,
+        fr: spot ? 255 : 216,
+        fg: spot ? 246 : 154,
+        fb: spot ? 218 : 88,
+        br: 78,
+        bg: 48,
+        bb: 24,
+        bold: spot ? 1 : 0,
+      };
+    }
+    if (inLeg) {
+      return { hit: true, ch: 124, fr: 196, fg: 138, fb: 78, br: 54, bg: 34, bb: 18, bold: 0 };
     }
     return miss;
   }
@@ -584,6 +928,119 @@ export function drawCrispWildlife25D(
     ctx.fillStyle = '#fde047';
     ctx.fillRect(-2 * s, -2 * s, 1.6 * s, 1.6 * s);
     ctx.fillRect(0.6 * s, -2 * s, 1.6 * s, 1.6 * s);
+    ctx.restore();
+    return;
+  }
+
+  if (w.kind === 'white-crane') {
+    const flap = Math.sin(w.wingPhase) * 8 * s;
+    const span = 21 * s;
+    ctx.translate(sx, sy);
+    ctx.fillStyle = '#f8fafc';
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -3 * s);
+    ctx.quadraticCurveTo(-span * 0.55, -9 * s + flap, -span, -1 * s + flap * 1.2);
+    ctx.lineTo(-span * 0.65, 3 * s + flap * 0.6);
+    ctx.lineTo(0, 4 * s);
+    ctx.lineTo(span * 0.65, 3 * s + flap * 0.6);
+    ctx.lineTo(span, -1 * s + flap * 1.2);
+    ctx.quadraticCurveTo(span * 0.55, -9 * s + flap, 0, -3 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Slender neck & crimson crane crown
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(-1.5 * s, -10 * s, 3 * s, 8 * s);
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(0, -10.5 * s, 2.2 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  if (w.kind === 'songbird') {
+    const flap = Math.sin(w.wingPhase) * 5.5 * s;
+    const span = 10.5 * s;
+    ctx.translate(sx, sy);
+    ctx.fillStyle = '#38bdf8';
+    ctx.strokeStyle = '#bae6fd';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(0, -2 * s);
+    ctx.quadraticCurveTo(-span * 0.5, -6 * s + flap, -span, flap);
+    ctx.lineTo(0, 3 * s);
+    ctx.lineTo(span, flap);
+    ctx.quadraticCurveTo(span * 0.5, -6 * s + flap, 0, -2 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.arc(0, -1 * s, 2.8 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  if (w.kind === 'butterfly') {
+    const wingW = (4 + Math.abs(Math.sin(w.wingPhase)) * 5.5) * s;
+    ctx.translate(sx, sy);
+    ctx.fillStyle = w.id % 2 === 0 ? '#f472b6' : '#facc15';
+    ctx.strokeStyle = '#fff1f2';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.ellipse(-wingW * 0.55, -2 * s, wingW * 0.65, 3.6 * s, -0.3, 0, Math.PI * 2);
+    ctx.ellipse(wingW * 0.55, -2 * s, wingW * 0.65, 3.6 * s, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#3b0764';
+    ctx.fillRect(-0.8 * s, -4.5 * s, 1.6 * s, 6 * s);
+    ctx.restore();
+    return;
+  }
+
+  if (w.kind === 'forest-deer') {
+    const facing = Math.cos(w.angle) >= 0 ? 1 : -1;
+    const stride = Math.sin(w.wingPhase) * 2.4 * s;
+    ctx.translate(sx, sy);
+    ctx.scale(facing, 1);
+    // Slender legs
+    ctx.strokeStyle = '#a16228';
+    ctx.lineWidth = 2.0 * s;
+    ctx.beginPath();
+    ctx.moveTo(-6 * s, -4 * s);
+    ctx.lineTo(-7 * s - stride, 3.5 * s);
+    ctx.moveTo(5 * s, -4 * s);
+    ctx.lineTo(6 * s + stride, 3.5 * s);
+    ctx.stroke();
+    // Graceful fawn torso with cream spots
+    ctx.fillStyle = '#d98c44';
+    ctx.strokeStyle = '#6c3b16';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.ellipse(0, -7 * s, 10.5 * s, 5.2 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fef3c7';
+    ctx.fillRect(-4 * s, -8.5 * s, 2.2 * s, 1.8 * s);
+    ctx.fillRect(1 * s, -9 * s, 2.2 * s, 1.8 * s);
+    // Neck, head & branching golden antlers
+    ctx.fillStyle = '#e5a45c';
+    ctx.fillRect(6 * s, -15 * s, 4.2 * s, 8 * s);
+    ctx.beginPath();
+    ctx.arc(10 * s, -16 * s, 3.6 * s, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 1.4 * s;
+    ctx.beginPath();
+    ctx.moveTo(9 * s, -19 * s);
+    ctx.lineTo(7 * s, -24 * s);
+    ctx.moveTo(10.5 * s, -19 * s);
+    ctx.lineTo(13 * s, -24 * s);
+    ctx.stroke();
     ctx.restore();
     return;
   }

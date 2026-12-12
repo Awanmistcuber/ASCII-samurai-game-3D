@@ -241,7 +241,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             {!compactTop &&
               (hud.viewMode === 'isometric' ||
               hud.realmId === 'himavat-peaks' ||
-              hud.realmId === 'red-canyon' ? (
+              hud.realmId === 'red-canyon' ||
+              hud.realmId === 'emerald-sanctuary' ? (
                 <span className="text-[#93c5fd] tabular-nums">
                   Z:{hud.playerZ.toFixed(1)} · Space Jump
                 </span>
@@ -500,7 +501,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           >
             <div className="flex items-center justify-end gap-1.5 leading-tight">
               <span className="font-terminal text-[9.5px] sm:text-[10px] text-[#9e907d] shrink-0">
-                {hud.realmIndex}/{hud.totalRealms}
+                {hud.realmId === 'emerald-sanctuary' ? 'SECRET' : `${hud.realmIndex}/${hud.totalRealms}`}
               </span>
               <span
                 className="text-[11px] sm:text-xs font-semibold tracking-wide truncate"
@@ -537,8 +538,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   {hud.weatherLabel}
                 </button>
                 <span className="text-[#5a4e44]">·</span>
-                {hud.realmId === 'red-canyon' ? (
-                  <span className="text-[#6ee7b7]">CP {hud.shrinesAttuned}/{hud.totalShrines}</span>
+                {hud.realmId === 'red-canyon' || hud.realmId === 'emerald-sanctuary' ? (
+                  <span className="text-[#6ee7b7]">
+                    {hud.realmId === 'emerald-sanctuary' ? 'OV' : 'CP'} {hud.shrinesAttuned}/{hud.totalShrines}
+                  </span>
                 ) : (
                   <span className="text-[#fde047]">★{hud.monumentsDiscovered}/{hud.totalMonuments}</span>
                 )}
@@ -597,9 +600,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 <div className="flex items-center justify-end gap-2 mt-1 text-[10.5px] xl:text-[11px] font-terminal tabular-nums flex-wrap">
                   {hud.completedRealms.includes(hud.realmId) ? (
                     <span className="text-[#5eead4]">REALM MASTERED</span>
-                  ) : hud.realmId === 'red-canyon' ? (
-                    <span className="text-[#f5b478]">
-                      Checkpoints {hud.shrinesAttuned}/{hud.totalShrines}
+                  ) : hud.realmId === 'red-canyon' || hud.realmId === 'emerald-sanctuary' ? (
+                    <span style={{ color: hud.realmId === 'emerald-sanctuary' ? '#6ee7b7' : '#f5b478' }}>
+                      {hud.realmId === 'emerald-sanctuary' ? 'Overlooks' : 'Checkpoints'} {hud.shrinesAttuned}/
+                      {hud.totalShrines}
                       {(hud.totalWildlife ?? 0) > 0
                         ? ` · Wildlife ${hud.wildlifeSpotted ?? 0}/${hud.totalWildlife}`
                         : ''}
@@ -618,6 +622,62 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 </div>
               </>
             )}
+
+            {/* Live Secret Task Tracker on Red Canyon Abyss (Follow the Canyon Bird -> Secret Cave) */}
+            {hud.realmId === 'red-canyon' && !isCompactLandscape && (() => {
+              const followSec = Math.max(0, hud.birdFollowSec ?? 0);
+              const targetSec = Math.max(1, hud.birdFollowTargetSec ?? 135);
+              const pct = Math.max(0, Math.min(100, (followSec / targetSec) * 100));
+              const fmt = (s: number) => {
+                const whole = Math.floor(s);
+                return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+              };
+              const unlocked = Boolean(hud.secretCaveUnlocked);
+              const tracking = Boolean(hud.birdFollowingActive);
+              return (
+                <div
+                  data-testid="canyon-bird-task-hud"
+                  className="mt-1.5 pt-1.5 border-t text-left"
+                  style={{ borderColor: unlocked ? '#246b54' : '#4a2e22' }}
+                >
+                  <div className="flex items-center justify-between gap-2 font-terminal text-[10px]">
+                    <span
+                      className="font-bold tracking-wider truncate"
+                      style={{ color: unlocked ? '#6ee7b7' : tracking ? '#fde047' : '#fbbf24' }}
+                    >
+                      {unlocked
+                        ? 'TASK · Secret Cave [C]'
+                        : tracking
+                          ? 'TASK · Following Bird'
+                          : 'TASK · Follow the Bird'}
+                    </span>
+                    <span
+                      className="tabular-nums font-bold shrink-0"
+                      style={{ color: unlocked ? '#34d399' : '#f5d27a' }}
+                    >
+                      {unlocked ? 'OPEN' : `${fmt(followSec)}/${fmt(targetSec)}`}
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full bg-[#1a1210] border border-[#3d2920] overflow-hidden">
+                    <div
+                      className="h-full origin-left transition-transform duration-150"
+                      style={{
+                        width: '100%',
+                        transform: `scaleX(${(unlocked ? 100 : pct) / 100})`,
+                        backgroundColor: unlocked ? '#34d399' : tracking ? '#fde047' : '#f59e0b',
+                      }}
+                    />
+                  </div>
+                  <div className="mt-0.5 font-terminal text-[9.5px] text-[#b7a592] leading-tight">
+                    {unlocked
+                      ? 'Follow compass [C] & press [F] at the glowing cave'
+                      : tracking
+                        ? 'Stay with the Giant Condor as it guides you...'
+                        : 'Spot & follow a Giant Condor for 2m 15s'}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>

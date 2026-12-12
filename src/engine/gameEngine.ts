@@ -49,6 +49,7 @@ import {
 import { WolfensteinAsciiRenderer } from './raycaster3d';
 import {
   ArmoryState,
+  CANYON_BIRD_FOLLOW_TARGET_SEC,
   CampaignState,
   HIDDEN_QUESTS,
   HiddenQuestId,
@@ -117,8 +118,9 @@ import {
   WaterRipple,
   WildlifeEntity,
 } from './types';
-import { createCanyonWildlife, stepCanyonWildlife } from './wildlife';
+import { createCanyonWildlife, createSanctuaryWildlife, stepCanyonWildlife } from './wildlife';
 import {
+  CANYON_ABYSS_Z,
   CANYON_RIM_Z,
   ProceduralWorld,
   TOTAL_WORLD_TILES,
@@ -292,6 +294,13 @@ export class SamuraiGameEngine {
   private cactusSpikeFlash = 0;
   private waterRipples: WaterRipple[] = [];
   private waterRippleTimer = 0;
+  private birdFollowSec = 0;
+  private birdFollowingActive = false;
+  private secretCaveUnlocked = false;
+  private birdMilestone30Shown = false;
+  private birdMilestone90Shown = false;
+  private birdCallTimer = 3.5;
+  private birdTrailTimer = 0;
   private nextCrocId = 1;
   private crocSpawnTimer = 0.4;
   private crocLeapOverlayTimer = 0;
@@ -856,7 +865,7 @@ export class SamuraiGameEngine {
     if (this.viewMode === 'isometric' || this.isHeightfieldRealm()) {
       const groundZNow = this.getGroundElevationAt(this.playerX, this.playerY);
       if (this.playerZ <= groundZNow + 0.14 && this.plungeAirTimer <= 0) {
-        this.playerVz = this.isCanyonRealm() ? 8.3 : this.isAlpineRealm() ? 7.6 : 7.4;
+        this.playerVz = this.isValleyRealm() ? 8.3 : this.isAlpineRealm() ? 7.6 : 7.4;
         this.audio.playDash();
         if (this.isAlpineRealm()) this.spawnSnowJumpPuff(this.playerX, this.playerY, groundZNow);
       } else {
@@ -1008,6 +1017,11 @@ export class SamuraiGameEngine {
       : null;
     this.canyonAbyssFallTimer = 0;
     this.canyonRainFill = 0;
+    this.birdFollowSec = 0;
+    this.birdFollowingActive = false;
+    this.secretCaveUnlocked = false;
+    this.birdMilestone30Shown = false;
+    this.birdMilestone90Shown = false;
     this.playerOxygen = this.playerMaxOxygen;
     this.isPlayerSubmerged = false;
     this.submergedWaterZ = null;
@@ -1046,17 +1060,37 @@ export class SamuraiGameEngine {
     }
 
     const isAlpine = REALMS[realmId].visualTheme === 'alpine';
+    const isCanyonOrSanctuary =
+      REALMS[realmId].visualTheme === 'canyon' || REALMS[realmId].visualTheme === 'sanctuary';
     const loadedWeather = data.world.weather ?? REALMS[realmId].defaultWeather;
-    this.weatherState = createWeatherState(
-      isAlpine && loadedWeather !== 'snow' && loadedWeather !== 'rain' ? 'snow' : loadedWeather
-    );
+    const sanitizedWeather: WeatherType = isAlpine
+      ? loadedWeather !== 'snow' && loadedWeather !== 'rain'
+        ? 'snow'
+        : loadedWeather
+      : isCanyonOrSanctuary
+        ? loadedWeather === 'rain'
+          ? 'rain'
+          : 'clear'
+        : loadedWeather;
+    this.weatherState = createWeatherState(sanitizedWeather);
     this.seasonState = createSeasonState(
       isAlpine
         ? 'winter'
-        : data.world.season ?? (REALMS[realmId].visualTheme === 'frost' ? 'winter' : 'spring'),
+        : REALMS[realmId].visualTheme === 'canyon'
+          ? 'summer'
+          : REALMS[realmId].visualTheme === 'sanctuary'
+            ? 'spring'
+            : data.world.season ?? (REALMS[realmId].visualTheme === 'frost' ? 'winter' : 'spring'),
       90,
-      isAlpine ? Math.max(0.92, data.world.snowBuildup ?? 0.94) : data.world.snowBuildup
+      isAlpine ? Math.max(0.92, data.world.snowBuildup ?? 0.94) : isCanyonOrSanctuary ? 0 : data.world.snowBuildup
     );
+    this.birdFollowSec = Math.max(0, data.world.birdFollowSec ?? 0);
+    this.secretCaveUnlocked = Boolean(
+      data.world.secretCaveUnlocked || this.birdFollowSec >= CANYON_BIRD_FOLLOW_TARGET_SEC
+    );
+    this.birdMilestone30Shown = this.birdFollowSec >= 30;
+    this.birdMilestone90Shown = this.birdFollowSec >= 90;
+    this.birdFollowingActive = false;
     this.armory = data.armory
       ? {
           unlockedSwords: [...data.armory.unlockedSwords],
@@ -1105,7 +1139,9 @@ export class SamuraiGameEngine {
     this.playerAngle = -0.18;
     this.playerZ = this.getGroundElevationAt(this.playerX, this.playerY);
     this.playerVz = 0;
-    this.isoCamZ = REALMS[realmId].visualTheme === 'canyon' ? this.playerZ : this.playerZ * 0.45;
+    const isCanyonLoaded = REALMS[realmId].visualTheme === 'canyon';
+    const isSanctuaryLoaded = REALMS[realmId].visualTheme === 'sanctuary';
+    this.isoCamZ = isCanyonLoaded || isSanctuaryLoaded ? this.playerZ : this.playerZ * 0.45;
     this.crocodiles = [];
     this.crocLeapOverlayTimer = 0;
     this.canyonAbyssFallTimer = 0;
@@ -1119,17 +1155,25 @@ export class SamuraiGameEngine {
     this.cactusSpikeFlash = 0;
     this.waterRipples = [];
     this.waterRippleTimer = 0;
-    const isCanyonLoaded = REALMS[realmId].visualTheme === 'canyon';
+    this.birdFollowSec = data.world.birdFollowSec ?? 0;
+    this.secretCaveUnlocked =
+      Boolean(data.world.secretCaveUnlocked) ||
+      this.campaign.unlockedRealms.includes('emerald-sanctuary');
+    this.birdFollowingActive = false;
+    this.birdTrailTimer = 0;
+    this.birdCallTimer = 3.0;
     this.wildlife = isCanyonLoaded
       ? createCanyonWildlife((x, y) => this.world.getTerrainElevation(x, y))
+      : isSanctuaryLoaded
+      ? createSanctuaryWildlife((x, y) => this.world.getTerrainElevation(x, y))
       : [];
-    this.activeCheckpoint = isCanyonLoaded
+    this.activeCheckpoint = isCanyonLoaded || isSanctuaryLoaded
       ? {
           x: this.playerX,
           y: this.playerY,
           z: this.playerZ,
           angle: this.playerAngle,
-          name: 'Rim Overlook',
+          name: isSanctuaryLoaded ? 'Blossom Rim Overlook' : 'Rim Overlook',
         }
       : null;
     this.wasPlayerInWater = this.world.isWaterAt(this.playerX, this.playerY);
@@ -1200,6 +1244,8 @@ export class SamuraiGameEngine {
         openedChestIds: this.world.chests.filter((c) => c.opened).map((c) => c.id),
         discoveredMonumentIds: this.world.monuments.filter((m) => m.discovered).map((m) => m.id),
         exploredChunks: Array.from(this.world.exploredChunks),
+        birdFollowSec: Number(this.birdFollowSec.toFixed(1)),
+        secretCaveUnlocked: this.secretCaveUnlocked,
       },
       armory: {
         unlockedSwords: [...this.armory.unlockedSwords],
@@ -1351,8 +1397,16 @@ export class SamuraiGameEngine {
     return REALMS[this.world.realmId].visualTheme === 'canyon';
   }
 
+  private isSanctuaryRealm(): boolean {
+    return REALMS[this.world.realmId].visualTheme === 'sanctuary';
+  }
+
+  private isValleyRealm(): boolean {
+    return this.isCanyonRealm() || this.isSanctuaryRealm();
+  }
+
   private isHeightfieldRealm(): boolean {
-    return this.isAlpineRealm() || this.isCanyonRealm();
+    return this.isAlpineRealm() || this.isCanyonRealm() || this.isSanctuaryRealm();
   }
 
   private getGroundElevationAt(wx: number, wy: number): number {
@@ -1370,16 +1424,16 @@ export class SamuraiGameEngine {
     const cp = this.activeCheckpoint ?? {
       x: this.world.spawnX + 0.5,
       y: this.world.spawnY + 0.5,
-      z: this.isCanyonRealm() ? CANYON_RIM_Z : 0,
+      z: this.isValleyRealm() ? CANYON_RIM_Z : 0,
       angle: 0.0,
-      name: 'Rim Overlook',
+      name: this.isSanctuaryRealm() ? 'Blossom Rim Overlook' : 'Rim Overlook',
     };
     this.playerX = cp.x;
     this.playerY = cp.y;
     this.playerZ = Math.max(cp.z, this.getGroundElevationAt(cp.x, cp.y));
     this.playerAngle = cp.angle;
     this.playerVz = 0;
-    this.isoCamZ = this.isCanyonRealm() ? this.playerZ : this.playerZ * 0.45;
+    this.isoCamZ = this.isValleyRealm() ? this.playerZ : this.playerZ * 0.45;
     this.playerHp = this.playerMaxHp;
     this.playerTrailHp = this.playerMaxHp;
     this.playerStamina = this.playerMaxStamina;
@@ -1411,18 +1465,16 @@ export class SamuraiGameEngine {
     this.audio.unlock();
     this.ambientAudio.unlock(this.audio.getContext());
 
-    // Himavat Alpine Peaks strictly supports only two weathers: Snow and Rain;
-    // Red Canyon cycles Clear -> Rain -> Fog (never snow on sun-baked desert rock)
+    // Himavat Alpine Peaks strictly supports Snow & Rain;
+    // Red Canyon Abyss & Emerald Blossom Sanctuary strictly forbid Dense Fog & Snow (Clear <-> Rain only!)
     const next: WeatherType = this.isAlpineRealm()
       ? this.weatherState.current === 'snow'
         ? 'rain'
         : 'snow'
-      : this.isCanyonRealm()
+      : this.isValleyRealm()
         ? this.weatherState.current === 'clear'
           ? 'rain'
-          : this.weatherState.current === 'rain'
-            ? 'fog'
-            : 'clear'
+          : 'clear'
         : cycleNextWeather(this.weatherState.current);
     this.weatherState.current = next;
     this.weatherState.intensity = next === 'clear' ? 0 : 0.96;
@@ -1440,6 +1492,9 @@ export class SamuraiGameEngine {
       this.seasonState.snowBuildup = 0.94;
     } else if (this.isCanyonRealm()) {
       this.seasonState.current = 'summer';
+      this.seasonState.snowBuildup = 0;
+    } else if (this.isSanctuaryRealm()) {
+      this.seasonState.current = 'spring';
       this.seasonState.snowBuildup = 0;
     } else if (next === 'snow') {
       // Immediate visible frost/snow dusting that deepens further as snowfall continues
@@ -1591,11 +1646,17 @@ export class SamuraiGameEngine {
     }
     this.weatherState = createWeatherState(REALMS[targetRealm].defaultWeather);
     const isCanyonTarget = REALMS[targetRealm].visualTheme === 'canyon';
+    const isSanctuaryTarget = REALMS[targetRealm].visualTheme === 'sanctuary';
+    const isValleyTarget = isCanyonTarget || isSanctuaryTarget;
     if (REALMS[targetRealm].visualTheme === 'alpine') {
       this.seasonState = createSeasonState('winter', 90, 0.94);
       this.weatherState.intensity = 0.94;
     } else if (isCanyonTarget) {
       this.seasonState = createSeasonState('summer', 90, 0);
+      this.weatherState.current = 'clear';
+      this.weatherState.intensity = 0;
+    } else if (isSanctuaryTarget) {
+      this.seasonState = createSeasonState('spring', 90, 0);
       this.weatherState.current = 'clear';
       this.weatherState.intensity = 0;
     } else if (REALMS[targetRealm].visualTheme === 'frost') {
@@ -1604,13 +1665,13 @@ export class SamuraiGameEngine {
       this.seasonState = createSeasonState('spring');
     }
     this.timeOfDay = REALMS[targetRealm].defaultTimeOfDay;
-    this.playerX = isCanyonTarget ? this.world.spawnX + 0.5 : this.world.spawnX - 2.0;
+    this.playerX = isValleyTarget ? this.world.spawnX + 0.5 : this.world.spawnX - 2.0;
     this.playerY = this.world.spawnY + 0.5;
     this.playerZ = this.getGroundElevationAt(this.playerX, this.playerY);
     this.playerVz = 0;
-    this.isoCamZ = isCanyonTarget ? this.playerZ : this.playerZ * 0.45;
+    this.isoCamZ = isValleyTarget ? this.playerZ : this.playerZ * 0.45;
     const firstShrine = this.world.shrines[0];
-    this.playerAngle = isCanyonTarget
+    this.playerAngle = isValleyTarget
       ? 0.0
       : firstShrine
         ? Math.atan2(firstShrine.y - this.playerY, firstShrine.x - this.playerX)
@@ -1621,14 +1682,16 @@ export class SamuraiGameEngine {
     this.crocodiles = [];
     this.wildlife = isCanyonTarget
       ? createCanyonWildlife((x, y) => this.world.getTerrainElevation(x, y))
-      : [];
-    this.activeCheckpoint = isCanyonTarget
+      : isSanctuaryTarget
+        ? createSanctuaryWildlife((x, y) => this.world.getTerrainElevation(x, y))
+        : [];
+    this.activeCheckpoint = isValleyTarget
       ? {
           x: this.playerX,
           y: this.playerY,
           z: this.playerZ,
           angle: 0.0,
-          name: 'Rim Overlook',
+          name: isSanctuaryTarget ? 'Blossom Rim Overlook' : 'Rim Overlook',
         }
       : null;
     this.canyonAbyssFallTimer = 0;
@@ -1647,10 +1710,15 @@ export class SamuraiGameEngine {
     this.clearPools();
     this.spawnInitialEncounters();
     this.audio.playPortalWarp();
+    if (isSanctuaryTarget) {
+      this.ambientAudio.playSweetBirdCall('songbird', 0.95);
+    }
     this.reactionBanner = {
-      text: `ENTERED ${REALMS[targetRealm].name.toUpperCase()} (${REALMS[targetRealm].index}/${REALM_ORDER.length})`,
+      text: isSanctuaryTarget
+        ? `SECRET REALM · ${REALMS[targetRealm].name.toUpperCase()}`
+        : `ENTERED ${REALMS[targetRealm].name.toUpperCase()} (${REALMS[targetRealm].index}/${REALM_ORDER.length})`,
       color: REALMS[targetRealm].accentHex,
-      timer: 2.2,
+      timer: 2.6,
     };
     this.terminal.invalidateAll();
     this.emitHud();
@@ -1816,7 +1884,7 @@ export class SamuraiGameEngine {
   private spawnInitialEncounters(): void {
     const realmDef = REALMS[this.world.realmId];
     const roster = realmDef.enemyRoster;
-    if (this.isCanyonRealm() || roster.length === 0) return;
+    if (this.isValleyRealm() || roster.length === 0) return;
     const diff = realmDef.difficultyTier;
 
     // Himavat Alpine Peaks: strictly limited number of relentless Yeti & Bigfoot guardians
@@ -2158,12 +2226,13 @@ export class SamuraiGameEngine {
       this.weatherState.intensity = Math.max(0.86, this.weatherState.intensity);
       this.seasonState.current = 'winter';
       this.seasonState.snowBuildup = Math.max(0.92, this.seasonState.snowBuildup);
-    } else if (this.isCanyonRealm()) {
-      // USA Red Canyon stays snow-free desert air, but monsoon rains visibly pool in lower valley gaps
-      this.seasonState.current = 'summer';
+    } else if (this.isValleyRealm()) {
+      // Red Canyon Abyss & Emerald Blossom Sanctuary forbid Dense Fog & Snow (strictly Clear or Rain!)
+      this.seasonState.current = this.isSanctuaryRealm() ? 'spring' : 'summer';
       this.seasonState.snowBuildup = 0;
-      if (this.weatherState.current === 'snow') {
-        this.weatherState.current = 'rain';
+      if (this.weatherState.current !== 'clear' && this.weatherState.current !== 'rain') {
+        this.weatherState.current = 'clear';
+        this.weatherState.intensity = 0;
       }
       if (this.settings.weatherEffects && this.weatherState.current === 'rain') {
         // Gradually fill valley gaps over ~16s as storm rain falls (up to 50% of valley depth)
@@ -2212,6 +2281,7 @@ export class SamuraiGameEngine {
     this.updateEnemies(dt);
     this.updateCrocodiles(dt);
     if (this.wildlife.length > 0) {
+      const birdFollowProgress = Math.min(1, this.birdFollowSec / CANYON_BIRD_FOLLOW_TARGET_SEC);
       const spotted = stepCanyonWildlife(
         this.wildlife,
         this.playerX,
@@ -2224,20 +2294,108 @@ export class SamuraiGameEngine {
             t !== TileType.CanyonAbyss &&
             t !== TileType.RedHoodoo &&
             t !== TileType.SaguaroCactus &&
+            t !== TileType.EmeraldCanopyTree &&
+            t !== TileType.GiantWaterfall &&
             t !== TileType.RockWall
           );
         },
-        (x, y) => this.world.getTerrainElevationIfLoaded(Math.floor(x), Math.floor(y)) ?? CANYON_RIM_Z
+        (x, y) => this.world.getTerrainElevationIfLoaded(Math.floor(x), Math.floor(y)) ?? CANYON_RIM_Z,
+        this.isCanyonRealm()
+          ? {
+              secretCave: this.world.secretCave,
+              birdFollowProgress,
+              secretCaveUnlocked: this.secretCaveUnlocked,
+            }
+          : undefined
       );
       if (spotted) {
         this.score += 350;
         this.audio.playShrineChime();
         this.reactionBanner = {
-          text: `RARE WILDLIFE SPOTTED · ${spotted.name.toUpperCase()}`,
-          color: '#fde68a',
+          text: `${this.isSanctuaryRealm() ? 'SANCTUARY WILDLIFE' : 'RARE WILDLIFE SPOTTED'} · ${spotted.name.toUpperCase()}`,
+          color: this.isSanctuaryRealm() ? '#6ee7b7' : '#fde68a',
           timer: 2.8,
         };
         this.emitHud();
+      }
+
+      // Red Canyon Secret Task: Follow a Giant Canyon Condor for 2m 15s (135s) to discover the Secret Cave!
+      if (this.isCanyonRealm() && this.world.secretCave) {
+        let closestBird: WildlifeEntity | null = null;
+        let closestBirdDist = Infinity;
+        for (let i = 0; i < this.wildlife.length; i++) {
+          const w = this.wildlife[i];
+          if (w.kind !== 'giant-bird') continue;
+          const d = Math.hypot(w.x - this.playerX, w.y - this.playerY);
+          if (d < closestBirdDist) {
+            closestBirdDist = d;
+            closestBird = w;
+          }
+        }
+        const followingNow = closestBird !== null && closestBirdDist <= 28.5;
+        this.birdFollowingActive = followingNow;
+
+        if (followingNow && closestBird) {
+          // Subtle golden-emerald guiding feather sparkles trailing behind the canyon bird
+          this.birdTrailTimer -= dt;
+          if (this.birdTrailTimer <= 0) {
+            this.birdTrailTimer = 0.24;
+            this.spawnParticle(
+              closestBird.x + (Math.random() - 0.5) * 0.6,
+              closestBird.y + (Math.random() - 0.5) * 0.6,
+              (Math.random() - 0.5) * 0.3,
+              (Math.random() - 0.5) * 0.3,
+              0.9,
+              42, // '*'
+              this.secretCaveUnlocked ? 110 : 255,
+              this.secretCaveUnlocked ? 245 : 224,
+              this.secretCaveUnlocked ? 190 : 120,
+              closestBird.z - 0.3,
+              -0.35,
+              0.25,
+              1.1
+            );
+          }
+
+          if (!this.secretCaveUnlocked) {
+            this.birdFollowSec = Math.min(CANYON_BIRD_FOLLOW_TARGET_SEC, this.birdFollowSec + dt);
+            this.birdCallTimer -= dt;
+            if (this.birdCallTimer <= 0) {
+              this.birdCallTimer = 9.5;
+              this.ambientAudio.playSweetBirdCall('guide', 0.72);
+            }
+            if (!this.birdMilestone30Shown && this.birdFollowSec >= 30) {
+              this.birdMilestone30Shown = true;
+              this.reactionBanner = {
+                text: 'THE CANYON CONDOR SENSES YOU — KEEP FOLLOWING ITS FLIGHT!',
+                color: '#fde68a',
+                timer: 3.0,
+              };
+            } else if (!this.birdMilestone90Shown && this.birdFollowSec >= 90) {
+              this.birdMilestone90Shown = true;
+              this.reactionBanner = {
+                text: 'ALMOST THERE! THE BIRD IS GUIDING YOU TO A HIDDEN CLIFFSIDE...',
+                color: '#6ee7b7',
+                timer: 3.2,
+              };
+            }
+            if (this.birdFollowSec >= CANYON_BIRD_FOLLOW_TARGET_SEC) {
+              this.secretCaveUnlocked = true;
+              this.audio.playRealmUnlock();
+              this.ambientAudio.playSweetBirdCall('guide', 1.0);
+              this.score += 1200;
+              this.reactionBanner = {
+                text: 'SECRET CAVE REVEALED! FOLLOW THE BIRD TO ENTER EMERALD SANCTUARY!',
+                color: '#34d399',
+                timer: 4.5,
+              };
+              this.saveGameToSlot(0);
+              this.emitHud();
+            }
+          }
+        }
+      } else {
+        this.birdFollowingActive = false;
       }
     }
     this.updateDynamicSpawning(dt);
@@ -2257,7 +2415,8 @@ export class SamuraiGameEngine {
       this.wasPlayerInWater,
       this.settings.weatherEffects ? this.weatherState.lightningFlash : 0,
       this.seasonState.current,
-      this.settings.weatherEffects ? this.seasonState.snowBuildup : 0
+      this.settings.weatherEffects ? this.seasonState.snowBuildup : 0,
+      this.isSanctuaryRealm()
     );
   }
 
@@ -2298,7 +2457,7 @@ export class SamuraiGameEngine {
       this.attackBufferTimer = 0.13;
     }
     const isHeightfieldFirstPerson = this.viewMode === 'first-person' && this.isHeightfieldRealm();
-    const isCanyonClimbing = this.isCanyonRealm();
+    const isCanyonClimbing = this.isValleyRealm();
     const groundZNow =
       isHeightfieldFirstPerson || isCanyonClimbing
         ? this.getAlpine3DFootSupportElevation()
@@ -2479,7 +2638,8 @@ export class SamuraiGameEngine {
     }
 
     const canyonPoolWaterZ =
-      this.isCanyonRealm() && this.canyonRainFill > 0.02 && !this.world.isCanyonAbyssAt(this.playerX, this.playerY)
+      (this.isSanctuaryRealm() || (this.isCanyonRealm() && this.canyonRainFill > 0.02)) &&
+      !this.world.isCanyonAbyssAt(this.playerX, this.playerY)
         ? this.world.getCanyonRainWaterLevel(
             Math.floor(this.playerX),
             Math.floor(this.playerY),
@@ -2496,23 +2656,29 @@ export class SamuraiGameEngine {
       this.spawnWaterRipple(this.playerX, this.playerY, waterSurfaceZ, true);
       this.spawnWaterRipple(this.playerX, this.playerY, waterSurfaceZ, false, 0.14);
       this.waterRippleTimer = 0.22;
-      this.reactionBanner = this.isAlpineRealm()
+      this.reactionBanner = this.isSanctuaryRealm()
         ? {
-            text: 'GLACIAL WATERFALL STREAM!',
-            color: '#7dd3fc',
+            text: 'CRYSTAL SANCTUARY WATERS!',
+            color: '#5eead4',
             timer: 1.7,
           }
-        : inCanyonRainPool
+        : this.isAlpineRealm()
           ? {
-              text: 'CANYON RAINWATER POOL!',
-              color: '#38bdf8',
-              timer: 1.8,
+              text: 'GLACIAL WATERFALL STREAM!',
+              color: '#7dd3fc',
+              timer: 1.7,
             }
-          : {
-              text: 'CROCODILE WATERS — DODGE!',
-              color: '#facc15',
-              timer: 1.9,
-            };
+          : inCanyonRainPool
+            ? {
+                text: 'CANYON RAINWATER POOL!',
+                color: '#38bdf8',
+                timer: 1.8,
+              }
+            : {
+                text: 'CROCODILE WATERS — DODGE!',
+                color: '#facc15',
+                timer: 1.9,
+              };
     }
     this.wasPlayerInWater = inWater;
 
@@ -2600,12 +2766,13 @@ export class SamuraiGameEngine {
         this.playerVz = 0;
       }
     }
-    const desiredIsoCamZ = this.isCanyonRealm() ? targetGroundZ : targetGroundZ * 0.45;
+    const desiredIsoCamZ = this.isValleyRealm() ? targetGroundZ : targetGroundZ * 0.45;
     this.isoCamZ += (desiredIsoCamZ - this.isoCamZ) * Math.min(1, dt * 8);
 
     // Underwater Submersion Lung / Breath Meter & Drowning Check
     const postWaterZ =
-      this.isCanyonRealm() && this.canyonRainFill > 0.02 && !this.world.isCanyonAbyssAt(this.playerX, this.playerY)
+      (this.isSanctuaryRealm() || (this.isCanyonRealm() && this.canyonRainFill > 0.02)) &&
+      !this.world.isCanyonAbyssAt(this.playerX, this.playerY)
         ? this.world.getCanyonRainWaterLevel(
             Math.floor(this.playerX),
             Math.floor(this.playerY),
@@ -2667,16 +2834,18 @@ export class SamuraiGameEngine {
       }
     }
 
-    // Desert Cactus Contact Damage & Spike Burst Effect (SaguaroCactus & Prickly Pear / DesertFlora)
+    // Desert Cactus Contact Damage (-3 HP Prickly Pear / -4 HP Saguaro) & Spike Burst Effect
     if (this.cactusDamageCooldown <= 0 && this.invulnTimer <= 0) {
       let cactusHitX: number | null = null;
       let cactusHitY: number | null = null;
+      let cactusDamage = 3;
       const pTileX = Math.floor(this.playerX);
       const pTileY = Math.floor(this.playerY);
       const underTile = this.world.getTileIfLoaded(pTileX, pTileY) ?? this.world.getTile(pTileX, pTileY);
       if (underTile === TileType.DesertFlora && this.playerZ <= targetGroundZ + 0.45) {
         cactusHitX = pTileX + 0.5;
         cactusHitY = pTileY + 0.5;
+        cactusDamage = 3;
       } else {
         // Check adjacent Saguaro Cactus trunks within contact touch radius (0.86 tiles from tile center)
         outerCactus: for (let dy = -1; dy <= 1; dy++) {
@@ -2691,6 +2860,7 @@ export class SamuraiGameEngine {
               if (Math.hypot(this.playerX - cx, this.playerY - cy) <= 0.86 && Math.abs(this.playerZ - cZ) <= 2.2) {
                 cactusHitX = cx;
                 cactusHitY = cy;
+                cactusDamage = 4;
                 break outerCactus;
               }
             }
@@ -2712,14 +2882,14 @@ export class SamuraiGameEngine {
         this.cactusDamageCooldown = 0.85;
         this.cactusSpikeFlash = 1.0;
         this.spawnCactusSpikeBurst(this.playerX, this.playerY, this.playerZ + 0.55, kx, ky);
-        this.damagePlayer(10, kx * 0.72, ky * 0.72, {
+        this.damagePlayer(cactusDamage, kx * 0.72, ky * 0.72, {
           kind: 'hazard',
           name: 'Desert Cactus Spines',
           detail: 'Pierced by razor-sharp canyon cactus needles',
         });
         if (this.playerHp > 0) {
           this.reactionBanner = {
-            text: 'CACTUS SPINES! -10 HP',
+            text: `CACTUS SPINES! -${cactusDamage} HP`,
             color: '#bef264',
             timer: 1.4,
           };
@@ -2770,7 +2940,7 @@ export class SamuraiGameEngine {
     // Allow stepping off cliff edges into the Red Canyon lethal abyss!
     if (this.isCanyonRealm() && this.world.isCanyonAbyssAt(wx, wy)) return true;
     const nextGroundZ = this.getGroundElevationAt(wx, wy);
-    if (this.viewMode === 'first-person' || this.isCanyonRealm()) {
+    if (this.viewMode === 'first-person' || this.isValleyRealm()) {
       // Climbable ledges (+0.60 / +0.62) require Jump (Space); show crisp HUD prompt when bumping a jumpable step!
       if (nextGroundZ <= this.playerZ + 0.48) return true;
       if (nextGroundZ <= this.playerZ + 0.85) {
@@ -3729,7 +3899,7 @@ export class SamuraiGameEngine {
 
   private updateCrocodiles(dt: number): void {
     // Freezing alpine mountain waterfalls & Red Canyon gorges have no crocodiles
-    if (this.isAlpineRealm() || this.isCanyonRealm()) return;
+    if (this.isAlpineRealm() || this.isValleyRealm()) return;
     const playerInSanctuary = this.world.isInMonumentSanctuary(this.playerX, this.playerY, 2.0);
     const playerInWater = !playerInSanctuary && this.world.isWaterAt(this.playerX, this.playerY);
     const isWaterFn = (wx: number, wy: number) =>
@@ -3891,7 +4061,7 @@ export class SamuraiGameEngine {
   }
 
   private updateDynamicSpawning(dt: number): void {
-    if (this.isCanyonRealm() || REALMS[this.world.realmId].enemyRoster.length === 0) return;
+    if (this.isValleyRealm() || REALMS[this.world.realmId].enemyRoster.length === 0) return;
     const maxCap = this.isAlpineRealm() ? MAX_ACTIVE_ALPINE_ENEMIES : MAX_ACTIVE_ENEMIES;
     this.enemySpawnTimer -= dt;
     if (this.enemySpawnTimer > 0 || this.enemies.length >= maxCap) return;
@@ -3971,6 +4141,24 @@ export class SamuraiGameEngine {
       this.emitHud();
     }
 
+    // Secret Cave Entrance in Red Canyon Abyss (revealed after following the Canyon Bird for 2m 15s!)
+    if (this.isCanyonRealm() && this.world.secretCave && this.secretCaveUnlocked) {
+      const dCave = Math.hypot(
+        this.world.secretCave.x + 0.5 - this.playerX,
+        this.world.secretCave.y + 0.5 - this.playerY
+      );
+      if (dCave <= 4.0) {
+        this.interactPrompt = '[F] Enter Secret Cave -> Emerald Blossom Sanctuary';
+        return;
+      }
+    }
+
+    // In Emerald Blossom Sanctuary, if the player dove into a deep 10-storey waterfall gorge river, let them ascend back up!
+    if (this.isSanctuaryRealm() && this.playerZ <= CANYON_ABYSS_Z + 4.8) {
+      this.interactPrompt = '[F] Ride Waterfall Mist Up to Blossom Rim';
+      return;
+    }
+
     for (const p of this.world.portals) {
       if (Math.hypot(p.x + 0.5 - this.playerX, p.y + 0.5 - this.playerY) <= 3.4) {
         this.interactPrompt = `[F] Enter Portal -> ${REALMS[p.targetRealm].name}`;
@@ -3991,8 +4179,8 @@ export class SamuraiGameEngine {
     }
     for (const sh of this.world.shrines) {
       const distToSh = Math.hypot(sh.x + 0.5 - this.playerX, sh.y + 0.5 - this.playerY);
-      if (this.isCanyonRealm()) {
-        // Red Canyon expedition checkpoints auto-activate as soon as you step onto them!
+      if (this.isValleyRealm()) {
+        // Canyon & Sanctuary checkpoints auto-activate as soon as you step onto them!
         if (!sh.attuned && distToSh <= 2.45) {
           this.world.markShrineAttuned(sh.id);
           const cpZ = this.getGroundElevationAt(sh.x + 0.5, sh.y + 0.5);
@@ -4035,7 +4223,9 @@ export class SamuraiGameEngine {
       }
     }
     if (this.alpineClimbPromptTimer > 0) {
-      if (this.isCanyonRealm()) {
+      if (this.isSanctuaryRealm()) {
+        this.interactPrompt = '▲ Blossom Terrace — Press [SPACE] + [W] to Jump Up';
+      } else if (this.isCanyonRealm()) {
         this.interactPrompt = '▲ Sandstone Ledge — Press [SPACE] + [W] to Jump Up';
       } else if (this.viewMode === 'first-person' && this.isAlpineRealm()) {
         this.interactPrompt = '▲ Snow Ledge — Press [SPACE] + [W] to Jump Up';
@@ -4044,6 +4234,33 @@ export class SamuraiGameEngine {
   }
 
   private tryInteract(): void {
+    // Enter Secret Cave once the Canyon Bird has guided you for 2m 15s!
+    if (this.isCanyonRealm() && this.world.secretCave && this.secretCaveUnlocked) {
+      const dCave = Math.hypot(
+        this.world.secretCave.x + 0.5 - this.playerX,
+        this.world.secretCave.y + 0.5 - this.playerY
+      );
+      if (dCave <= 4.0) {
+        const target = this.world.secretCave.targetRealm;
+        if (!this.campaign.unlockedRealms.includes(target)) {
+          this.campaign.unlockedRealms.push(target);
+        }
+        this.saveGameToSlot(0);
+        this.warpToRealm(target);
+        return;
+      }
+    }
+
+    if (this.isSanctuaryRealm() && this.playerZ <= CANYON_ABYSS_Z + 4.8) {
+      this.respawnAtCheckpoint();
+      this.reactionBanner = {
+        text: 'WATERFALL MIST LIFTED YOU TO BLOSSOM RIM!',
+        color: '#5eead4',
+        timer: 2.0,
+      };
+      return;
+    }
+
     for (const p of this.world.portals) {
       if (Math.hypot(p.x + 0.5 - this.playerX, p.y + 0.5 - this.playerY) <= 3.4) {
         this.warpToRealm(p.targetRealm);
@@ -4084,7 +4301,7 @@ export class SamuraiGameEngine {
     for (const sh of this.world.shrines) {
       if (Math.hypot(sh.x + 0.5 - this.playerX, sh.y + 0.5 - this.playerY) <= 3.6) {
         const wasAttuned = sh.attuned;
-        if (this.isCanyonRealm()) {
+        if (this.isValleyRealm()) {
           if (!wasAttuned) {
             this.world.markShrineAttuned(sh.id);
             this.score += 400;
@@ -4176,7 +4393,7 @@ export class SamuraiGameEngine {
       realmName: realmDef.name,
       realmIndex: realmDef.index,
       defeatCause: resolveDefeatCause(victory, this.lastDamageSource),
-      canRespawnAtCheckpoint: this.isCanyonRealm() && this.activeCheckpoint !== null,
+      canRespawnAtCheckpoint: this.isValleyRealm() && this.activeCheckpoint !== null,
       activeCheckpointName: this.activeCheckpoint?.name ?? null,
     };
     this.setPhase('gameover');
@@ -4608,11 +4825,12 @@ export class SamuraiGameEngine {
         lightningFlash: this.settings.weatherEffects ? this.weatherState.lightningFlash : 0,
         season: this.seasonState.current,
         snowBuildup: this.settings.weatherEffects ? this.seasonState.snowBuildup : 0,
-        canyonRainFill: this.isCanyonRealm() ? this.canyonRainFill : 0,
+        canyonRainFill: this.isValleyRealm() ? this.canyonRainFill : 0,
         waterRipples: this.waterRipples,
         cactusSpikeFlash: this.cactusSpikeFlash,
         submerged: this.isPlayerSubmerged,
         oxygenRatio: this.playerOxygen / this.playerMaxOxygen,
+        secretCaveUnlocked: this.secretCaveUnlocked,
         sakuraProximity,
         viewTransitionFlash: this.viewTransitionFlash,
       };
@@ -4706,12 +4924,13 @@ export class SamuraiGameEngine {
           plungeFlash: this.plungeFlash,
           verticalLiftOffset: this.isHeightfieldRealm() ? plungeLift : Math.max(plungeLift, zLift) + climbLift,
           playerElevationZ: this.playerZ,
-          canyonRainFill: this.isCanyonRealm() ? this.canyonRainFill : 0,
+          canyonRainFill: this.isValleyRealm() ? this.canyonRainFill : 0,
           waterRipples: this.waterRipples,
           cactusSpikeFlash: this.cactusSpikeFlash,
           submerged: this.isPlayerSubmerged,
           submergedWaterZ: this.submergedWaterZ ?? undefined,
           oxygenRatio: this.playerOxygen / this.playerMaxOxygen,
+          secretCaveUnlocked: this.secretCaveUnlocked,
           unlockedRealms: this.campaign.unlockedRealms,
         },
         this.visibleLightsScratch,
@@ -4769,6 +4988,30 @@ export class SamuraiGameEngine {
       this.playerAngle,
       this.world.shrines
     );
+    if (this.isCanyonRealm() && this.world.secretCave && this.secretCaveUnlocked) {
+      const worldAngle = Math.atan2(
+        this.world.secretCave.y + 0.5 - this.playerY,
+        this.world.secretCave.x + 0.5 - this.playerX
+      );
+      let rel = (worldAngle - this.playerAngle) % (Math.PI * 2);
+      if (rel >= Math.PI) rel -= Math.PI * 2;
+      if (rel < -Math.PI) rel += Math.PI * 2;
+      shrineBearings.push({
+        id: 999,
+        label: 'C',
+        attuned: false,
+        relativeAngle: rel,
+        dist: Math.round(
+          Math.hypot(
+            this.world.secretCave.x + 0.5 - this.playerX,
+            this.world.secretCave.y + 0.5 - this.playerY
+          )
+        ),
+      });
+    }
+    const guidingBird = this.isCanyonRealm()
+      ? (this.wildlife.find((w) => w.kind === 'giant-bird' && (w.state === 'guide' || w.id === 3)) ?? null)
+      : null;
     const minimap =
       this.phase === 'playing'
         ? sampleMinimapSnapshot(
@@ -4778,14 +5021,20 @@ export class SamuraiGameEngine {
             (wx, wy) =>
               this.isHeightfieldRealm() && this.viewMode === 'first-person'
                 ? (this.world.getTileIfLoaded(wx, wy) ??
-                  (this.isCanyonRealm() ? TileType.RedRockSlope : TileType.SnowSlope))
+                  (this.isSanctuaryRealm()
+                    ? TileType.Grass
+                    : this.isCanyonRealm()
+                      ? TileType.RedRockSlope
+                      : TileType.SnowSlope))
                 : this.world.getTile(wx, wy),
             this.world.shrines,
             this.enemies,
             this.crocodiles,
             this.world.portals,
             this.world.relicAltars,
-            this.world.monuments
+            this.world.monuments,
+            this.isCanyonRealm() && this.secretCaveUnlocked ? this.world.secretCave : null,
+            guidingBird
           )
         : null;
 
@@ -4912,6 +5161,11 @@ export class SamuraiGameEngine {
       submerged: this.isPlayerSubmerged,
       cactusSpikeFlash: Number(this.cactusSpikeFlash.toFixed(2)),
       canyonRainFill: Number(this.canyonRainFill.toFixed(2)),
+      birdFollowSec: Math.floor(this.birdFollowSec),
+      birdFollowTargetSec: CANYON_BIRD_FOLLOW_TARGET_SEC,
+      birdFollowingActive: this.birdFollowingActive,
+      secretCaveUnlocked: this.secretCaveUnlocked,
+      secretRealmUnlocked: this.campaign.unlockedRealms.includes('emerald-sanctuary'),
     };
   }
 

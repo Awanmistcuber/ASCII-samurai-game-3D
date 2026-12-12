@@ -8,12 +8,15 @@ export interface AmbientChannelMix {
   rain: number;
   /** Twilight Japanese forest crickets / suzumushi chorus (0..1) */
   crickets: number;
+  /** Sweet sanctuary songbird chorus & melodic chirping (0..1) */
+  birds: number;
 }
 
 export const ZERO_AMBIENT_MIX: AmbientChannelMix = {
   wind: 0,
   rain: 0,
   crickets: 0,
+  birds: 0,
 };
 
 function clamp01(v: number): number {
@@ -31,7 +34,8 @@ export function computeTargetAmbientMix(
   timeOfDay: number,
   inWater = false,
   season: SeasonType = 'spring',
-  snowBuildup = 0
+  snowBuildup = 0,
+  sanctuaryMode = false
 ): AmbientChannelMix {
   const intensity = clamp01(weatherIntensity);
   const snow = clamp01(snowBuildup);
@@ -101,10 +105,19 @@ export function computeTargetAmbientMix(
       break;
   }
 
+  const birds = sanctuaryMode
+    ? clamp01(weather === 'rain' ? 0.52 - 0.15 * intensity : 0.94)
+    : 0;
+  if (sanctuaryMode) {
+    wind = Math.max(0.24, Math.min(0.42, wind)); // Soft waterfall & blossom valley breeze
+    crickets *= 0.25;
+  }
+
   return {
     wind: clamp01(wind),
     rain: clamp01(rain),
     crickets: clamp01(crickets),
+    birds,
   };
 }
 
@@ -132,6 +145,7 @@ export function stepAmbientCrossfade(
     wind: lerpSnap(current.wind, target.wind),
     rain: lerpSnap(current.rain, target.rain),
     crickets: lerpSnap(current.crickets, target.crickets),
+    birds: lerpSnap(current.birds ?? 0, target.birds ?? 0),
   };
 }
 
@@ -159,6 +173,8 @@ export class DynamicAmbientAudioManager {
 
   private activeSources: AudioScheduledSourceNode[] = [];
   private lastThunderAt = 0;
+  private nextBirdChirpTimer = 0.6;
+  private chirpSeed = 1;
 
   public configure(muted: boolean, volume: number): void {
     this.muted = muted;
@@ -230,7 +246,8 @@ export class DynamicAmbientAudioManager {
     inWater = false,
     lightningFlash = 0,
     season: SeasonType = 'spring',
-    snowBuildup = 0
+    snowBuildup = 0,
+    sanctuaryMode = false
   ): void {
     this.targetMix = computeTargetAmbientMix(
       weather,
@@ -239,7 +256,8 @@ export class DynamicAmbientAudioManager {
       timeOfDay,
       inWater,
       season,
-      snowBuildup
+      snowBuildup,
+      sanctuaryMode
     );
     this.currentMix = stepAmbientCrossfade(this.currentMix, this.targetMix, dt, 2.0);
 
@@ -253,18 +271,32 @@ export class DynamicAmbientAudioManager {
       const seasonCutoffBoost =
         season === 'winter' ? 140 : season === 'autumn' ? 75 : season === 'spring' ? 20 : -20;
       const targetCutoff =
-        (weather === 'snow'
-          ? 520 + weatherIntensity * 220
-          : weather === 'rain'
-            ? 410 + weatherIntensity * 160
-            : biome === 4
-              ? 290
-              : 340) + seasonCutoffBoost;
+        (sanctuaryMode
+          ? 620
+          : weather === 'snow'
+            ? 520 + weatherIntensity * 220
+            : weather === 'rain'
+              ? 410 + weatherIntensity * 160
+              : biome === 4
+                ? 290
+                : 340) + seasonCutoffBoost;
       this.windFilter.frequency.setTargetAtTime(Math.max(180, targetCutoff), now, 0.55);
     }
     if (this.rainFilter) {
       const now = this.ctx.currentTime;
       this.rainFilter.frequency.setTargetAtTime(1450 + weatherIntensity * 720, now, 0.45);
+    }
+
+    // Sweet melodic songbird chirping scheduler inside Emerald Blossom Sanctuary
+    if (this.currentMix.birds > 0.08 && !this.muted && this.masterVolume > 0.02) {
+      this.nextBirdChirpTimer -= dt;
+      if (this.nextBirdChirpTimer <= 0) {
+        this.playSweetBirdCall('songbird', this.currentMix.birds);
+        // Varied, natural musical spacing between 1.05s and 2.55s
+        this.chirpSeed = (this.chirpSeed * 1664525 + 1013904223) >>> 0;
+        const r = (this.chirpSeed & 0xffff) / 65536;
+        this.nextBirdChirpTimer = 1.05 + r * 1.5;
+      }
     }
 
     // Subtle distant thunder roll on lightning flashes
@@ -276,6 +308,88 @@ export class DynamicAmbientAudioManager {
     ) {
       this.lastThunderAt = this.ctx.currentTime;
       this.triggerDistantThunder(this.ctx);
+    }
+  }
+
+  /**
+   * Synthesizes a sweet, musical songbird chirp / warble (or warm guiding condor call)
+   * using pure sine harmonics & gentle pitch glides.
+   */
+  public playSweetBirdCall(kind: 'songbird' | 'guide' = 'songbird', level = 0.85): void {
+    if (!this.ctx || this.ctx.state !== 'running' || this.muted || this.masterVolume <= 0.02) {
+      return;
+    }
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.01;
+    const vol = Math.min(0.16, 0.085 * this.masterVolume * this.duckScale * clamp01(level));
+
+    this.chirpSeed = (this.chirpSeed * 1664525 + 1013904223) >>> 0;
+    const motif = this.chirpSeed % 4;
+
+    if (kind === 'guide') {
+      // Gentle, clear two-note guiding falcon/condor flute call in Red Canyon
+      const notes: Array<[number, number, number, number]> = [
+        [0, 0.19, 1320, 1760],
+        [0.24, 0.24, 1580, 1180],
+      ];
+      for (const [offset, dur, f0, f1] of notes) {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f0, now + offset);
+        osc.frequency.exponentialRampToValueAtTime(f1, now + offset + dur);
+        g.gain.setValueAtTime(0.0001, now + offset);
+        g.gain.linearRampToValueAtTime(vol * 0.9, now + offset + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + offset + dur);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now + offset);
+        osc.stop(now + offset + dur + 0.02);
+      }
+      return;
+    }
+
+    // Sweet pentatonic songbird phrases (robin trill, finch double-chirp, nightingale warble)
+    const motifs: ReadonlyArray<ReadonlyArray<[number, number, number, number]>> = [
+      [
+        [0.0, 0.09, 2480, 3120],
+        [0.11, 0.12, 2960, 2640],
+        [0.26, 0.14, 2790, 3520],
+      ],
+      [
+        [0.0, 0.08, 2960, 3680],
+        [0.10, 0.08, 3120, 3840],
+      ],
+      [
+        [0.0, 0.11, 2240, 2960],
+        [0.13, 0.09, 2640, 3320],
+        [0.24, 0.15, 3320, 2790],
+      ],
+      [
+        [0.0, 0.07, 3120, 3950],
+        [0.09, 0.07, 3520, 3120],
+        [0.18, 0.11, 2960, 3720],
+      ],
+    ];
+    const phrase = motifs[motif];
+    const pitchJitter = 0.94 + (((this.chirpSeed >>> 8) & 0xff) / 255) * 0.14;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(5200, now);
+    lp.connect(ctx.destination);
+
+    for (const [offset, dur, f0, f1] of phrase) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f0 * pitchJitter, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(f1 * pitchJitter, now + offset + dur);
+      g.gain.setValueAtTime(0.0001, now + offset);
+      g.gain.linearRampToValueAtTime(vol, now + offset + Math.min(0.025, dur * 0.25));
+      g.gain.exponentialRampToValueAtTime(0.0001, now + offset + dur);
+      osc.connect(g).connect(lp);
+      osc.start(now + offset);
+      osc.stop(now + offset + dur + 0.02);
     }
   }
 

@@ -101,9 +101,12 @@ import {
   wrapAngleRad,
 } from './navigation';
 import {
+  CANYON_BIRD_FOLLOW_TARGET_SEC,
   HIDDEN_QUESTS,
   REALMS,
   REALM_ORDER,
+  SECRET_REALM_IDS,
+  SECRET_TASKS,
   SWORD_ORDER,
   applyShieldMitigation,
   createInitialArmory,
@@ -148,7 +151,12 @@ import {
   stepAmbientCrossfade,
 } from './ambientAudio';
 import { DEFAULT_SETTINGS, EnemyArchetype, SaveGameData, TileType } from './types';
-import { createCanyonWildlife, sample3DWildlifeCell } from './wildlife';
+import {
+  createCanyonWildlife,
+  createSanctuaryWildlife,
+  sample3DWildlifeCell,
+  stepCanyonWildlife,
+} from './wildlife';
 
 function createMemoryStore(): KeyValueStore {
   const map = new Map<string, string>();
@@ -2238,6 +2246,176 @@ test('Red Canyon Abyss has curved lethal gorges, 3-4 luxury suspension bridges, 
   );
   const subMs = performance.now() - subStart;
   assert.ok(subMs < 60, `3D submerged underwater frame render must stay fast (took ${subMs.toFixed(1)}ms)`);
+});
+
+test('Red Canyon bans fog, bird-following unlocks Secret Cave, and Emerald Blossom Sanctuary generates lush valleys, 10-storey waterfalls, rich wildlife & sweet birdsong', () => {
+  // 1. Red Canyon weather strictly forbids dense fog (Clear & Rain only)
+  const canyonCfg = REALMS['red-canyon'];
+  assert.deepEqual(canyonCfg.weatherPool, ['clear', 'rain']);
+  assert.ok(!canyonCfg.weatherPool.includes('fog'), 'Red Canyon must not allow dense fog');
+  assert.ok(!canyonCfg.weatherPool.includes('snow'), 'Red Canyon must not allow snow');
+
+  // 2. Follow-the-bird task & secret realm metadata preserve main 12-realm invariants
+  assert.equal(REALM_ORDER.length, 12);
+  assert.equal(HIDDEN_QUESTS.length, 12);
+  assert.ok(
+    CANYON_BIRD_FOLLOW_TARGET_SEC >= 120 && CANYON_BIRD_FOLLOW_TARGET_SEC <= 180,
+    `Bird follow target should be 2-3 minutes (got ${CANYON_BIRD_FOLLOW_TARGET_SEC}s)`
+  );
+  assert.ok(
+    SECRET_TASKS.some((t) => t.id === 'task-follow-canyon-bird' && t.realm === 'red-canyon'),
+    'Task list must include Follow the Bird secret task for Red Canyon'
+  );
+  assert.ok(SECRET_REALM_IDS.includes('emerald-sanctuary'));
+  const sanctuaryCfg = REALMS['emerald-sanctuary'];
+  assert.equal(sanctuaryCfg.visualTheme, 'sanctuary');
+  assert.equal(sanctuaryCfg.secret, true);
+  assert.deepEqual(sanctuaryCfg.weatherPool, ['clear', 'rain']);
+  assert.equal(sanctuaryCfg.enemyRoster.length, 0);
+
+  // 3. Red Canyon generates a reachable Secret Cave and nearby Giant Condor enters Guiding Flight
+  const canyonWorld = new ProceduralWorld(77742, 'red-canyon');
+  assert.ok(canyonWorld.secretCave !== null, 'Red Canyon must generate a Secret Cave entrance');
+  const cave = canyonWorld.secretCave!;
+  assert.equal(canyonWorld.getTile(cave.x, cave.y), TileType.SecretCave);
+  assert.ok(isTileWalkable(TileType.SecretCave), 'SecretCave entrance must be walkable so player can enter it');
+
+  const canyonWildlife = createCanyonWildlife((x, y) => canyonWorld.getTerrainElevation(x, y));
+  const leadBird = canyonWildlife.find((w) => w.kind === 'giant-bird' && w.id === 3);
+  assert.ok(leadBird, 'Lead Giant Canyon Condor (id=3) must exist near spawn');
+  stepCanyonWildlife(
+    canyonWildlife,
+    leadBird!.x + 4,
+    leadBird!.y + 3,
+    0.25,
+    (x, y) => canyonWorld.isWalkable(x, y),
+    (x, y) => canyonWorld.getTerrainElevation(x, y),
+    { secretCave: cave, birdFollowProgress: 0.85, secretCaveUnlocked: false }
+  );
+  assert.equal(leadBird!.state, 'guide', 'Giant Condor must enter Guiding Flight when player follows closely');
+
+  // 4. Emerald Blossom Sanctuary generates deep lush flower/grass valleys, colossal 10-storey waterfalls, & zero lethal abyss
+  const sanctuaryWorld = new ProceduralWorld(88899, 'emerald-sanctuary');
+  assert.ok(sanctuaryWorld.isSanctuaryRealm(), 'Sanctuary flag must be true');
+  assert.equal(sanctuaryWorld.canyonValleys.length, RED_CANYON_VALLEYS.length);
+  assert.ok(sanctuaryWorld.isCanyonAbyssAt(130, 128) === false, 'Sanctuary valleys are lush water gorges, never lethal abyss');
+
+  let wildflowerCount = 0;
+  let canopyTreeCount = 0;
+  let giantWaterfallCount = 0;
+  let valleyWaterCount = 0;
+  for (let y = 24; y < WORLD_HEIGHT - 24; y += 2) {
+    for (let x = 24; x < WORLD_WIDTH - 24; x += 2) {
+      const t = sanctuaryWorld.getTile(x, y);
+      if (t === TileType.WildflowerMeadow) wildflowerCount++;
+      else if (t === TileType.EmeraldCanopyTree) canopyTreeCount++;
+      else if (t === TileType.GiantWaterfall) giantWaterfallCount++;
+      else if (t === TileType.Water) valleyWaterCount++;
+    }
+  }
+  assert.ok(wildflowerCount >= 40, `Sanctuary must be rich with wildflowers (found ${wildflowerCount})`);
+  assert.ok(canopyTreeCount >= 20, `Sanctuary must have flowering canopy trees (found ${canopyTreeCount})`);
+  assert.ok(giantWaterfallCount >= 12, `Sanctuary must feature towering 10-storey waterfalls (found ${giantWaterfallCount})`);
+  assert.ok(valleyWaterCount >= 60, `Sanctuary deep valleys must hold crystal water rivers/pools (found ${valleyWaterCount})`);
+
+  // Verify elevation & raycaster rules for new sanctuary tiles
+  assert.ok(isRaycastWallTile(TileType.GiantWaterfall), 'GiantWaterfall must be a towering 3D wall tile');
+  assert.ok(is3DPropTile(TileType.WildflowerMeadow), 'WildflowerMeadow must render as a 3D prop');
+  assert.ok(is3DPropTile(TileType.EmeraldCanopyTree), 'EmeraldCanopyTree must render as a 3D prop');
+  assert.ok(is3DPropTile(TileType.SecretCave), 'SecretCave must render as a 3D prop');
+  const gwElev = getTileElevationInfo(
+    TileType.GiantWaterfall,
+    130,
+    128,
+    (x, y) => sanctuaryWorld.getTile(x, y),
+    (x, y) => sanctuaryWorld.getTerrainElevation(x, y)
+  );
+  assert.ok(gwElev.topZ >= 19.5, `GiantWaterfall must have towering 10-storey elevation (got ${gwElev.topZ})`);
+
+  // 5. Rich peaceful sanctuary wildlife across all paradise species + 3D ASCII sprites
+  const sanctuaryWildlife = createSanctuaryWildlife((x, y) => sanctuaryWorld.getTerrainElevation(x, y));
+  assert.ok(sanctuaryWildlife.length >= 15, `Sanctuary should host rich wildlife (found ${sanctuaryWildlife.length})`);
+  const kinds = new Set(sanctuaryWildlife.map((w) => w.kind));
+  for (const required of ['songbird', 'butterfly', 'white-crane', 'forest-deer', 'wild-cat'] as const) {
+    assert.ok(kinds.has(required), `Sanctuary wildlife must include ${required}`);
+    const cell = sample3DWildlifeCell(required, 0.5, 0.45, 1.2, 0.5);
+    assert.ok(cell !== null || sample3DWildlifeCell(required, 0.5, 0.5, 1.2, 0.5) !== null, `3D sprite must render for ${required}`);
+  }
+
+  // 6. Sweet birdsong channel activates strongly in Emerald Blossom Sanctuary
+  const clearSanctuaryMix = computeTargetAmbientMix('clear', 0, 0, 0.48, false, 'spring', 0, true);
+  assert.ok(clearSanctuaryMix.birds > 0.8, `Sanctuary birdsong mix should be strong (got ${clearSanctuaryMix.birds})`);
+  const normalMix = computeTargetAmbientMix('clear', 0, 0, 0.48, false, 'spring', 0, false);
+  assert.equal(normalMix.birds, 0, 'Non-sanctuary realms should not activate sanctuary birdsong channel');
+
+  // 7. 3D raycaster renders Emerald Blossom Sanctuary fast and cleanly
+  const terminal = new AsciiTerminalBuffer();
+  const renderer = new WolfensteinAsciiRenderer();
+  const emptyU8 = new Uint8Array(0);
+  const emptyF32 = new Float32Array(0);
+  const renderStart = performance.now();
+  renderer.render(
+    terminal,
+    sanctuaryWorld,
+    {
+      camX: sanctuaryWorld.spawnX,
+      camY: sanctuaryWorld.spawnY,
+      camAngle: 0.25,
+      headBobOffset: 0,
+      timeOfDay: 0.48,
+      elapsedSec: 4.0,
+      stance: 'kaze',
+      slashProgress: 0,
+      slashComboStep: 0,
+      skillFlash: 0,
+      burstFlash: 0,
+      playerHitFlash: 0,
+      showKatana: true,
+      lightingFast: false,
+      inWater: false,
+      crocLeapOverlayProgress: 0,
+      weather: 'clear',
+      weatherIntensity: 0,
+      lightningFlash: 0,
+      season: 'spring',
+      snowBuildup: 0,
+      sakuraProximity: 0,
+      equippedSword: 'iron',
+      shieldActive: false,
+      shieldBlockFlash: 0,
+      portalWarpFlash: 0,
+      hitSparkTimer: 0,
+      parryActive: false,
+      parryFlash: 0,
+      riposteReady: false,
+      cycloneFlash: 0,
+      plungeFlash: 0,
+      verticalLiftOffset: 0,
+      playerElevationZ: sanctuaryWorld.getTerrainElevation(sanctuaryWorld.spawnX, sanctuaryWorld.spawnY),
+      unlockedRealms: ['sakura-edo', 'red-canyon', 'emerald-sanctuary'],
+      secretCaveUnlocked: true,
+    },
+    [],
+    [],
+    [],
+    emptyU8,
+    emptyF32,
+    emptyF32,
+    emptyF32,
+    emptyF32,
+    emptyU8,
+    emptyU8,
+    emptyU8,
+    emptyU8,
+    0,
+    [],
+    emptyF32,
+    undefined,
+    undefined,
+    sanctuaryWildlife
+  );
+  const renderMs = performance.now() - renderStart;
+  assert.ok(renderMs < 60, `3D Emerald Sanctuary render must stay fast (took ${renderMs.toFixed(1)}ms)`);
 });
 
 

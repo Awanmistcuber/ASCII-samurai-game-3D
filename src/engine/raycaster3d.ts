@@ -48,7 +48,8 @@ export function isRaycastWallTile(tile: TileType): boolean {
     tile === TileType.ShrineWall ||
     tile === TileType.RockWall ||
     tile === TileType.MonumentWall ||
-    tile === TileType.Waterfall
+    tile === TileType.Waterfall ||
+    tile === TileType.GiantWaterfall
   );
 }
 
@@ -68,7 +69,10 @@ export function is3DPropTile(tile: TileType): boolean {
     tile === TileType.RedHoodoo ||
     tile === TileType.CanyonCheckpoint ||
     tile === TileType.SaguaroCactus ||
-    tile === TileType.DesertFlora
+    tile === TileType.DesertFlora ||
+    tile === TileType.WildflowerMeadow ||
+    tile === TileType.EmeraldCanopyTree ||
+    tile === TileType.SecretCave
   );
 }
 
@@ -241,6 +245,7 @@ export interface FirstPersonViewState {
   submergedWaterZ?: number;
   oxygenRatio?: number;
   unlockedRealms?: readonly RealmId[];
+  secretCaveUnlocked?: boolean;
 }
 
 /**
@@ -320,10 +325,12 @@ export class WolfensteinAsciiRenderer {
     const visualTheme: RealmVisualTheme = realmDef.visualTheme;
     const isAlpine3D = visualTheme === 'alpine';
     const isCanyon3D = visualTheme === 'canyon';
-    const isHeightfield3D = isAlpine3D || isCanyon3D;
-    const alpinePlayerZ = isHeightfield3D ? (view.playerElevationZ ?? (isCanyon3D ? CANYON_RIM_Z : 0)) : 0;
-    const alpineEyeZ = alpinePlayerZ + (isCanyon3D ? 0.82 : 0.72);
-    const alpineElevScale = rows * (isCanyon3D ? 0.72 : 0.76);
+    const isSanctuary3D = visualTheme === 'sanctuary';
+    const isValley3D = isCanyon3D || isSanctuary3D;
+    const isHeightfield3D = isAlpine3D || isValley3D;
+    const alpinePlayerZ = isHeightfield3D ? (view.playerElevationZ ?? (isValley3D ? CANYON_RIM_Z : 0)) : 0;
+    const alpineEyeZ = alpinePlayerZ + (isValley3D ? 0.82 : 0.72);
+    const alpineElevScale = rows * (isValley3D ? 0.72 : 0.76);
     this.useAlpineCellZ = isHeightfield3D;
     if (isHeightfield3D) {
       const neededCells = cols * rows;
@@ -338,7 +345,7 @@ export class WolfensteinAsciiRenderer {
     // Cap 3D heightfield ray distance to the lazily streamed local chunk neighborhood so distant chunks are never force-generated
     const effectiveMaxDist = isAlpine3D
       ? Math.min(baseMaxDist, 16.5)
-      : isCanyon3D
+      : isValley3D
         ? Math.min(baseMaxDist, 20.5)
         : baseMaxDist;
     const compute3DFogFactor = (dist: number, maxDist: number, minFactor: number): number => {
@@ -786,22 +793,22 @@ export class WolfensteinAsciiRenderer {
       const startMapY = Math.floor(view.camY);
       const startTile =
         world.getTileIfLoaded(startMapX, startMapY) ??
-        (isCanyon3D ? TileType.RedRockSlope : TileType.SnowSlope);
+        (isCanyon3D ? TileType.RedRockSlope : isSanctuary3D ? TileType.Grass : TileType.SnowSlope);
       const startElev = world.getTerrainElevationIfLoaded(startMapX, startMapY) ?? alpinePlayerZ;
-      const canyonRainFill = isCanyon3D ? (view.canyonRainFill ?? 0) : 0;
+      const canyonRainFill = isValley3D ? (view.canyonRainFill ?? 0) : 0;
       const camWaterZ =
-        isCanyon3D && canyonRainFill > 0.015
+        isValley3D && canyonRainFill > 0.015
           ? world.getCanyonRainWaterLevel(startMapX, startMapY, canyonRainFill)
           : null;
       const effectiveWaterCeilingZ = camWaterZ ?? view.submergedWaterZ ?? null;
       const cameraUnderwater =
-        isCanyon3D &&
+        isValley3D &&
         effectiveWaterCeilingZ !== null &&
         (Boolean(view.submerged) || alpineEyeZ < effectiveWaterCeilingZ - 0.02);
 
       // Filter nearby active player water ripples once per frame for crisp 3D surface rings
       const activeRipples: Array<{ x: number; y: number; r1: number; r2: number; alpha: number }> = [];
-      if (isCanyon3D && !cameraUnderwater && view.waterRipples && view.waterRipples.length > 0) {
+      if (isValley3D && !cameraUnderwater && view.waterRipples && view.waterRipples.length > 0) {
         for (let ri = 0; ri < view.waterRipples.length && activeRipples.length < 8; ri++) {
           const rp = view.waterRipples[ri];
           if (Math.hypot(rp.x - view.camX, rp.y - view.camY) > 20) continue;
@@ -841,9 +848,9 @@ export class WolfensteinAsciiRenderer {
       }
 
       const pulse = 0.84 + 0.16 * Math.sin(tSec * 4.8);
-      const ambR = isCanyon3D ? Math.max(0.84, ambient.r) : Math.max(0.68, ambient.r);
-      const ambG = isCanyon3D ? Math.max(0.76, ambient.g) : Math.max(0.72, ambient.g);
-      const ambB = isCanyon3D ? Math.max(0.72, ambient.b) : Math.max(0.78, ambient.b);
+      const ambR = isCanyon3D ? Math.max(0.84, ambient.r) : isSanctuary3D ? Math.max(0.78, ambient.r) : Math.max(0.68, ambient.r);
+      const ambG = isCanyon3D ? Math.max(0.76, ambient.g) : isSanctuary3D ? Math.max(0.88, ambient.g) : Math.max(0.72, ambient.g);
+      const ambB = isCanyon3D ? Math.max(0.72, ambient.b) : isSanctuary3D ? Math.max(0.82, ambient.b) : Math.max(0.78, ambient.b);
 
       for (let col = 0; col < cols; col++) {
         const camXNorm = (2 * col) / cols - 1;
@@ -882,7 +889,7 @@ export class WolfensteinAsciiRenderer {
         let prevDist = 0.14;
         let topDrawnRow = rows;
         let side: 0 | 1 = 0;
-        const maxSteps = isCanyon3D ? 36 : 28;
+        const maxSteps = isValley3D ? 36 : 28;
 
         for (let step = 0; step < maxSteps; step++) {
           if (sideDistX < sideDistY) {
@@ -904,19 +911,19 @@ export class WolfensteinAsciiRenderer {
           const nextElev =
             nextTile !== null ? (world.getTerrainElevationIfLoaded(mapX, mapY) ?? prevElev) : prevElev;
 
-          // Rainwater pooling surface altitude inside Red Canyon valley gaps (never up to the rim!)
+          // Rainwater pooling surface altitude inside valley gaps (never up to the rim!)
           const isCanyonAbyssPlat = isCanyon3D && prevTile === TileType.CanyonAbyss;
           const rainWaterZ =
-            isCanyon3D && canyonRainFill > 0.015 && !isCanyonAbyssPlat
+            isValley3D && canyonRainFill > 0.015 && !isCanyonAbyssPlat && prevTile !== TileType.Water
               ? world.getCanyonRainWaterLevel(prevMapX, prevMapY, canyonRainFill)
               : null;
-          // When camera is submerged underwater, ALWAYS render the true submerged sandstone floor below us
+          // When camera is submerged underwater, ALWAYS render the true submerged valley floor below us
           // instead of skipping it! Only paint top-down water surface when camera eye is above water.
           const isCanyonRainPool = !cameraUnderwater && rainWaterZ !== null && rainWaterZ < alpineEyeZ - 0.04;
           const isSubmergedFloor = cameraUnderwater && (rainWaterZ !== null || (effectiveWaterCeilingZ !== null && prevElev < effectiveWaterCeilingZ));
           const surfaceElev = isCanyonRainPool && rainWaterZ !== null ? Math.max(prevElev, rainWaterZ) : prevElev;
 
-          // 1) Paint horizontal snow/water/sandstone/rain-pool plateau surface across [prevDist..currDist]
+          // 1) Paint horizontal snow/water/sandstone/sanctuary-meadow/rain-pool plateau surface across [prevDist..currDist]
           if (surfaceElev < alpineEyeZ - 0.02 && topDrawnRow > 0) {
             // Clamp dzEye gently near waterline when wading so perspective projection never stretches into messy bands
             const dzEye = isCanyonRainPool
@@ -932,7 +939,7 @@ export class WolfensteinAsciiRenderer {
               const isDropEdge = nextTile !== null && !isRaycastWallTile(nextTile) && nextElev < prevElev - 0.25;
               const isAbyssDropEdge = isCanyon3D && nextTile === TileType.CanyonAbyss;
               const isWaterPlat = prevTile === TileType.Water;
-              const isCanyonBridgePlat = isCanyon3D && prevTile === TileType.Bridge;
+              const isCanyonBridgePlat = isValley3D && prevTile === TileType.Bridge;
               const isRoadPlat =
                 prevTile === TileType.StoneRoad ||
                 prevTile === TileType.StoneFloor ||
@@ -1139,6 +1146,52 @@ export class WolfensteinAsciiRenderer {
                     bg = bg * 0.52 + 58 + cLift * 0.5;
                     bb = bb * 0.62 + 82 + cLift * 0.5;
                   }
+                } else if (isSanctuary3D && isWaterPlat) {
+                  // Crystal turquoise-aquamarine Sanctuary gorge river & valley spring pools!
+                  const ripple = Math.sin(wxF * 3.9 + tSec * 3.2 + Math.cos(wyF * 3.1));
+                  const sparkle = ripple > 0.68;
+                  ch = sparkle ? 42 : ripple > 0.25 ? 126 : ripple < -0.35 ? 61 : 45;
+                  fr = sparkle ? 236 : ripple > 0.25 ? 116 : 48;
+                  fg = sparkle ? 255 : ripple > 0.25 ? 246 : 212;
+                  fb = sparkle ? 255 : ripple > 0.25 ? 240 : 224;
+                  br = 14;
+                  bg = 86 + Math.max(0, ripple * 24);
+                  bb = 104 + Math.max(0, ripple * 22);
+                  bold = sparkle ? 1 : 0;
+                } else if (isSanctuary3D) {
+                  // Lush Emerald Blossom Sanctuary: vibrant multi-tone grass valleys & wildflower carpets!
+                  const tierBand = Math.abs(Math.round(prevElev / 0.65)) % 4;
+                  const petalSeed = ((wxI * 31 + wyI * 17 + Math.floor(fx * 3) * 7 + Math.floor(fy * 3) * 11) >>> 0);
+                  const isBlossomSpot =
+                    (prevTile === TileType.WildflowerMeadow || petalSeed % 11 === 0) &&
+                    petalSeed % 4 === 0;
+                  if (isDropEdge && row === platFar) {
+                    ch = 126; // '~' sunlit mossy valley terrace rim
+                    fr = 178; fg = 252; fb = 164;
+                    br = 34; bg = 104; bb = 58;
+                    bold = 1;
+                  } else if (isBlossomSpot) {
+                    const sp = petalSeed % 5;
+                    ch = sp % 2 === 0 ? 42 : 111; // '*' 'o'
+                    if (sp === 0) { fr = 255; fg = 122; fb = 146; }
+                    else if (sp === 1) { fr = 254; fg = 224; fb = 72; }
+                    else if (sp === 2) { fr = 216; fg = 152; fb = 255; }
+                    else if (sp === 3) { fr = 96; fg = 214; fb = 255; }
+                    else { fr = 255; fg = 164; fb = 214; }
+                    br = 26; bg = 92; bb = 48;
+                    bold = 1;
+                  } else {
+                    ch = ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0 ? 44 : 34; // ',' '"' grass tufts
+                    if (tierBand === 0) {
+                      fr = 98; fg = 214; fb = 112; br = 28; bg = 96; bb = 52;
+                    } else if (tierBand === 1) {
+                      fr = 76; fg = 196; fb = 104; br = 22; bg = 82; bb = 48;
+                    } else if (tierBand === 2) {
+                      fr = 124; fg = 224; fb = 102; br = 34; bg = 102; bb = 48;
+                    } else {
+                      fr = 84; fg = 204; fb = 126; br = 24; bg = 88; bb = 58;
+                    }
+                  }
                 } else if (isWaterPlat) {
                   const ripple = Math.sin(wxF * 4.5 + tSec * 3.8 + Math.sin(wyF * 3.2));
                   ch = ripple > 0.42 ? 126 : ripple < -0.42 ? 61 : 45;
@@ -1201,19 +1254,24 @@ export class WolfensteinAsciiRenderer {
           let wallX = side === 0 ? view.camY + currDist * rayDirY : view.camX + currDist * rayDirX;
           wallX -= Math.floor(wallX);
 
-          // 2) Full-height walls (Waterfalls plunging down cliffs, RockWalls, ShrineWalls, MonumentWalls)
+          // 2) Full-height walls (Colossal 10-Storey GiantWaterfalls, Alpine Waterfalls, RockWalls, ShrineWalls, MonumentWalls)
           if (isRaycastWallTile(nextTile)) {
             const isMonWall = nextTile === TileType.MonumentWall;
-            const isWaterfallWall = nextTile === TileType.Waterfall;
+            const isGiantWaterfall = nextTile === TileType.GiantWaterfall;
+            const isWaterfallWall = nextTile === TileType.Waterfall || isGiantWaterfall;
             const wallHeightZ = isMonWall
               ? 2.35
-              : isWaterfallWall
-                ? 2.05
-                : nextTile === TileType.RockWall
-                  ? 1.78
-                  : 1.18;
-            const wallBaseZ = Math.min(prevElev, nextElev);
-            const wallTopZ = Math.max(prevElev, nextElev) + wallHeightZ;
+              : isGiantWaterfall
+                ? 9.5
+                : isWaterfallWall
+                  ? 2.05
+                  : nextTile === TileType.RockWall
+                    ? 1.78
+                    : 1.18;
+            const wallBaseZ = isGiantWaterfall ? Math.min(prevElev, 0.2) : Math.min(prevElev, nextElev);
+            const wallTopZ = isGiantWaterfall
+              ? Math.max(nextElev + 4.8, CANYON_RIM_Z + 2.8)
+              : Math.max(prevElev, nextElev) + wallHeightZ;
             const drawStartRaw = Math.floor(horizon - ((wallTopZ - alpineEyeZ) * alpineElevScale) / currDist);
             const drawEndRaw = Math.floor(horizon - ((wallBaseZ - alpineEyeZ) * alpineElevScale) / currDist);
             const drawStart = Math.max(0, drawStartRaw);
@@ -1475,6 +1533,63 @@ export class WolfensteinAsciiRenderer {
                     br *= 0.56;
                     bg *= 0.66;
                     bb = Math.min(255, bb * 0.82 + 22);
+                  }
+                } else if (isSanctuary3D) {
+                  // Emerald Blossom Sanctuary: lush moss-draped limestone valley steps, hanging vines & golden-emerald jump chevrons!
+                  const worldZAtRow = nextElev - v * stepDelta;
+                  const isBridgeSide = nextTile === TileType.Bridge && v < 0.14;
+                  if (isBridgeSide) {
+                    ch = 61;
+                    fr = 236; fg = 250; fb = 224;
+                    br = 46; bg = 122; bb = 92;
+                    bold = 1;
+                    emissive = true;
+                  } else if (v < 0.24 && !isSheerCliff) {
+                    if (chevronBand) {
+                      ch = 94; // '^' radiant emerald-gold jump-point chevron
+                      fr = 254; fg = 244 * pulse; fb = 128 * pulse;
+                      br = 22; bg = 112; bb = 72;
+                      bold = 1;
+                      emissive = true;
+                    } else {
+                      ch = 61; // '=' sunlit grassy terrace lip
+                      fr = 152 * faceLight; fg = 242 * faceLight; fb = 148 * faceLight;
+                      br = 34 * faceLight; bg = 112 * faceLight; bb = 62 * faceLight;
+                      bold = 1;
+                    }
+                  } else if (
+                    chevronBand &&
+                    !isSheerCliff &&
+                    v >= 0.34 &&
+                    v <= 0.72 &&
+                    Math.abs(wallX - 0.5) < 0.16
+                  ) {
+                    ch = 94;
+                    fr = 254; fg = 244 * pulse; fb = 132 * pulse;
+                    br = 20; bg = 98; bb = 64;
+                    bold = 1;
+                    emissive = true;
+                  } else {
+                    const depthShadow = isSheerCliff ? Math.max(0.36, 1.05 - v * 0.58) : 1.0 - v * 0.22;
+                    const vineStrand = Math.sin(wallX * 19 + mapX * 3 + mapY * 5) > 0.42 && v < 0.72;
+                    if (vineStrand) {
+                      ch = 124; // '|' hanging emerald vine
+                      fr = 94 * faceLight * depthShadow;
+                      fg = 216 * faceLight * depthShadow;
+                      fb = 116 * faceLight * depthShadow;
+                      br = 22 * faceLight * depthShadow;
+                      bg = 78 * faceLight * depthShadow;
+                      bb = 48 * faceLight * depthShadow;
+                    } else {
+                      const pat = (uCell + Math.floor(worldZAtRow * 3) + mapX + mapY) % 3;
+                      ch = pat === 0 ? 61 : pat === 1 ? 35 : 58;
+                      fr = (pat === 0 ? 128 : 104) * faceLight * depthShadow;
+                      fg = (pat === 0 ? 174 : 152) * faceLight * depthShadow;
+                      fb = (pat === 0 ? 132 : 118) * faceLight * depthShadow;
+                      br = 38 * faceLight * depthShadow;
+                      bg = 72 * faceLight * depthShadow;
+                      bb = 54 * faceLight * depthShadow;
+                    }
                   }
                 } else if (v < 0.24) {
                   // Crisp overhanging sunlit snow cornice lip + unmistakable radiant '^' jump-point chevrons on climbable steps!
@@ -2296,8 +2411,8 @@ export class WolfensteinAsciiRenderer {
     // ------------------------------------------------------------------
     this.objectsScratch.length = 0;
 
-    // Scan local frustum grid around camera for 3D props (bamboo, sakura, tall pines, hoodoos, checkpoints, torii, lanterns)
-    const propRadius = isAlpine3D ? 13 : isCanyon3D ? 16 : 18;
+    // Scan local frustum grid around camera for 3D props (bamboo, sakura, tall pines, hoodoos, wildflowers, canopy trees, secret cave)
+    const propRadius = isAlpine3D ? 13 : isValley3D ? 16 : 18;
     const minTileX = Math.floor(view.camX - propRadius);
     const maxTileX = Math.floor(view.camX + propRadius);
     const minTileY = Math.floor(view.camY - propRadius);
@@ -2521,7 +2636,8 @@ export class WolfensteinAsciiRenderer {
           obj.portal,
           obj.relic,
           view.unlockedRealms,
-          obj.monument
+          obj.monument,
+          Boolean(view.secretCaveUnlocked)
         );
       } else if (obj.kind === 'monument' && obj.monument) {
         const insideInterior = isPointInsideMonumentInterior(view.camX, view.camY, obj.monument);
@@ -2737,7 +2853,7 @@ export class WolfensteinAsciiRenderer {
     // ------------------------------------------------------------------
     // PASS 5.3: 3D Luxury Art-Deco Crimson Suspension Bridges (towers, catenary cables, hangers & beacons)
     // ------------------------------------------------------------------
-    if (isCanyon3D && world.canyonBridges.length > 0) {
+    if (isValley3D && world.canyonBridges.length > 0) {
       this.draw3DCanyonSuspensionBridges(
         terminal,
         world,
@@ -2839,7 +2955,8 @@ export class WolfensteinAsciiRenderer {
     portal?: PortalPoint,
     relic?: RelicAltarPoint,
     unlockedRealms?: readonly RealmId[],
-    monument?: MonumentPoint
+    monument?: MonumentPoint,
+    secretCaveUnlocked = false
   ): void {
     const baseH = rows / depth;
     const baseW = (cols * 0.56) / depth; // Account for micro-ASCII cell aspect ratio (~5:9)
@@ -2895,6 +3012,16 @@ export class WolfensteinAsciiRenderer {
       heightScale = 0.72;
       widthScale = 0.96;
       bottomLift = 0.01;
+    } else if (tile === TileType.WildflowerMeadow) {
+      heightScale = 0.62;
+      widthScale = 1.08;
+      bottomLift = 0.01;
+    } else if (tile === TileType.EmeraldCanopyTree) {
+      heightScale = 2.42;
+      widthScale = 1.65;
+    } else if (tile === TileType.SecretCave) {
+      heightScale = 2.15;
+      widthScale = 1.85;
     }
 
     const sprH = Math.max(3, Math.floor(baseH * heightScale));
@@ -3254,6 +3381,128 @@ export class WolfensteinAsciiRenderer {
               ch = u < 0.5 ? 92 : 47;
               fr = 152; fg = 214; fb = 84;
               br = 42; bg = 76; bb = 24;
+            }
+          }
+        } else if (tile === TileType.WildflowerMeadow) {
+          // 5 Vibrant Botanical Wildflower Species swaying in Emerald Blossom Sanctuary!
+          const sp = variant % 5;
+          const uS = u + sway * (1 - v) * 0.9;
+          const stems = [0.22, 0.42, 0.62, 0.80];
+          const heights = [0.46, 0.28, 0.36, 0.52];
+          for (let si = 0; si < stems.length; si++) {
+            const sx = stems[si];
+            const topV = heights[si];
+            const distBloom = Math.hypot((uS - sx) * 2.5, (v - topV) * 2.2);
+            if (distBloom < 0.26) {
+              hit = true;
+              emissive = true;
+              bold = 1;
+              ch = distBloom < 0.11 ? 111 : 42; // 'o' '*'
+              if (distBloom < 0.11) {
+                fr = 254; fg = 246; fb = 168;
+                br = 126; bg = 104; bb = 22;
+              } else if (sp === 0) {
+                fr = 255; fg = 114; fb = 142; br = 136; bg = 28; bb = 56;
+              } else if (sp === 1) {
+                fr = 254; fg = 214; fb = 64; br = 132; bg = 88; bb = 18;
+              } else if (sp === 2) {
+                fr = 214; fg = 146; fb = 255; br = 96; bg = 36; bb = 136;
+              } else if (sp === 3) {
+                fr = 94; fg = 212; fb = 255; br = 24; bg = 94; bb = 138;
+              } else {
+                fr = 255; fg = 162; fb = 214; br = 136; bg = 48; bb = 96;
+              }
+              break;
+            } else if (v > topV && Math.abs(uS - sx) < 0.036) {
+              hit = true;
+              ch = 124; // '|' green flower stem
+              fr = 86; fg = 212; fb = 104;
+              br = 20; bg = 76; bb = 38;
+              break;
+            }
+          }
+        } else if (tile === TileType.EmeraldCanopyTree) {
+          // Towering lush Emerald Sanctuary flowering canopy tree!
+          const uSway = u + sway * (1 - v) * 0.7;
+          const c1 = Math.hypot((uSway - 0.50) * 1.08, (v - 0.24) * 1.5);
+          const c2 = Math.hypot((uSway - 0.26) * 1.25, (v - 0.36) * 1.65);
+          const c3 = Math.hypot((uSway - 0.74) * 1.25, (v - 0.34) * 1.65);
+          const minBlob = Math.min(c1, c2, c3);
+          const ruff = Math.sin(uSway * 22 + v * 17 + variant) * 0.05;
+          if (minBlob < 0.45 + ruff) {
+            hit = true;
+            const shade3d = Math.max(0.45, 1.15 - v * 0.78 - Math.abs(uSway - 0.42) * 0.42);
+            const blossomCell = ((Math.floor(uSway * 19) * 11 + Math.floor(v * 17) * 13 + variant) % 9) === 0;
+            if (blossomCell) {
+              emissive = true;
+              bold = 1;
+              ch = 42; // '*' canopy blossom
+              const bSp = variant % 3;
+              fr = bSp === 0 ? 255 : bSp === 1 ? 254 : 226;
+              fg = bSp === 0 ? 156 : bSp === 1 ? 228 : 158;
+              fb = bSp === 0 ? 214 : bSp === 1 ? 92 : 255;
+              br = 34; bg = 98; bb = 54;
+            } else {
+              const leafN = (Math.floor(uSway * 24) + Math.floor(v * 20)) % 3;
+              ch = leafN === 0 ? 64 : leafN === 1 ? 38 : 37;
+              fr = 76 * shade3d;
+              fg = 224 * shade3d;
+              fb = 114 * shade3d;
+              br = 18 * shade3d;
+              bg = 86 * shade3d;
+              bb = 44 * shade3d;
+              bold = minBlob < 0.22 && v < 0.30 ? 1 : 0;
+            }
+          } else if (v >= 0.44) {
+            const trunkHalfW = 0.072 + Math.max(0, v - 0.78) * 0.24;
+            const td = (u - 0.5) / trunkHalfW;
+            if (Math.abs(td) <= 1.0) {
+              hit = true;
+              const cyl = 0.55 + Math.cos((td + 0.25) * 1.3) * 0.45;
+              ch = Math.abs(td) > 0.62 ? 124 : 35;
+              fr = 128 * cyl; fg = 92 * cyl; fb = 64 * cyl;
+              br = 52 * cyl; bg = 34 * cyl; bb = 24 * cyl;
+            }
+          }
+        } else if (tile === TileType.SecretCave) {
+          // Red Canyon Hidden Secret Cave Archway -> Radiant Emerald Sanctuary Portal once unlocked!
+          const dxC = (u - 0.5) * 1.15;
+          const archDist = v < 0.55 ? Math.hypot(dxC, (0.55 - v) * 1.1) : Math.abs(dxC);
+          if (archDist <= 0.54 && v > 0.06) {
+            hit = true;
+            const insideMouth = archDist < 0.34 && v > 0.22;
+            const hangingVine = v < 0.42 && Math.sin(u * 28 + tSec * 1.5) > 0.52 && archDist >= 0.26;
+            if (hangingVine) {
+              ch = 124; // '|' emerald vine
+              fr = secretCaveUnlocked ? 112 : 64;
+              fg = secretCaveUnlocked ? 248 : 158;
+              fb = secretCaveUnlocked ? 168 : 92;
+              br = 16; bg = 64; bb = 42;
+              bold = secretCaveUnlocked ? 1 : 0;
+            } else if (insideMouth) {
+              if (secretCaveUnlocked) {
+                emissive = true;
+                bold = 1;
+                const swirl = Math.sin(archDist * 18 - tSec * 4.5 + Math.atan2(v - 0.55, dxC) * 3);
+                ch = swirl > 0.35 ? 42 : swirl > -0.25 ? 126 : 64; // '*' '~' '@'
+                fr = swirl > 0.35 ? 236 : 74;
+                fg = swirl > 0.35 ? 255 : 246;
+                fb = swirl > 0.35 ? 242 : 196;
+                br = 12; bg = 104; bb = 82;
+              } else {
+                ch = 32;
+                fr = 42; fg = 28; fb = 28;
+                br = 18; bg = 10; bb = 10;
+              }
+            } else {
+              // Carved terracotta sandstone cavern arch
+              const strataC = Math.floor(v * 8) % 2 === 0;
+              ch = strataC ? 61 : 35;
+              fr = strataC ? 228 : 186;
+              fg = strataC ? 114 : 78;
+              fb = strataC ? 66 : 52;
+              br = 96; bg = 36; bb = 24;
+              bold = secretCaveUnlocked && archDist < 0.40 ? 1 : 0;
             }
           }
         } else if (tile === TileType.ToriiCore) {

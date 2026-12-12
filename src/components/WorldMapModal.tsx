@@ -29,36 +29,37 @@ function getAtlasTerrainColor(code: AtlasTerrain, theme: string): string {
   const isFrost = theme === 'frost';
   const isAlpine = theme === 'alpine';
   const isCanyon = theme === 'canyon';
+  const isSanctuary = theme === 'sanctuary';
 
   switch (code) {
     case AtlasTerrain.SakuraGrass:
-      return isCanyon ? '#b8532e' : isAlpine ? '#d8edf9' : isIndia ? '#5c4b22' : isHaunted ? '#16282a' : isFrost ? '#4a607a' : isCelestial ? '#5c5878' : '#233b28';
+      return isSanctuary ? '#1d7a46' : isCanyon ? '#b8532e' : isAlpine ? '#d8edf9' : isIndia ? '#5c4b22' : isHaunted ? '#16282a' : isFrost ? '#4a607a' : isCelestial ? '#5c5878' : '#233b28';
     case AtlasTerrain.BambooGrass:
-      return isCanyon ? '#9e3e28' : isAlpine ? '#b7d6ea' : isIndia ? '#4a5a26' : isHaunted ? '#132428' : isFrost ? '#3f5670' : '#1d442b';
+      return isSanctuary ? '#15803d' : isCanyon ? '#9e3e28' : isAlpine ? '#b7d6ea' : isIndia ? '#4a5a26' : isHaunted ? '#132428' : isFrost ? '#3f5670' : '#1d442b';
     case AtlasTerrain.RiverGrass:
-      return isCanyon ? '#d9773a' : isAlpine ? '#9ec6df' : isIndia ? '#3f5d38' : '#264938';
+      return isSanctuary ? '#22c55e' : isCanyon ? '#d9773a' : isAlpine ? '#9ec6df' : isIndia ? '#3f5d38' : '#264938';
     case AtlasTerrain.CrimsonGround:
-      return isCanyon ? '#c94c38' : isAlpine ? '#eef7fd' : isIndia ? '#733e24' : '#462b2c';
+      return isSanctuary ? '#2e9e5c' : isCanyon ? '#c94c38' : isAlpine ? '#eef7fd' : isIndia ? '#733e24' : '#462b2c';
     case AtlasTerrain.AshGround:
-      return isCanyon ? '#e58e49' : isAlpine ? '#c7dfef' : isIndia ? '#62402b' : '#332c33';
+      return isSanctuary ? '#34d399' : isCanyon ? '#e58e49' : isAlpine ? '#c7dfef' : isIndia ? '#62402b' : '#332c33';
     case AtlasTerrain.StoneRoad:
-      return isCanyon ? '#f0b174' : isAlpine ? '#cbd5e1' : isIndia ? '#b88c52' : isCelestial ? '#c4b898' : '#837567';
+      return isSanctuary ? '#bbf7d0' : isCanyon ? '#f0b174' : isAlpine ? '#cbd5e1' : isIndia ? '#b88c52' : isCelestial ? '#c4b898' : '#837567';
     case AtlasTerrain.Water:
-      return isCanyon ? '#0c3a44' : isAlpine ? '#38bdf8' : isIndia ? '#1d6c7e' : isHaunted ? '#19454e' : '#24609c';
+      return isSanctuary ? '#06b6d4' : isCanyon ? '#0c3a44' : isAlpine ? '#38bdf8' : isIndia ? '#1d6c7e' : isHaunted ? '#19454e' : '#24609c';
     case AtlasTerrain.Bridge:
-      return isCanyon ? '#ef4444' : '#c48b51';
+      return isSanctuary ? '#fef08a' : isCanyon ? '#ef4444' : '#c48b51';
     case AtlasTerrain.CastleWall:
       return isIndia ? '#f0c46c' : '#dfd0bc';
     case AtlasTerrain.MountainRim:
-      return isCanyon ? '#7c2d12' : isAlpine ? '#64748b' : '#4c4855';
+      return isSanctuary ? '#14532d' : isCanyon ? '#7c2d12' : isAlpine ? '#64748b' : '#4c4855';
     case AtlasTerrain.SakuraGrove:
-      return isCanyon ? '#fb923c' : isAlpine ? '#166534' : isIndia ? '#f59e0b' : isHaunted ? '#3d7c74' : '#df86ae';
+      return isSanctuary ? '#f472b6' : isCanyon ? '#fb923c' : isAlpine ? '#166534' : isIndia ? '#f59e0b' : isHaunted ? '#3d7c74' : '#df86ae';
     case AtlasTerrain.BambooGrove:
-      return isCanyon ? '#ea580c' : isAlpine ? '#15803d' : isIndia ? '#65a30d' : '#3cb368';
+      return isSanctuary ? '#4ade80' : isCanyon ? '#ea580c' : isAlpine ? '#15803d' : isIndia ? '#65a30d' : '#3cb368';
     case AtlasTerrain.LavaRift:
       return '#e0532c';
     default:
-      return isCanyon ? '#b8532e' : isAlpine ? '#d8edf9' : '#233b28';
+      return isSanctuary ? '#1d7a46' : isCanyon ? '#b8532e' : isAlpine ? '#d8edf9' : '#233b28';
   }
 }
 
@@ -605,7 +606,11 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
               <div className="border-t border-[#2d2623] pt-3">
                 <h3 className="font-semibold text-[#e5d8c5] mb-2">
-                  {atlasData.realmId === 'red-canyon' ? 'Canyon Checkpoints' : 'Sacred Torii Shrines'}
+                  {atlasData.realmId === 'red-canyon'
+                    ? 'Canyon Checkpoints'
+                    : atlasData.realmId === 'emerald-sanctuary'
+                      ? 'Sanctuary Overlooks'
+                      : 'Sacred Torii Shrines'}
                 </h3>
                 <ul className="space-y-1.5 text-[11px]">
                   {shrines.map((s, idx) => {

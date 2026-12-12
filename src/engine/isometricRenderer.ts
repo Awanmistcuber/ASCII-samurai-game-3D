@@ -78,6 +78,7 @@ export interface IsometricViewParams {
   submerged?: boolean;
   oxygenRatio?: number;
   sakuraProximity?: number;
+  secretCaveUnlocked?: boolean;
   viewTransitionFlash: number;
 }
 
@@ -99,12 +100,14 @@ function getIsoTilePalette(
     case TileType.Water:
       return {
         topRgb:
-          theme === 'haunted' || theme === 'wreck'
-            ? [24 + wave * 22, 82 + wave * 34, 96 + wave * 34]
-            : theme === 'india-temple' || theme === 'india-divine'
-              ? [34 + wave * 24, 118 + wave * 36, 152 + wave * 38]
-              : [22 + wave * 20, 96 + wave * 38, 138 + wave * 42],
-        sideRgb: [14, 52, 74],
+          theme === 'sanctuary'
+            ? [32 + wave * 34, 186 + wave * 42, 210 + wave * 34]
+            : theme === 'haunted' || theme === 'wreck'
+              ? [24 + wave * 22, 82 + wave * 34, 96 + wave * 34]
+              : theme === 'india-temple' || theme === 'india-divine'
+                ? [34 + wave * 24, 118 + wave * 36, 152 + wave * 38]
+                : [22 + wave * 20, 96 + wave * 38, 138 + wave * 42],
+        sideRgb: theme === 'sanctuary' ? [16, 112, 136] : [14, 52, 74],
       };
 
     case TileType.LavaRift:
@@ -117,28 +120,35 @@ function getIsoTilePalette(
     case TileType.StoneRoad:
       return theme === 'canyon'
         ? { topRgb: [236, 152, 92], sideRgb: [154, 68, 38] }
-        : theme === 'india-temple' || theme === 'india-divine'
-          ? { topRgb: [182, 148, 96], sideRgb: [118, 86, 54] }
-          : theme === 'sea' || theme === 'wreck'
-            ? { topRgb: [142, 114, 82], sideRgb: [86, 66, 48] }
-            : { topRgb: [122, 146, 158], sideRgb: [72, 92, 108] };
+        : theme === 'sanctuary'
+          ? { topRgb: [176, 214, 168], sideRgb: [82, 132, 92] }
+          : theme === 'india-temple' || theme === 'india-divine'
+            ? { topRgb: [182, 148, 96], sideRgb: [118, 86, 54] }
+            : theme === 'sea' || theme === 'wreck'
+              ? { topRgb: [142, 114, 82], sideRgb: [86, 66, 48] }
+              : { topRgb: [122, 146, 158], sideRgb: [72, 92, 108] };
 
     case TileType.Bridge:
       if (theme === 'canyon') {
         return { topRgb: [224, 58, 52], sideRgb: [138, 26, 26], emissive: true };
+      }
+      if (theme === 'sanctuary') {
+        return { topRgb: [216, 234, 206], sideRgb: [62, 138, 106], emissive: true };
       }
       return { topRgb: [164, 122, 78], sideRgb: [96, 68, 42] };
 
     case TileType.StoneFloor:
       return theme === 'canyon'
         ? { topRgb: [238, 162, 104], sideRgb: [162, 74, 42] }
-        : theme === 'india-temple' || theme === 'india-divine'
-          ? { topRgb: [214, 168, 92], sideRgb: [142, 98, 52] }
-          : theme === 'frost'
-            ? { topRgb: [158, 198, 224], sideRgb: [86, 126, 154] }
-            : theme === 'celestial'
-              ? { topRgb: [222, 206, 162], sideRgb: [138, 126, 98] }
-              : { topRgb: [142, 168, 184], sideRgb: [74, 102, 118] };
+        : theme === 'sanctuary'
+          ? { topRgb: [188, 220, 184], sideRgb: [78, 128, 94] }
+          : theme === 'india-temple' || theme === 'india-divine'
+            ? { topRgb: [214, 168, 92], sideRgb: [142, 98, 52] }
+            : theme === 'frost'
+              ? { topRgb: [158, 198, 224], sideRgb: [86, 126, 154] }
+              : theme === 'celestial'
+                ? { topRgb: [222, 206, 162], sideRgb: [138, 126, 98] }
+                : { topRgb: [142, 168, 184], sideRgb: [74, 102, 118] };
 
     case TileType.ShrineWall:
       return theme === 'india-temple' || theme === 'india-divine'
@@ -159,6 +169,9 @@ function getIsoTilePalette(
       }
       if (theme === 'canyon') {
         return { topRgb: [228, 106, 62], sideRgb: [136, 46, 34] };
+      }
+      if (theme === 'sanctuary') {
+        return { topRgb: [88, 162, 104], sideRgb: [46, 96, 72] };
       }
       return { topRgb: [108, 138, 152], sideRgb: [52, 76, 92] };
 
@@ -184,13 +197,37 @@ function getIsoTilePalette(
       return { topRgb: [252, 172, 106], sideRgb: [188, 78, 44] };
 
     case TileType.CanyonCheckpoint:
-      return { topRgb: [255, 214, 114], sideRgb: [188, 92, 46], emissive: true };
+      return theme === 'sanctuary'
+        ? { topRgb: [134, 239, 172], sideRgb: [42, 138, 106], emissive: true }
+        : { topRgb: [255, 214, 114], sideRgb: [188, 92, 46], emissive: true };
 
     case TileType.SaguaroCactus:
       return { topRgb: [72, 146, 82], sideRgb: [44, 96, 56] };
 
     case TileType.DesertFlora:
       return { topRgb: [112, 162, 88], sideRgb: [148, 72, 42] };
+
+    case TileType.WildflowerMeadow: {
+      const sp = ((Math.floor(wx) * 31 + Math.floor(wy) * 17) >>> 0) % 5;
+      if (sp === 0) return { topRgb: [118, 184, 104], sideRgb: [44, 118, 68] };
+      if (sp === 1) return { topRgb: [136, 196, 94], sideRgb: [46, 124, 68] };
+      if (sp === 2) return { topRgb: [98, 178, 122], sideRgb: [42, 114, 74] };
+      if (sp === 3) return { topRgb: [82, 184, 138], sideRgb: [38, 116, 82] };
+      return { topRgb: [124, 188, 118], sideRgb: [44, 118, 72] };
+    }
+
+    case TileType.EmeraldCanopyTree:
+      return { topRgb: [56, 168, 92], sideRgb: [32, 98, 62] };
+
+    case TileType.GiantWaterfall:
+      return {
+        topRgb: [176 + wave * 74, 246 + wave * 9, 255],
+        sideRgb: [54 + wave * 84, 214 + wave * 38, 248],
+        emissive: true,
+      };
+
+    case TileType.SecretCave:
+      return { topRgb: [94, 214, 162], sideRgb: [126, 64, 42], emissive: true };
 
     case TileType.TallPine:
       return { topRgb: [224, 242, 252], sideRgb: [42, 92, 68] };
@@ -254,6 +291,7 @@ function getIsoTilePalette(
       // Grass / courtyard ground
       if (theme === 'alpine') return { topRgb: [216, 232, 248], sideRgb: [118, 152, 186] };
       if (theme === 'canyon') return { topRgb: [224, 122, 72], sideRgb: [148, 62, 38] };
+      if (theme === 'sanctuary') return { topRgb: [66, 178, 96], sideRgb: [40, 112, 72] };
       if (theme === 'frost') return { topRgb: [132, 172, 196], sideRgb: [66, 96, 118] };
       if (theme === 'india-temple' || theme === 'india-divine') {
         return { topRgb: [188, 142, 78], sideRgb: [112, 78, 44] };
@@ -367,12 +405,13 @@ export class IsometricHybridRenderer {
       view.lightningFlash
     );
 
-    // Deep atmospheric backdrop: warm sun-baked canyon abyss umber on Red Canyon, teal-obsidian elsewhere
+    // Deep atmospheric backdrop: warm sun-baked canyon umber, lush sanctuary teal, or obsidian-teal elsewhere
+    const isValleyTheme = theme === 'canyon' || theme === 'sanctuary';
     const bgFog = weatherMods.fogBlend * 0.28;
     const bgFlash = Math.max(0, view.lightningFlash) * 42;
-    const baseBgR = theme === 'canyon' ? 28 : 6;
-    const baseBgG = theme === 'canyon' ? 11 : 16;
-    const baseBgB = theme === 'canyon' ? 12 : 22;
+    const baseBgR = theme === 'canyon' ? 28 : theme === 'sanctuary' ? 8 : 6;
+    const baseBgG = theme === 'canyon' ? 11 : theme === 'sanctuary' ? 30 : 16;
+    const baseBgB = theme === 'canyon' ? 12 : theme === 'sanctuary' ? 28 : 22;
     const backR = Math.min(255, Math.round(baseBgR * (1 - bgFog) + weatherMods.fogTintR * bgFog + bgFlash));
     const backG = Math.min(255, Math.round(baseBgG * (1 - bgFog) + weatherMods.fogTintG * bgFog + bgFlash * 1.05));
     const backB = Math.min(255, Math.round(baseBgB * (1 - bgFog) + weatherMods.fogTintB * bgFog + bgFlash * 1.2));
@@ -388,7 +427,7 @@ export class IsometricHybridRenderer {
     const getBaseElev =
       theme === 'alpine'
         ? (x: number, y: number) => world.getAlpineElevation(x, y)
-        : theme === 'canyon'
+        : isValleyTheme
           ? (x: number, y: number) => world.getTerrainElevation(x, y)
           : undefined;
     const baseTileX = Math.floor(view.camX);
@@ -603,7 +642,7 @@ export class IsometricHybridRenderer {
             }
           }
 
-          if (snowBuildup > 0.04 && theme !== 'canyon') {
+          if (snowBuildup > 0.04 && !isValleyTheme) {
             const tileJitter = (((tx * 73856093) ^ (ty * 19349663)) >>> 0) % 100;
             const snowWeight =
               tile === TileType.StoneRoad || tile === TileType.StoneFloor || tile === TileType.Bridge
@@ -624,10 +663,10 @@ export class IsometricHybridRenderer {
           }
         }
 
-        // On Red Canyon, add subtle warm golden-terracotta altitude shading on climbable valley terraces
+        // On Red Canyon & Emerald Sanctuary, add altitude tier shading on climbable valley terraces
         // AND visibly fill submerged lower valley gaps with shimmering rainwater during rain!
         const canyonRainWaterZ =
-          theme === 'canyon' && (view.canyonRainFill ?? 0) > 0.015
+          isValleyTheme && (view.canyonRainFill ?? 0) > 0.015
             ? world.getCanyonRainWaterLevel(tx, ty, view.canyonRainFill ?? 0)
             : null;
         if (theme === 'canyon' && tile === TileType.RedRockSlope) {
@@ -640,12 +679,24 @@ export class IsometricHybridRenderer {
             topG = Math.max(40, topG * 0.86);
             topB = Math.max(30, topB * 0.88);
           }
+        } else if (
+          theme === 'sanctuary' &&
+          (tile === TileType.Grass || tile === TileType.TallGrass || tile === TileType.WildflowerMeadow)
+        ) {
+          const tierBand = Math.floor(Math.max(0, elev.groundZ) / 0.65) % 4;
+          if (tierBand === 0) {
+            topG = Math.min(255, topG * 1.09);
+            topB = Math.min(255, topB * 1.04);
+          } else if (tierBand === 2) {
+            topR = Math.min(255, topR * 1.06 + 8);
+            topG = Math.min(255, topG * 1.04);
+          }
         }
-        if (canyonRainWaterZ !== null && tile !== TileType.CanyonAbyss) {
+        if (canyonRainWaterZ !== null && tile !== TileType.CanyonAbyss && tile !== TileType.Water) {
           const rWave = Math.sin(view.elapsedSec * 3.6 + tx * 0.85 + ty * 0.65) * 0.5 + 0.5;
           const depthRatio = Math.min(1, Math.max(0, (canyonRainWaterZ - elev.groundZ) / 3.4));
           const isShore = depthRatio < 0.18;
-          // Depth-graded canyon rainwater: frothy turquoise shoreline -> deep cerulean basin
+          // Depth-graded valley rainwater: frothy turquoise shoreline -> deep cerulean basin
           topR = isShore ? 112 + rWave * 44 : 22 + rWave * 24 + (1 - depthRatio) * 34;
           topG = isShore ? 204 + rWave * 36 : 114 + rWave * 34 + (1 - depthRatio) * 42;
           topB = isShore ? 228 + rWave * 24 : 156 + rWave * 38 + (1 - depthRatio) * 24;
@@ -657,28 +708,47 @@ export class IsometricHybridRenderer {
         const palette: IsoTilePalette = {
           topRgb: [topR, topG, topB],
           sideRgb: [sideR, sideG, sideB],
-          emissive: basePalette.emissive || (canyonRainWaterZ !== null && tile !== TileType.CanyonAbyss),
+          emissive:
+            basePalette.emissive ||
+            (canyonRainWaterZ !== null && tile !== TileType.CanyonAbyss && tile !== TileType.Water),
         };
         const depth = tx + ty;
 
         // Determine extruded vertical span (from base floor below to topZ)
         let canyonBaseZ = elev.groundZ - 1.65;
-        if (theme === 'canyon') {
+        if (isValleyTheme) {
           if (tile === TileType.CanyonAbyss) {
             canyonBaseZ = elev.groundZ - 0.15;
+          } else if (theme === 'sanctuary' && tile === TileType.Water) {
+            canyonBaseZ = elev.groundZ - 0.25;
+          } else if (tile === TileType.GiantWaterfall) {
+            // Colossal 10-storey waterfall plunging down the sheer cliff wall!
+            canyonBaseZ = -1.2;
           } else if (tile === TileType.Bridge) {
-            // Crimson suspension bridge deck hovers over open chasm air!
+            // Luxury suspension bridge deck hovers over open chasm air!
             canyonBaseZ = elev.groundZ - 0.45;
-          } else if (tile === TileType.RedHoodoo || tile === TileType.SaguaroCactus || tile === TileType.DesertFlora) {
-            canyonBaseZ = elev.groundZ - 0.45;
+          } else if (
+            tile === TileType.RedHoodoo ||
+            tile === TileType.SaguaroCactus ||
+            tile === TileType.DesertFlora ||
+            tile === TileType.WildflowerMeadow ||
+            tile === TileType.EmeraldCanopyTree ||
+            tile === TileType.SecretCave
+          ) {
+            canyonBaseZ = elev.groundZ - 0.55;
           } else {
-            // Sheer vertical cliff drop whenever bordering the deep CanyonAbyss gorge!
-            const adjAbyss =
-              getTile(tx + 1, ty) === TileType.CanyonAbyss ||
-              getTile(tx, ty + 1) === TileType.CanyonAbyss ||
-              getTile(tx - 1, ty) === TileType.CanyonAbyss ||
-              getTile(tx, ty - 1) === TileType.CanyonAbyss;
-            canyonBaseZ = adjAbyss ? elev.groundZ - 6.8 : elev.groundZ - 1.45;
+            // Sheer vertical cliff drop whenever bordering the deep gorge!
+            const adjDeep =
+              theme === 'canyon'
+                ? getTile(tx + 1, ty) === TileType.CanyonAbyss ||
+                  getTile(tx, ty + 1) === TileType.CanyonAbyss ||
+                  getTile(tx - 1, ty) === TileType.CanyonAbyss ||
+                  getTile(tx, ty - 1) === TileType.CanyonAbyss
+                : getTile(tx + 1, ty) === TileType.Water ||
+                  getTile(tx, ty + 1) === TileType.Water ||
+                  getTile(tx - 1, ty) === TileType.Water ||
+                  getTile(tx, ty - 1) === TileType.Water;
+            canyonBaseZ = adjDeep ? elev.groundZ - 6.8 : elev.groundZ - 1.45;
           }
         }
         const baseZ =
@@ -688,7 +758,7 @@ export class IsometricHybridRenderer {
               : tile === TileType.Waterfall
                 ? -0.35
                 : Math.min(-0.35, elev.groundZ - 0.95)
-            : theme === 'canyon'
+            : isValleyTheme
               ? canyonBaseZ
               : elev.isWall
                 ? Math.min(0, elev.groundZ)
@@ -697,11 +767,14 @@ export class IsometricHybridRenderer {
           tile === TileType.TallPine ||
           tile === TileType.RedHoodoo ||
           tile === TileType.SaguaroCactus ||
-          tile === TileType.DesertFlora
+          tile === TileType.DesertFlora ||
+          tile === TileType.WildflowerMeadow ||
+          tile === TileType.EmeraldCanopyTree ||
+          tile === TileType.SecretCave
             ? elev.groundZ + 0.14
             : elev.topZ;
         const topZ =
-          canyonRainWaterZ !== null && tile !== TileType.CanyonAbyss
+          canyonRainWaterZ !== null && tile !== TileType.CanyonAbyss && tile !== TileType.Water
             ? Math.max(baseTopZ, canyonRainWaterZ)
             : baseTopZ;
 
@@ -735,24 +808,26 @@ export class IsometricHybridRenderer {
 
         const extrudeRows = Math.max(0, Math.round(botPt.y - topPt.y));
 
-        // 1. Extruded Left (SW) & Right (SE) Vertical Block Faces (walls, raised ledges, snow mountain tiers & canyon cliffs)
+        // 1. Extruded Left (SW) & Right (SE) Vertical Block Faces (walls, raised ledges, snow mountain tiers & canyon/sanctuary cliffs)
         const shouldExtrude =
           extrudeRows > 0 &&
           tile !== TileType.CanyonAbyss &&
+          !(theme === 'sanctuary' && tile === TileType.Water) &&
           (elev.isWall ||
             elev.isRaisedLedge ||
             tile === TileType.StoneRoad ||
             tile === TileType.SnowSlope ||
             tile === TileType.RedRockSlope ||
             tile === TileType.Waterfall ||
+            tile === TileType.GiantWaterfall ||
             (theme === 'alpine' && elev.groundZ > 0.08) ||
-            (theme === 'canyon' && elev.groundZ > -1.0));
+            (isValleyTheme && elev.groundZ > -1.0));
         if (shouldExtrude) {
           const minC = Math.max(0, Math.floor(topPt.x - tileW));
           const maxC = Math.min(cols - 1, Math.ceil(topPt.x + tileW));
           const hasWallBlood =
             elev.isWall && battleDecals !== undefined && battleDecals.hasWallDecalsOnTile(tx, ty);
-          const isWaterfallTile = tile === TileType.Waterfall;
+          const isWaterfallTile = tile === TileType.Waterfall || tile === TileType.GiantWaterfall;
 
           for (let col = minC; col <= maxC; col++) {
             const relX = (col - topPt.x) / tileW; // -1..+1
@@ -1354,10 +1429,11 @@ export class IsometricHybridRenderer {
 
     const getTile = (x: number, y: number) => world.getTile(x, y);
     const theme = REALMS[world.realmId].visualTheme;
+    const isValleyOverlay = theme === 'canyon' || theme === 'sanctuary';
     const getBaseElev =
       theme === 'alpine'
         ? (x: number, y: number) => world.getAlpineElevation(x, y)
-        : theme === 'canyon'
+        : isValleyOverlay
           ? (x: number, y: number) => world.getTerrainElevation(x, y)
           : undefined;
 
@@ -1519,8 +1595,8 @@ export class IsometricHybridRenderer {
       }
     }
 
-    // 0.05. Red Canyon Sculpted Bryce Hoodoos, Crimson Suspension Bridge Railings & Expedition Checkpoints
-    if (theme === 'canyon') {
+    // 0.05. Red Canyon & Emerald Blossom Sanctuary Sculpted Flora, 10-Storey Waterfalls, Secret Cave, Luxury Bridges & Checkpoints
+    if (isValleyOverlay) {
       const scanR = 17;
       const cx0 = Math.floor(view.camX);
       const cy0 = Math.floor(view.camY);
@@ -1785,6 +1861,327 @@ export class IsometricHybridRenderer {
                   minPxY: basePt.y - 30 * s,
                   maxPxX: basePt.x + 16 * s,
                   maxPxY: basePt.y + 6 * s,
+                };
+              },
+            });
+          } else if (t === TileType.WildflowerMeadow) {
+            // 5 Lush Paradise Wildflower Species swaying across Emerald Sanctuary valleys!
+            const gZ = world.getTerrainElevation(tx, ty) + 0.06;
+            const pxW = tx + 0.5;
+            const pyW = ty + 0.5;
+            const seed = ((tx * 31 + ty * 17) >>> 0);
+            const species = seed % 5;
+            const petalColors: [string, string, string][] = [
+              ['#fb7185', '#f43f5e', '#fef08a'], // 0: Crimson Hibiscus
+              ['#facc15', '#f59e0b', '#fef9c3'], // 1: Golden Marigold
+              ['#c084fc', '#a855f7', '#fde047'], // 2: Royal Violet Orchid
+              ['#38bdf8', '#0ea5e9', '#e0f2fe'], // 3: Sky-Blue Lotus
+              ['#f472b6', '#ec4899', '#fff1f2'], // 4: Sakura-Blush Blossom
+            ];
+            const [petalLit, petalDeep, centerCol] = petalColors[species];
+            items.push({
+              depth: pxW + pyW + 0.04,
+              wx: pxW,
+              wy: pyW,
+              wz: gZ + 0.35,
+              skipWallOcclusion: true,
+              draw: () => {
+                const basePt = proj(pxW, pyW, gZ);
+                const s = tileWPx / 42;
+                const sway = Math.sin(view.elapsedSec * 2.2 + tx * 0.9 + ty * 0.7) * 2.1 * s;
+                ctx.save();
+                const stems = [
+                  { dx: -9, dy: 1, h: 12, r: 3.1 },
+                  { dx: -2, dy: -2, h: 16, r: 3.8 },
+                  { dx: 6, dy: 0, h: 14, r: 3.4 },
+                  { dx: 11, dy: 3, h: 10, r: 2.8 },
+                ];
+                for (let si = 0; si < stems.length; si++) {
+                  const st = stems[si];
+                  const bx = basePt.x + st.dx * s;
+                  const by = basePt.y + st.dy * s;
+                  const tipX = bx + sway * (0.7 + si * 0.15);
+                  const tipY = by - st.h * s;
+                  ctx.strokeStyle = si % 2 === 0 ? '#15803d' : '#16a34a';
+                  ctx.lineWidth = 1.6 * s;
+                  ctx.beginPath();
+                  ctx.moveTo(bx, by);
+                  ctx.quadraticCurveTo(bx + sway * 0.35, by - st.h * 0.5 * s, tipX, tipY);
+                  ctx.stroke();
+                  // Multi-petal flower bloom
+                  for (let p = 0; p < 5; p++) {
+                    const ang = (p / 5) * Math.PI * 2 + (seed % 7) * 0.2;
+                    ctx.fillStyle = p % 2 === 0 ? petalLit : petalDeep;
+                    ctx.beginPath();
+                    ctx.arc(
+                      tipX + Math.cos(ang) * st.r * 0.65 * s,
+                      tipY + Math.sin(ang) * st.r * 0.55 * s,
+                      st.r * 0.58 * s,
+                      0,
+                      Math.PI * 2
+                    );
+                    ctx.fill();
+                  }
+                  ctx.fillStyle = centerCol;
+                  ctx.beginPath();
+                  ctx.arc(tipX, tipY, st.r * 0.36 * s, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+                ctx.restore();
+                return {
+                  minPxX: basePt.x - 16 * s,
+                  minPxY: basePt.y - 24 * s,
+                  maxPxX: basePt.x + 18 * s,
+                  maxPxY: basePt.y + 8 * s,
+                };
+              },
+            });
+          } else if (t === TileType.EmeraldCanopyTree) {
+            // Towering lush flowering Emerald Sanctuary canopy tree!
+            const gZ = world.getTerrainElevation(tx, ty) + 0.08;
+            const pxW = tx + 0.5;
+            const pyW = ty + 0.5;
+            const seed = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
+            const tScale = 0.92 + (seed % 28) / 100;
+            const blossomCol = ['#f472b6', '#facc15', '#c084fc', '#fb7185'][seed % 4];
+            items.push({
+              depth: pxW + pyW + 0.14,
+              wx: pxW,
+              wy: pyW,
+              wz: gZ + 2.2,
+              skipWallOcclusion: true,
+              draw: () => {
+                const basePt = proj(pxW, pyW, gZ);
+                const s = (tileWPx / 42) * tScale;
+                const sway = Math.sin(view.elapsedSec * 1.65 + tx * 0.6 + ty * 0.9) * 2.2 * s;
+                const treeH = 92 * s;
+                ctx.save();
+                // Dappled emerald shadow
+                ctx.fillStyle = 'rgba(6, 46, 32, 0.38)';
+                ctx.beginPath();
+                ctx.ellipse(basePt.x + 5 * s, basePt.y + 2 * s, 19 * s, 8.2 * s, 0, 0, Math.PI * 2);
+                ctx.fill();
+                // Sculpted warm bark trunk + flaring roots
+                ctx.strokeStyle = '#5c3a21';
+                ctx.lineWidth = 8.4 * s;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(basePt.x, basePt.y);
+                ctx.quadraticCurveTo(basePt.x + 2 * s, basePt.y - 28 * s, basePt.x + sway * 0.4, basePt.y - 54 * s);
+                ctx.stroke();
+                ctx.strokeStyle = '#855834';
+                ctx.lineWidth = 3.2 * s;
+                ctx.beginPath();
+                ctx.moveTo(basePt.x - 1.5 * s, basePt.y - 2 * s);
+                ctx.quadraticCurveTo(basePt.x, basePt.y - 28 * s, basePt.x - 1 * s + sway * 0.4, basePt.y - 52 * s);
+                ctx.stroke();
+                // 4 layered lush emerald foliage clouds
+                const puffs = [
+                  { dx: -13, dy: -52, rx: 16, ry: 12, col: '#15803d' },
+                  { dx: 13, dy: -50, rx: 15, ry: 11.5, col: '#166534' },
+                  { dx: 0, dy: -66, rx: 20, ry: 15, col: '#16a34a' },
+                  { dx: -2, dy: -76, rx: 14, ry: 11, col: '#4ade80' },
+                ];
+                for (const pf of puffs) {
+                  ctx.fillStyle = pf.col;
+                  ctx.beginPath();
+                  ctx.ellipse(
+                    basePt.x + pf.dx * s + sway,
+                    basePt.y + pf.dy * s,
+                    pf.rx * s,
+                    pf.ry * s,
+                    0,
+                    0,
+                    Math.PI * 2
+                  );
+                  ctx.fill();
+                }
+                // Scattered canopy blossoms catching sunlight
+                ctx.fillStyle = blossomCol;
+                const bSpots = [
+                  [-10, -56],
+                  [9, -54],
+                  [-3, -72],
+                  [6, -68],
+                  [1, -60],
+                ];
+                for (const [bdx, bdy] of bSpots) {
+                  ctx.beginPath();
+                  ctx.arc(basePt.x + bdx * s + sway, basePt.y + bdy * s, 2.6 * s, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+                ctx.restore();
+                return {
+                  minPxX: basePt.x - 32 * s,
+                  minPxY: basePt.y - treeH,
+                  maxPxX: basePt.x + 32 * s,
+                  maxPxY: basePt.y + 10 * s,
+                };
+              },
+            });
+          } else if (t === TileType.GiantWaterfall) {
+            // Colossal 10-Storey Sanctuary Waterfall plunging from rim (Z=19.6) down to turquoise gorge (Z=0.2)!
+            const topZ = Math.max(world.getTerrainElevation(tx, ty) + 2.4, 19.6);
+            const botZ = 0.2;
+            const pxW = tx + 0.5;
+            const pyW = ty + 0.5;
+            items.push({
+              depth: pxW + pyW + 0.65,
+              wx: pxW,
+              wy: pyW,
+              wz: topZ * 0.5,
+              skipWallOcclusion: true,
+              draw: () => {
+                const topPt = proj(pxW, pyW, topZ);
+                const botPt = proj(pxW, pyW, botZ);
+                const s = tileWPx / 42;
+                const dropH = Math.max(40 * s, botPt.y - topPt.y);
+                ctx.save();
+                // Towering translucent turquoise-white waterfall sheet
+                const sheetGrad = ctx.createLinearGradient(topPt.x, topPt.y, topPt.x, botPt.y);
+                sheetGrad.addColorStop(0, 'rgba(224, 249, 255, 0.90)');
+                sheetGrad.addColorStop(0.35, 'rgba(56, 219, 248, 0.78)');
+                sheetGrad.addColorStop(0.85, 'rgba(125, 245, 255, 0.82)');
+                sheetGrad.addColorStop(1, 'rgba(240, 253, 255, 0.95)');
+                ctx.fillStyle = sheetGrad;
+                ctx.fillRect(topPt.x - 16 * s, topPt.y, 32 * s, dropH);
+
+                // 7 rushing animated vertical foam cascades plunging down the 10-storey drop!
+                for (let k = -3; k <= 3; k++) {
+                  const rx = topPt.x + k * 4.4 * s;
+                  for (let seg = 0; seg < 4; seg++) {
+                    const phase = ((view.elapsedSec * 1.45 + seg * 0.25 + k * 0.17 + tx * 0.11) % 1 + 1) % 1;
+                    const ry = topPt.y + phase * (dropH - 18 * s);
+                    ctx.strokeStyle =
+                      (k + seg) % 2 === 0 ? 'rgba(255, 255, 255, 0.92)' : 'rgba(165, 243, 252, 0.82)';
+                    ctx.lineWidth = (k === 0 ? 3.8 : 2.3) * s;
+                    ctx.lineCap = 'round';
+                    ctx.beginPath();
+                    ctx.moveTo(rx, ry);
+                    ctx.lineTo(rx, Math.min(botPt.y, ry + 26 * s));
+                    ctx.stroke();
+                  }
+                }
+                // Crest lip foam at the 10-storey rim
+                ctx.fillStyle = 'rgba(240, 253, 255, 0.88)';
+                ctx.beginPath();
+                ctx.ellipse(topPt.x, topPt.y + 2 * s, 18 * s, 6.5 * s, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Billowing sunlit mist clouds & subtle rainbow arc at the plunge pool base!
+                const puff = Math.sin(view.elapsedSec * 4.8 + tx + ty) * 4 * s;
+                const mistGrad = ctx.createRadialGradient(
+                  botPt.x,
+                  botPt.y,
+                  4 * s,
+                  botPt.x,
+                  botPt.y,
+                  34 * s + puff
+                );
+                mistGrad.addColorStop(0, 'rgba(240, 253, 255, 0.88)');
+                mistGrad.addColorStop(0.55, 'rgba(165, 243, 252, 0.44)');
+                mistGrad.addColorStop(1, 'rgba(165, 243, 252, 0)');
+                ctx.fillStyle = mistGrad;
+                ctx.beginPath();
+                ctx.ellipse(botPt.x, botPt.y, 34 * s + puff, 16 * s, 0, 0, Math.PI * 2);
+                ctx.fill();
+                // Delicate prismatic mist shimmer arc
+                ctx.strokeStyle = 'rgba(253, 224, 71, 0.34)';
+                ctx.lineWidth = 2.0 * s;
+                ctx.beginPath();
+                ctx.arc(botPt.x, botPt.y - 4 * s, 24 * s, Math.PI * 1.12, Math.PI * 1.88);
+                ctx.stroke();
+                ctx.restore();
+                return {
+                  minPxX: botPt.x - 42 * s,
+                  minPxY: topPt.y - 10 * s,
+                  maxPxX: botPt.x + 42 * s,
+                  maxPxY: botPt.y + 22 * s,
+                };
+              },
+            });
+          } else if (t === TileType.SecretCave) {
+            // Hidden Red Canyon Secret Cave Archway (mystical sealed alcove -> radiant emerald sanctuary portal!)
+            const gZ = world.getTerrainElevation(tx, ty) + 0.1;
+            const pxW = tx + 0.5;
+            const pyW = ty + 0.5;
+            const unlocked = Boolean(view.secretCaveUnlocked);
+            items.push({
+              depth: pxW + pyW + 0.25,
+              wx: pxW,
+              wy: pyW,
+              wz: gZ + 1.4,
+              skipWallOcclusion: true,
+              draw: () => {
+                const basePt = proj(pxW, pyW, gZ);
+                const s = tileWPx / 42;
+                const pulse = 0.75 + 0.25 * Math.sin(view.elapsedSec * 3.4);
+                ctx.save();
+                // Sandstone cavern archway frame
+                ctx.fillStyle = '#7c2d12';
+                ctx.beginPath();
+                ctx.arc(basePt.x, basePt.y - 18 * s, 21 * s, Math.PI, 0);
+                ctx.lineTo(basePt.x + 21 * s, basePt.y + 4 * s);
+                ctx.lineTo(basePt.x - 21 * s, basePt.y + 4 * s);
+                ctx.closePath();
+                ctx.fill();
+                ctx.strokeStyle = unlocked ? '#34d399' : '#c2410c';
+                ctx.lineWidth = 2.4 * s;
+                ctx.stroke();
+                // Cavern interior (dark mystic recess before unlock -> glowing emerald blossom portal once revealed!)
+                if (unlocked) {
+                  const pGrad = ctx.createRadialGradient(
+                    basePt.x,
+                    basePt.y - 14 * s,
+                    2 * s,
+                    basePt.x,
+                    basePt.y - 14 * s,
+                    20 * s
+                  );
+                  pGrad.addColorStop(0, `rgba(236, 253, 245, ${(0.95 * pulse).toFixed(2)})`);
+                  pGrad.addColorStop(0.45, `rgba(52, 211, 153, ${(0.88 * pulse).toFixed(2)})`);
+                  pGrad.addColorStop(1, 'rgba(6, 95, 70, 0.92)');
+                  ctx.fillStyle = pGrad;
+                } else {
+                  ctx.fillStyle = '#1c1010';
+                }
+                ctx.beginPath();
+                ctx.arc(basePt.x, basePt.y - 15 * s, 14 * s, Math.PI, 0);
+                ctx.lineTo(basePt.x + 14 * s, basePt.y + 3 * s);
+                ctx.lineTo(basePt.x - 14 * s, basePt.y + 3 * s);
+                ctx.closePath();
+                ctx.fill();
+                // Hanging emerald sanctuary vines over the sandstone lip
+                ctx.strokeStyle = unlocked ? '#4ade80' : '#166534';
+                ctx.lineWidth = 2.0 * s;
+                for (let v = -2; v <= 2; v++) {
+                  const vx = basePt.x + v * 6.5 * s;
+                  const vLen = (8 + (Math.abs(v) === 1 ? 6 : 2)) * s;
+                  ctx.beginPath();
+                  ctx.moveTo(vx, basePt.y - 34 * s + Math.abs(v) * 2.5 * s);
+                  ctx.lineTo(vx + Math.sin(view.elapsedSec * 2 + v) * 1.5 * s, basePt.y - 34 * s + vLen);
+                  ctx.stroke();
+                }
+                if (unlocked) {
+                  // Floating beacon label
+                  const label = 'SECRET CAVE [F]';
+                  ctx.font = `bold ${Math.max(9, Math.round(10 * s))}px monospace`;
+                  ctx.textAlign = 'center';
+                  const tw = ctx.measureText(label).width + 12 * s;
+                  ctx.fillStyle = 'rgba(6, 46, 32, 0.86)';
+                  ctx.fillRect(basePt.x - tw * 0.5, basePt.y - 58 * s, tw, 15 * s);
+                  ctx.strokeStyle = '#34d399';
+                  ctx.lineWidth = 1.2;
+                  ctx.strokeRect(basePt.x - tw * 0.5, basePt.y - 58 * s, tw, 15 * s);
+                  ctx.fillStyle = '#a7f3d0';
+                  ctx.fillText(label, basePt.x, basePt.y - 47.5 * s);
+                }
+                ctx.restore();
+                return {
+                  minPxX: basePt.x - 42 * s,
+                  minPxY: basePt.y - 64 * s,
+                  maxPxX: basePt.x + 42 * s,
+                  maxPxY: basePt.y + 10 * s,
                 };
               },
             });

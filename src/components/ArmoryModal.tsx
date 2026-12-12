@@ -6,6 +6,8 @@ import {
   REALMS,
   REALM_ORDER,
   RealmId,
+  SECRET_REALM_IDS,
+  SECRET_TASKS,
   SWORDS,
   SWORD_ORDER,
   SwordId,
@@ -22,6 +24,11 @@ interface ArmoryModalProps {
   shieldUnlocked: boolean;
   shieldActive: boolean;
   completedQuests: HiddenQuestId[];
+  birdFollowSec?: number;
+  birdFollowTargetSec?: number;
+  birdFollowingActive?: boolean;
+  secretCaveUnlocked?: boolean;
+  secretRealmUnlocked?: boolean;
   onSelectSword: (id: SwordId) => void;
   onToggleShield: () => void;
   onWarpRealm: (realmId: RealmId) => void;
@@ -68,12 +75,25 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   shieldUnlocked,
   shieldActive,
   completedQuests,
+  birdFollowSec = 0,
+  birdFollowTargetSec = 135,
+  birdFollowingActive = false,
+  secretCaveUnlocked = false,
+  secretRealmUnlocked = false,
   onSelectSword,
   onToggleShield,
   onWarpRealm,
   onClose,
 }) => {
   const [tab, setTab] = useState<ArmoryTab>('realms');
+  const formatTaskTime = (sec: number) => {
+    const s = Math.max(0, Math.floor(sec));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${m}:${String(rem).padStart(2, '0')}`;
+  };
+  const unlockedCampaignCount = unlockedRealms.filter((id) => REALM_ORDER.includes(id)).length;
+  const discoveredSecrets = SECRET_REALM_IDS.filter((id) => unlockedRealms.includes(id));
 
   return (
     <div
@@ -91,7 +111,8 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
         <div className="shrink-0 flex items-center justify-between gap-2.5 border-b border-[#2e2724] px-3 py-2 sm:px-5 sm:py-3.5 bg-[#110f14]">
           <div className="min-w-0">
             <h2 className="font-display text-sm sm:text-lg md:text-xl font-bold tracking-wide text-[#f6eee0] truncate">
-              Campaign Realms ({unlockedRealms.length}/{REALM_ORDER.length}) &amp; Armory
+              Campaign Realms ({unlockedCampaignCount}/{REALM_ORDER.length}
+              {discoveredSecrets.length > 0 ? ` + ${discoveredSecrets.length} Secret` : ''}) &amp; Armory
             </h2>
             <p className="text-[10px] sm:text-xs font-terminal text-[#a89a86] mt-0.5 truncate">
               Complete each realm&apos;s shrines &amp; battle trials to unlock the next map
@@ -118,7 +139,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
               color: tab === 'realms' ? '#f9e9c4' : '#a89a86',
             }}
           >
-            <span className="hidden sm:inline">{REALM_ORDER.length} </span>Realms ({unlockedRealms.length}/{REALM_ORDER.length})
+            <span className="hidden sm:inline">{REALM_ORDER.length} </span>Realms ({unlockedCampaignCount}/{REALM_ORDER.length})
           </button>
           <button
             type="button"
@@ -253,6 +274,63 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                   </div>
                 );
               })}
+              {discoveredSecrets.map((rId) => {
+                const r = REALMS[rId];
+                const isCurrent = rId === realmId;
+                const isDone = completedRealms.includes(rId);
+                return (
+                  <div
+                    key={rId}
+                    className="sm:col-span-2 px-3 py-2.5 border flex flex-col justify-between gap-1.5 min-w-0"
+                    style={{
+                      backgroundColor: isCurrent ? 'rgba(10, 44, 34, 0.94)' : 'rgba(10, 32, 26, 0.88)',
+                      borderColor: '#34d399',
+                    }}
+                  >
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="px-1.5 py-0.5 border border-[#34d399] bg-[#064e3b] font-terminal text-[9.5px] font-bold text-[#a7f3d0] shrink-0">
+                            SECRET REALM
+                          </span>
+                          <span className="text-xs sm:text-sm font-semibold truncate text-[#6ee7b7]">
+                            {r.name}
+                          </span>
+                        </div>
+                        <div className="text-[10px] font-terminal text-[#a7f3d0] mt-0.5 truncate">
+                          {r.regionTag} · {r.subtitle}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isCurrent}
+                        onClick={() => onWarpRealm(rId)}
+                        className="min-h-[30px] px-3 py-1 border font-terminal text-[10px] font-semibold cursor-pointer disabled:cursor-not-allowed shrink-0"
+                        style={{
+                          borderColor: isCurrent ? '#2d6a56' : '#34d399',
+                          color: isCurrent ? '#86efac' : '#ecfdf5',
+                          backgroundColor: isCurrent ? '#0a251d' : '#065f46',
+                        }}
+                      >
+                        {isCurrent ? 'HERE' : 'WARP'}
+                      </button>
+                    </div>
+                    <div className="text-[10px] font-terminal text-[#99f6e4] leading-snug">
+                      <span className="text-[#6ee7b7]">Sanctuary:</span> 10-Storey Waterfalls · 5 Wildflower Valleys · Songbirds, Butterflies, White Cranes &amp; Forest Deer (Peaceful)
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] font-terminal pt-1 border-t border-[#14532d]">
+                      <span className="text-[#6ee7b7]">
+                        {isDone
+                          ? 'SANCTUARY EXPLORED'
+                          : isCurrent
+                            ? `Exploration: ${shrinesAttuned}/${r.requiredShrines} Overlooks`
+                            : `Discovered via Red Canyon Secret Cave`}
+                      </span>
+                      <span className="text-[#86efac]">Hidden Paradise</span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -375,12 +453,82 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
 
           {tab === 'quests' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4 md:gap-5 pb-1">
-              <div className="min-w-0">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
-                  Realm Hidden Quests ({completedQuests.length}/{HIDDEN_QUESTS.length})
-                </h3>
-                <div className="space-y-2">
-                  {HIDDEN_QUESTS.map((q) => {
+              <div className="min-w-0 space-y-3">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#6ee7b7] mb-2">
+                    Secret Exploration Tasks
+                  </h3>
+                  <div className="space-y-2">
+                    {SECRET_TASKS.map((task) => {
+                      const pct = Math.max(
+                        0,
+                        Math.min(100, (birdFollowSec / Math.max(1, birdFollowTargetSec)) * 100)
+                      );
+                      const statusLabel = secretRealmUnlocked
+                        ? 'SANCTUARY DISCOVERED'
+                        : secretCaveUnlocked
+                          ? 'SECRET CAVE REVEALED'
+                          : `${formatTaskTime(birdFollowSec)} / ${formatTaskTime(birdFollowTargetSec)}`;
+                      return (
+                        <div
+                          key={task.id}
+                          data-testid="secret-task-follow-bird"
+                          className="px-2.5 py-2 sm:px-3 border min-w-0"
+                          style={{
+                            backgroundColor: secretCaveUnlocked
+                              ? 'rgba(12, 42, 34, 0.86)'
+                              : 'rgba(26, 18, 16, 0.88)',
+                            borderColor: secretCaveUnlocked
+                              ? '#34d399'
+                              : birdFollowingActive
+                                ? '#fbbf24'
+                                : '#5c3c28',
+                          }}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                            <span
+                              className="text-xs font-semibold min-w-0"
+                              style={{ color: secretCaveUnlocked ? '#6ee7b7' : '#fde68a' }}
+                            >
+                              {task.title}
+                            </span>
+                            <span
+                              className="font-terminal text-[10px] font-bold tabular-nums shrink-0"
+                              style={{ color: secretCaveUnlocked ? '#6ee7b7' : '#fbbf24' }}
+                            >
+                              {statusLabel}
+                            </span>
+                          </div>
+                          <div className="text-[10px] font-terminal mt-0.5 text-[#fb923c]">
+                            Map 12/12 · {REALMS[task.realm].name}
+                          </div>
+                          <p className="text-[11px] text-[#c4b5a2] mt-0.5 leading-snug">
+                            {secretCaveUnlocked
+                              ? 'The canyon condor revealed the Secret Cave [C] on the cliff rim! Press [F] at the glowing cave archway to enter Emerald Blossom Sanctuary.'
+                              : task.clue}
+                          </p>
+                          <div className="mt-1.5 h-1.5 w-full bg-[#1a1412] border border-[#3d2b22] overflow-hidden">
+                            <div
+                              className="h-full origin-left transition-transform duration-150"
+                              style={{
+                                width: '100%',
+                                transform: `scaleX(${(secretCaveUnlocked ? 100 : pct) / 100})`,
+                                backgroundColor: secretCaveUnlocked ? '#34d399' : '#f59e0b',
+                              }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#d9c8ae] mb-2">
+                    Realm Hidden Quests ({completedQuests.length}/{HIDDEN_QUESTS.length})
+                  </h3>
+                  <div className="space-y-2">
+                    {HIDDEN_QUESTS.map((q) => {
                     const done = completedQuests.includes(q.id);
                     const realmDef = REALMS[q.realm];
                     return (
@@ -414,7 +562,8 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                         </p>
                       </div>
                     );
-                  })}
+                    })}
+                  </div>
                 </div>
               </div>
 

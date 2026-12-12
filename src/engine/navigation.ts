@@ -27,7 +27,9 @@ export interface MinimapBlip {
     | 'crocodile-leap'
     | 'portal'
     | 'relic'
-    | 'monument';
+    | 'monument'
+    | 'secret-cave'
+    | 'bird-guide';
 }
 
 export interface MinimapSnapshot {
@@ -102,7 +104,9 @@ export function sampleMinimapSnapshot(
   crocodiles: readonly CrocodileEntity[] = [],
   portals: readonly PortalPoint[] = [],
   relicAltars: readonly RelicAltarPoint[] = [],
-  monuments: readonly MonumentPoint[] = []
+  monuments: readonly MonumentPoint[] = [],
+  secretCave: { x: number; y: number } | null = null,
+  guidingBird: { x: number; y: number } | null = null
 ): MinimapSnapshot {
   const centerTileX = Math.floor(playerX);
   const centerTileY = Math.floor(playerY);
@@ -177,6 +181,22 @@ export function sampleMinimapSnapshot(
     const dy = m.y + 0.5 - playerY;
     if (Math.abs(dx) <= MINIMAP_RADIUS + 0.5 && Math.abs(dy) <= MINIMAP_RADIUS + 0.5) {
       blips.push({ dx, dy, kind: 'monument' });
+    }
+  }
+
+  if (secretCave) {
+    const dx = secretCave.x + 0.5 - playerX;
+    const dy = secretCave.y + 0.5 - playerY;
+    if (Math.abs(dx) <= MINIMAP_RADIUS + 0.5 && Math.abs(dy) <= MINIMAP_RADIUS + 0.5) {
+      blips.push({ dx, dy, kind: 'secret-cave' });
+    }
+  }
+
+  if (guidingBird) {
+    const dx = guidingBird.x - playerX;
+    const dy = guidingBird.y - playerY;
+    if (Math.abs(dx) <= MINIMAP_RADIUS + 0.5 && Math.abs(dy) <= MINIMAP_RADIUS + 0.5) {
+      blips.push({ dx, dy, kind: 'bird-guide' });
     }
   }
 

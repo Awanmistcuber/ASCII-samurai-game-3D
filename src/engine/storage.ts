@@ -6,9 +6,9 @@ import {
   mergeCompendiumProgress,
 } from './compendium';
 import {
+  ALL_REALM_IDS,
   HIDDEN_QUESTS,
   HiddenQuestId,
-  REALM_ORDER,
   RealmId,
   SWORD_ORDER,
   SwordId,
@@ -86,7 +86,7 @@ export function validateSaveData(raw: unknown): SaveGameData | null {
       exploredChunks: Array.isArray(world.exploredChunks)
         ? world.exploredChunks.map(Number).filter(Number.isFinite)
         : [],
-      realmId: REALM_ORDER.includes(String(world.realmId) as RealmId)
+      realmId: ALL_REALM_IDS.includes(String(world.realmId) as RealmId)
         ? (world.realmId as RealmId)
         : 'sakura-edo',
       weather: ['clear', 'rain', 'snow', 'fog'].includes(String(world.weather))
@@ -99,6 +99,11 @@ export function validateSaveData(raw: unknown): SaveGameData | null {
         typeof world.snowBuildup === 'number' && Number.isFinite(world.snowBuildup)
           ? Math.max(0, Math.min(1, world.snowBuildup))
           : 0,
+      birdFollowSec:
+        typeof world.birdFollowSec === 'number' && Number.isFinite(world.birdFollowSec)
+          ? Math.max(0, world.birdFollowSec)
+          : 0,
+      secretCaveUnlocked: Boolean(world.secretCaveUnlocked),
     },
     armory: (() => {
       const a = obj.armory as Record<string, unknown> | undefined;
@@ -128,13 +133,13 @@ export function validateSaveData(raw: unknown): SaveGameData | null {
       const c = obj.campaign as Record<string, unknown> | undefined;
       if (!c || typeof c !== 'object') return undefined;
       const unlockedRealms: RealmId[] = Array.isArray(c.unlockedRealms)
-        ? c.unlockedRealms.filter((r): r is RealmId => REALM_ORDER.includes(String(r) as RealmId))
+        ? c.unlockedRealms.filter((r): r is RealmId => ALL_REALM_IDS.includes(String(r) as RealmId))
         : ['sakura-edo', 'himavat-peaks', 'red-canyon'];
       if (!unlockedRealms.includes('sakura-edo')) unlockedRealms.unshift('sakura-edo');
       if (!unlockedRealms.includes('himavat-peaks')) unlockedRealms.push('himavat-peaks');
       if (!unlockedRealms.includes('red-canyon')) unlockedRealms.push('red-canyon');
       const completedRealms: RealmId[] = Array.isArray(c.completedRealms)
-        ? c.completedRealms.filter((r): r is RealmId => REALM_ORDER.includes(String(r) as RealmId))
+        ? c.completedRealms.filter((r): r is RealmId => ALL_REALM_IDS.includes(String(r) as RealmId))
         : [];
       const rawStats = (c.realmStats && typeof c.realmStats === 'object'
         ? c.realmStats
@@ -142,7 +147,7 @@ export function validateSaveData(raw: unknown): SaveGameData | null {
       const realmStats: Partial<
         Record<RealmId, { shrinesPurified: number; kills: number; questClaimed: boolean }>
       > = {};
-      for (const rId of REALM_ORDER) {
+      for (const rId of ALL_REALM_IDS) {
         const entry = rawStats[rId] as Record<string, unknown> | undefined;
         if (entry && typeof entry === 'object') {
           realmStats[rId] = {

@@ -134,23 +134,26 @@ export const CompassBar: React.FC<CompassBarProps> = ({
             );
           })}
 
-          {/* Shrine markers along the horizon */}
-          {onTapeShrines.map((marker) => (
-            <div
-              key={marker.id}
-              className="absolute bottom-[2px] -translate-x-1/2 flex items-center gap-0.5 font-terminal text-[9px] font-bold leading-none px-1"
-              style={{
-                left: `${marker.pct.toFixed(2)}%`,
-                color: marker.attuned ? '#5eead4' : '#fda4af',
-                backgroundColor: 'rgba(13, 11, 15, 0.88)',
-              }}
-            >
-              <span style={{ color: marker.attuned ? '#5eead4' : '#f43f5e' }}>
-                {marker.attuned ? 'T' : '!'}
-              </span>
-              <span className="tabular-nums text-[8px] opacity-85">{marker.dist}m</span>
-            </div>
-          ))}
+          {/* Shrine & Secret Cave markers along the horizon */}
+          {onTapeShrines.map((marker) => {
+            const isCave = marker.id === 999;
+            return (
+              <div
+                key={marker.id}
+                className="absolute bottom-[2px] -translate-x-1/2 flex items-center gap-0.5 font-terminal text-[9px] font-bold leading-none px-1"
+                style={{
+                  left: `${marker.pct.toFixed(2)}%`,
+                  color: isCave ? '#6ee7b7' : marker.attuned ? '#5eead4' : '#fda4af',
+                  backgroundColor: isCave ? 'rgba(6, 46, 32, 0.92)' : 'rgba(13, 11, 15, 0.88)',
+                }}
+              >
+                <span style={{ color: isCave ? '#34d399' : marker.attuned ? '#5eead4' : '#f43f5e' }}>
+                  {isCave ? 'C' : marker.attuned ? 'T' : '!'}
+                </span>
+                <span className="tabular-nums text-[8px] opacity-85">{marker.dist}m</span>
+              </div>
+            );
+          })}
         </div>
 
         {/* Off-screen unattuned shrine directional edge hints in dedicated side gutters */}

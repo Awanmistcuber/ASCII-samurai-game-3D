@@ -141,7 +141,9 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 }) => {
   const isNewBest = outcome.score > 0 && outcome.score >= outcome.bestScore;
   const defeatCause = outcome.defeatCause;
-  const isCanyonOutcome = outcome.realmName.toLowerCase().includes('canyon');
+  const isCanyonOutcome =
+    outcome.realmName.toLowerCase().includes('canyon') ||
+    outcome.realmName.toLowerCase().includes('sanctuary');
   const causeCategory =
     defeatCause?.kind === 'enemy'
       ? 'DEFEATED BY · FOE'

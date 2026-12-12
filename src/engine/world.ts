@@ -20,6 +20,7 @@ import {
   BiomeId,
   ChestPoint,
   LightSource,
+  SecretCavePoint,
   ShrinePoint,
   TileType,
 } from './types';
@@ -520,6 +521,8 @@ export function isTileWalkable(tile: TileType): boolean {
     case TileType.RedRockSlope:
     case TileType.CanyonCheckpoint:
     case TileType.DesertFlora:
+    case TileType.WildflowerMeadow:
+    case TileType.SecretCave:
       return true;
     default:
       return false;
@@ -546,6 +549,8 @@ export function isTileOpaque(tile: TileType): boolean {
     case TileType.Waterfall:
     case TileType.RedHoodoo:
     case TileType.SaguaroCactus:
+    case TileType.EmeraldCanopyTree:
+    case TileType.GiantWaterfall:
       return true;
     default:
       return false;
@@ -574,12 +579,14 @@ export class ProceduralWorld {
   public readonly monuments: MonumentPoint[];
   public readonly canyonValleys: readonly ClimbableValleySpec[];
   public readonly canyonBridges: readonly CanyonBridgeSpec[];
+  public readonly secretCave: SecretCavePoint | null;
   public readonly exploredChunks: Set<number> = new Set();
 
   private readonly chunkCache: Map<number, WorldChunk> = new Map();
   private accessTick = 0;
   private readonly isAlpine: boolean;
   private readonly isCanyon: boolean;
+  private readonly isSanctuary: boolean;
   private readonly roadSegments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
   private readonly shrineLookup: Map<number, ShrinePoint> = new Map();
   private readonly chestLookup: Map<number, ChestPoint> = new Map();
@@ -592,11 +599,14 @@ export class ProceduralWorld {
     const theme = REALMS[realmId].visualTheme;
     this.isAlpine = theme === 'alpine';
     this.isCanyon = theme === 'canyon';
+    this.isSanctuary = theme === 'sanctuary';
     this.seed = ((seed >>> 0) + REALMS[realmId].seedOffset) >>> 0;
     this.spawnX = Math.floor(WORLD_WIDTH * 0.5);
     this.spawnY = Math.floor(WORLD_HEIGHT * 0.5);
-    this.canyonValleys = this.isCanyon ? generateRedCanyonValleys(this.seed) : [];
-    this.canyonBridges = this.isCanyon ? this.generateCanyonBridges() : [];
+    const usesValleyHeightfield = this.isCanyon || this.isSanctuary;
+    this.canyonValleys = usesValleyHeightfield ? generateRedCanyonValleys(this.seed) : [];
+    this.canyonBridges = usesValleyHeightfield ? this.generateCanyonBridges() : [];
+    this.secretCave = this.isCanyon ? this.placeCanyonSecretCave() : null;
 
     this.shrines = this.generateShrineLocations();
     this.chests = this.generateChestLocations();
@@ -610,7 +620,7 @@ export class ProceduralWorld {
       WORLD_HEIGHT
     );
 
-    const skipRoads = this.isAlpine || this.isCanyon;
+    const skipRoads = this.isAlpine || this.isCanyon || this.isSanctuary;
     for (const shrine of this.shrines) {
       this.shrineLookup.set(shrine.y * WORLD_WIDTH + shrine.x, shrine);
       if (!skipRoads) {
@@ -646,6 +656,43 @@ export class ProceduralWorld {
     this.ensureChunksAround(this.spawnX, this.spawnY, skipRoads ? 1 : 2);
   }
 
+  private placeCanyonSecretCave(): SecretCavePoint {
+    // Place the hidden cliffside cave on a guaranteed flat, reachable rim east of the Grand Crimson Bridge
+    const candidates: Array<[number, number]> = [
+      [166, 118],
+      [164, 126],
+      [168, 134],
+      [114, 112],
+      [112, 142],
+    ];
+    for (const [cx, cy] of candidates) {
+      let clear = true;
+      for (let dy = -2; dy <= 2 && clear; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          if (this.isCanyonGorgeChannel(cx + dx, cy + dy) || this.isCanyonBridgeAt(cx + dx, cy + dy)) {
+            clear = false;
+            break;
+          }
+        }
+      }
+      const v = this.sampleClosestCanyonValley(cx, cy);
+      if (clear && (!v || v.normDist > 1.15)) {
+        return {
+          x: cx,
+          y: cy,
+          name: 'Secret Moss Cave · Emerald Blossom Sanctuary',
+          targetRealm: 'emerald-sanctuary',
+        };
+      }
+    }
+    return {
+      x: this.spawnX + 8,
+      y: this.spawnY - 7,
+      name: 'Secret Moss Cave · Emerald Blossom Sanctuary',
+      targetRealm: 'emerald-sanctuary',
+    };
+  }
+
   private generatePortalLocations(): PortalPoint[] {
     if (this.isCanyon) {
       // Single quiet return portal behind the spawn overlook so it doesn't clutter the canyon
@@ -657,6 +704,20 @@ export class ProceduralWorld {
           x: this.spawnX - 5,
           y: this.spawnY,
           targetRealm: 'sakura-edo',
+          colorRgb: def.portalColorRgb,
+        },
+      ];
+    }
+    if (this.isSanctuary) {
+      // Quiet flower-draped cave return portal back to Red Canyon Abyss
+      const def = REALMS['red-canyon'];
+      return [
+        {
+          id: 'portal-sanctuary-to-red-canyon',
+          name: `Cave Return · ${def.name}`,
+          x: this.spawnX - 5,
+          y: this.spawnY,
+          targetRealm: 'red-canyon',
           colorRgb: def.portalColorRgb,
         },
       ];
@@ -748,6 +809,29 @@ export class ProceduralWorld {
       ];
     }
 
+    if (this.isSanctuary) {
+      const pickS = (id: string, fallbackX: number, fallbackY: number) => {
+        const v = this.canyonValleys.find((val) => val.id === id);
+        return v ? { x: v.cx, y: v.cy, jumps: v.jumps } : { x: fallbackX, y: fallbackY, jumps: 15 };
+      };
+      const v1 = pickS('valley-bryce-hook', 102, 126);
+      const v2 = pickS('valley-scarlet-crescent', 79, 114);
+      const v3 = pickS('valley-abyssal-30', 184, 56);
+      const v4 = pickS('valley-hoodoo-spiral', 184, 126);
+      const mainBridge = this.canyonBridges[0];
+      const bridgeEastX = mainBridge && mainBridge.orientation === 'ew' ? Math.round(mainBridge.end) + 2 : this.spawnX + 26;
+      const bridgeEastY = mainBridge && mainBridge.orientation === 'ew' ? Math.round(mainBridge.centerY) : this.spawnY;
+
+      return [
+        { id: 0, name: 'Blossom Rim Overlook', biome: 0, x: this.spawnX + 4, y: this.spawnY, attuned: false },
+        { id: 1, name: 'Ten-Storey Falls Bridgehead', biome: 2, x: bridgeEastX, y: bridgeEastY, attuned: false },
+        { id: 2, name: `Hibiscus Terrace Valley (${v1.jumps} Jumps)`, biome: 1, x: v1.x, y: v1.y, attuned: false },
+        { id: 3, name: `Lotus Mist Hollow (${v2.jumps} Jumps)`, biome: 3, x: v2.x, y: v2.y, attuned: false },
+        { id: 4, name: `Songbird Orchid Amphitheater (${v3.jumps} Jumps)`, biome: 4, x: v3.x, y: v3.y, attuned: false },
+        { id: 5, name: `Emerald Cascade Spiral (${v4.jumps} Jumps)`, biome: 2, x: v4.x, y: v4.y, attuned: false },
+      ];
+    }
+
     // Place 5 shrines in balanced cardinal/biome quadrants around the 256x256 world:
     // 1st shrine is close enough (~22 tiles east-northeast) for early discovery,
     // remaining 4 span the vast outer biomes.
@@ -779,7 +863,7 @@ export class ProceduralWorld {
   }
 
   private generateChestLocations(): ChestPoint[] {
-    if (this.isCanyon) return [];
+    if (this.isCanyon || this.isSanctuary) return [];
     const chests: ChestPoint[] = [];
     for (let i = 0; i < 24; i++) {
       const angle = (i / 24) * Math.PI * 2 + hash2D(i, 71, this.seed) * 0.25;
@@ -859,15 +943,23 @@ export class ProceduralWorld {
   }
 
   public isHeightfieldRealm(): boolean {
-    return this.isAlpine || this.isCanyon;
+    return this.isAlpine || this.isCanyon || this.isSanctuary;
+  }
+
+  public isSanctuaryRealm(): boolean {
+    return this.isSanctuary;
+  }
+
+  public isValleyHeightfieldRealm(): boolean {
+    return this.isCanyon || this.isSanctuary;
   }
 
   /**
-   * Unified O(1) terrain elevation getter for both Alpine Peaks and Red Canyon Abyss.
+   * Unified O(1) terrain elevation getter for Alpine Peaks, Red Canyon Abyss, and Emerald Sanctuary.
    * Returns 0 for flat realms.
    */
   public getTerrainElevation(wx: number, wy: number): number {
-    if (!this.isAlpine && !this.isCanyon) return 0;
+    if (!this.isAlpine && !this.isCanyon && !this.isSanctuary) return 0;
     const ix = Math.floor(wx);
     const iy = Math.floor(wy);
     if (ix >= 0 && iy >= 0 && ix < WORLD_WIDTH && iy < WORLD_HEIGHT) {
@@ -885,9 +977,9 @@ export class ProceduralWorld {
    * O(1) non-loading terrain elevation lookup for fast 3D streaming rays.
    */
   public getTerrainElevationIfLoaded(ix: number, iy: number): number | null {
-    if (!this.isAlpine && !this.isCanyon) return 0;
+    if (!this.isAlpine && !this.isCanyon && !this.isSanctuary) return 0;
     if (ix < 0 || iy < 0 || ix >= WORLD_WIDTH || iy >= WORLD_HEIGHT) {
-      return this.isCanyon ? CANYON_RIM_Z : 3.72;
+      return this.isCanyon || this.isSanctuary ? CANYON_RIM_Z : 3.72;
     }
     const chunk = this.chunkCache.get(getChunkKey(ix >> 4, iy >> 4));
     if (!chunk || chunk.elevations.length === 0) return null;
@@ -974,7 +1066,7 @@ export class ProceduralWorld {
    * (ignoring bridges that span safely overhead).
    */
   public isCanyonGorgeChannel(ix: number, iy: number): boolean {
-    if (!this.isCanyon) return false;
+    if (!this.isCanyon && !this.isSanctuary) return false;
 
     // Never cut lethal abyss into the immediate spawn overlook pad
     if (Math.hypot(ix - this.spawnX, iy - this.spawnY) <= 8.5) return false;
@@ -1123,7 +1215,7 @@ export class ProceduralWorld {
    * Returns the luxury CanyonBridgeSpec covering tile (ix, iy), if any.
    */
   public getCanyonBridgeAt(ix: number, iy: number): CanyonBridgeSpec | null {
-    if (!this.isCanyon) return null;
+    if (!this.isCanyon && !this.isSanctuary) return null;
     for (let i = 0; i < this.canyonBridges.length; i++) {
       const b = this.canyonBridges[i];
       if (b.orientation === 'ew') {
@@ -1140,7 +1232,7 @@ export class ProceduralWorld {
   }
 
   /**
-   * Returns true if (ix, iy) is a Crimson Suspension Bridge spanning over a deep lethal canyon gorge.
+   * Returns true if (ix, iy) is a Crimson Suspension Bridge spanning over a deep canyon/sanctuary gorge.
    */
   public isCanyonBridgeAt(ix: number, iy: number): boolean {
     return this.getCanyonBridgeAt(ix, iy) !== null;
@@ -1154,11 +1246,25 @@ export class ProceduralWorld {
   }
 
   /**
-   * Computes rainwater pool surface altitude in Red Canyon valley gaps & basins when it rains.
-   * Gradually fills explorable valley basins up to HALF their depth (~50%, NEVER up to the brim!)
-   * as rainFill grows smoothly from 0 -> 1, and swells the deep gorge river below.
+   * Computes rainwater pool surface altitude in Red Canyon valley gaps & basins when it rains,
+   * OR crystal turquoise perennial water pools inside Emerald Blossom Sanctuary valleys!
    */
   public getCanyonRainWaterLevel(ix: number, iy: number, rainFill: number): number | null {
+    if (this.isSanctuary) {
+      if (this.isCanyonBridgeAt(ix, iy)) return null;
+      if (this.isCanyonGorgeChannel(ix, iy)) {
+        // Deep emerald gorge river fed by colossal 10-storey waterfalls!
+        return CANYON_ABYSS_Z + 3.8 + Math.max(0, Math.min(1, rainFill)) * 1.4;
+      }
+      const closestV = this.sampleClosestCanyonValley(ix, iy);
+      if (!closestV || closestV.normDist > 0.78) return null;
+      const v = closestV.valley;
+      const poolDepth = 1.65 + Math.max(0, Math.min(1, rainFill)) * 1.8;
+      const waterZ = Math.min(CANYON_RIM_Z - 2.4, v.floorZ + poolDepth);
+      const groundZ = this.getTerrainElevationIfLoaded(ix, iy) ?? this.computeCanyonElevationRaw(ix, iy);
+      return waterZ > groundZ + 0.04 ? waterZ : null;
+    }
+
     if (!this.isCanyon || rainFill <= 0.015) return null;
     const fill = Math.max(0, Math.min(1, rainFill));
 
@@ -1181,6 +1287,42 @@ export class ProceduralWorld {
     const waterZ = Math.min(CANYON_RIM_Z - 1.8, v.floorZ + maxWaterRise * fill);
     const groundZ = this.getTerrainElevationIfLoaded(ix, iy) ?? this.computeCanyonElevationRaw(ix, iy);
     return waterZ > groundZ + 0.04 ? waterZ : null;
+  }
+
+  /**
+   * Returns true if (ix, iy) is a rim-edge tile in Emerald Blossom Sanctuary where a colossal
+   * 10-storey waterfall cascades down into a deep gorge or plunge basin.
+   */
+  public isSanctuaryGiantWaterfallAt(ix: number, iy: number): boolean {
+    if (!this.isSanctuary) return false;
+    if (this.isCanyonBridgeAt(ix, iy) || this.isCanyonGorgeChannel(ix, iy)) return false;
+    // Keep immediate spawn tiles and bridge approaches unobstructed
+    if (Math.hypot(ix - this.spawnX, iy - this.spawnY) <= 5.5) return false;
+    if (
+      this.isCanyonBridgeAt(ix - 2, iy) ||
+      this.isCanyonBridgeAt(ix + 2, iy) ||
+      this.isCanyonBridgeAt(ix, iy - 2) ||
+      this.isCanyonBridgeAt(ix, iy + 2)
+    ) {
+      return false;
+    }
+    // Check if directly bordering a sheer 10-storey deep gorge drop
+    const bordersGorge =
+      this.isCanyonGorgeChannel(ix + 1, iy) ||
+      this.isCanyonGorgeChannel(ix - 1, iy) ||
+      this.isCanyonGorgeChannel(ix, iy + 1) ||
+      this.isCanyonGorgeChannel(ix, iy - 1);
+    if (!bordersGorge) return false;
+
+    // Guaranteed dramatic twin 10-storey showcase waterfalls flanking the spawn gorge vista!
+    const sdy = iy - this.spawnY;
+    const sdx = ix - this.spawnX;
+    if (sdx >= 6 && sdx <= 26 && ((sdy >= -10 && sdy <= -5) || (sdy >= 5 && sdy <= 10))) {
+      return true;
+    }
+    // Recurring 10-storey waterfall curtains along all deep emerald gorges across the map
+    const band = Math.sin(ix * 0.17 + iy * 0.13 + (this.seed % 31) * 0.1);
+    return band > 0.62;
   }
 
   /**
@@ -1337,10 +1479,12 @@ export class ProceduralWorld {
     const isIndiaRealm = theme === 'india-temple' || theme === 'india-divine';
     const isAlpineRealm = this.isAlpine;
     const isCanyonRealm = this.isCanyon;
+    const isSanctuaryRealm = this.isSanctuary;
+    const isValleyRealm = isCanyonRealm || isSanctuaryRealm;
     const elevations =
-      isAlpineRealm || isCanyonRealm ? new Float32Array(CHUNK_SIZE * CHUNK_SIZE) : EMPTY_ELEVATIONS;
+      isAlpineRealm || isValleyRealm ? new Float32Array(CHUNK_SIZE * CHUNK_SIZE) : EMPTY_ELEVATIONS;
 
-    if (isCanyonRealm) {
+    if (isValleyRealm) {
       for (let ly = 0; ly < CHUNK_SIZE; ly++) {
         const wyC = baseY + ly;
         const rowOff = ly * CHUNK_SIZE;
@@ -1465,8 +1609,27 @@ export class ProceduralWorld {
         }
 
         // Red Canyon Abyss: deep curved lethal gorges, 3-4 luxury crimson suspension bridges,
-        // 13 clustered curved climbable valleys (10..30 jumps), Saguaro cacti, desert flora & checkpoints!
+        // 13 clustered curved climbable valleys (10..30 jumps), Saguaro cacti, desert flora, checkpoints & Secret Cave!
         if (isCanyonRealm) {
+          if (this.secretCave && wx === this.secretCave.x && wy === this.secretCave.y) {
+            tiles[idx] = TileType.SecretCave;
+            lights.push({
+              x: wx + 0.5,
+              y: wy + 0.5,
+              radius: 13.5,
+              r: 108,
+              g: 244,
+              b: 184,
+              intensity: 1.35,
+              flicker: 0.14,
+            });
+            continue;
+          }
+          if (this.secretCave && Math.hypot(wx - this.secretCave.x, wy - this.secretCave.y) <= 2.6) {
+            tiles[idx] = TileType.RedRockSlope;
+            continue;
+          }
+
           const checkpoint = this.shrineLookup.get(wy * WORLD_WIDTH + wx);
           if (checkpoint) {
             tiles[idx] = TileType.CanyonCheckpoint;
@@ -1571,6 +1734,125 @@ export class ProceduralWorld {
             tiles[idx] = TileType.DesertFlora;
           } else {
             tiles[idx] = TileType.RedRockSlope;
+          }
+          continue;
+        }
+
+        // Secret Hidden Map: Emerald Blossom Sanctuary — deep Red-Canyon-scale valleys draped in
+        // lush emerald grass, 5 vibrant wildflower species, emerald canopy trees, turquoise rivers,
+        // and colossal 10-storey waterfalls cascading down sheer mossy cliffs!
+        if (isSanctuaryRealm) {
+          const checkpoint = this.shrineLookup.get(wy * WORLD_WIDTH + wx);
+          if (checkpoint) {
+            tiles[idx] = TileType.CanyonCheckpoint;
+            lights.push({
+              x: wx + 0.5,
+              y: wy + 0.5,
+              radius: 12.5,
+              r: checkpoint.attuned ? 110 : 125,
+              g: checkpoint.attuned ? 245 : 235,
+              b: checkpoint.attuned ? 210 : 165,
+              intensity: 1.2,
+              flicker: 0.1,
+            });
+            continue;
+          }
+          const bridgeHere = this.getCanyonBridgeAt(wx, wy);
+          if (bridgeHere) {
+            tiles[idx] = TileType.Bridge;
+            if (
+              (Math.abs(wx + 0.5 - bridgeHere.towerA.x) < 0.75 && Math.abs(wy + 0.5 - bridgeHere.towerA.y) < 0.75) ||
+              (Math.abs(wx + 0.5 - bridgeHere.towerB.x) < 0.75 && Math.abs(wy + 0.5 - bridgeHere.towerB.y) < 0.75)
+            ) {
+              lights.push({
+                x: wx + 0.5,
+                y: wy + 0.5,
+                radius: 13.5,
+                r: 145,
+                g: 255,
+                b: 205,
+                intensity: 1.25,
+                flicker: 0.08,
+              });
+            }
+            continue;
+          }
+          if (this.isCanyonGorgeChannel(wx, wy)) {
+            // Deep turquoise river gorges fed by 10-storey waterfalls!
+            tiles[idx] = TileType.Water;
+            continue;
+          }
+          if (this.isSanctuaryGiantWaterfallAt(wx, wy)) {
+            tiles[idx] = TileType.GiantWaterfall;
+            lights.push({
+              x: wx + 0.5,
+              y: wy + 0.5,
+              radius: 13.0,
+              r: 150,
+              g: 245,
+              b: 255,
+              intensity: 1.15,
+              flicker: 0.14,
+            });
+            continue;
+          }
+
+          // Spawn blossom overlook meadow: rich flowers, emerald canopy trees, crystal spring pool!
+          const sdxS = wx - this.spawnX;
+          const sdyS = wy - this.spawnY;
+          if (
+            (sdxS === 4 && (sdyS === -4 || sdyS === 4)) ||
+            (sdxS === -4 && (sdyS === -4 || sdyS === 4)) ||
+            (sdxS === 1 && sdyS === -6) ||
+            (sdxS === -2 && sdyS === 6)
+          ) {
+            tiles[idx] = TileType.EmeraldCanopyTree;
+            continue;
+          }
+          if (Math.hypot(sdxS, sdyS) <= 8) {
+            const flowerRoll = hash2D(wx, wy, this.seed + 503);
+            if (Math.hypot(sdxS, sdyS) > 1.8 && flowerRoll > 0.36) {
+              tiles[idx] = TileType.WildflowerMeadow;
+            } else {
+              tiles[idx] = TileType.Grass;
+            }
+            continue;
+          }
+
+          // Deep curved explorable valleys (10..30 jumps) carpeted in flowers, lush grass & crystal valley pools!
+          const closestValley = this.sampleClosestCanyonValley(wx, wy);
+          if (closestValley && closestValley.normDist <= 1.06) {
+            const vRoll = hash2D(wx, wy, this.seed + 971);
+            if (closestValley.normDist <= 0.24) {
+              tiles[idx] = TileType.Water;
+            } else if (vRoll > 0.42) {
+              tiles[idx] = TileType.WildflowerMeadow;
+            } else if (vRoll < 0.16) {
+              tiles[idx] = TileType.TallGrass;
+            } else {
+              tiles[idx] = TileType.Grass;
+            }
+            continue;
+          }
+
+          // Lush emerald blossom plateau: meadows of 5 wildflower species, flowering canopy trees & streams
+          const groveNoise = fbm2D(wx * 0.085, wy * 0.085, this.seed + 617, 2);
+          const meadowNoise = fbm2D(wx * 0.12, wy * 0.12, this.seed + 919, 2);
+          const rollS = hash2D(wx, wy, this.seed + 331);
+          const nearBridge =
+            this.isCanyonBridgeAt(wx - 2, wy) ||
+            this.isCanyonBridgeAt(wx + 2, wy) ||
+            this.isCanyonBridgeAt(wx, wy - 2) ||
+            this.isCanyonBridgeAt(wx, wy + 2);
+
+          if (!nearBridge && groveNoise > 0.62 && rollS > 0.78) {
+            tiles[idx] = TileType.EmeraldCanopyTree;
+          } else if (meadowNoise > 0.34 && rollS > 0.32) {
+            tiles[idx] = TileType.WildflowerMeadow;
+          } else if (rollS < 0.18) {
+            tiles[idx] = TileType.TallGrass;
+          } else {
+            tiles[idx] = TileType.Grass;
           }
           continue;
         }
@@ -2332,6 +2614,24 @@ export class ProceduralWorld {
                   : elev < CANYON_RIM_Z - 0.3
                     ? AtlasTerrain.CrimsonGround
                     : AtlasTerrain.StoneRoad;
+            }
+            continue;
+          }
+          if (visualTheme === 'sanctuary') {
+            if (this.isCanyonBridgeAt(wx, wy)) {
+              terrain[rowOff + col] = AtlasTerrain.Bridge;
+            } else if (this.isCanyonGorgeChannel(wx, wy)) {
+              terrain[rowOff + col] = AtlasTerrain.Water; // Crystal turquoise sanctuary river
+            } else {
+              const elev = this.getTerrainElevation(wx, wy);
+              const detail = hash2D(col, row, this.seed + 701);
+              if (elev < CANYON_RIM_Z - 4.0) {
+                terrain[rowOff + col] = detail > 0.65 ? AtlasTerrain.Water : AtlasTerrain.RiverGrass;
+              } else if (elev < CANYON_RIM_Z - 0.3) {
+                terrain[rowOff + col] = detail > 0.72 ? AtlasTerrain.SakuraGrove : AtlasTerrain.BambooGrass;
+              } else {
+                terrain[rowOff + col] = detail > 0.78 ? AtlasTerrain.BambooGrove : AtlasTerrain.SakuraGrass;
+              }
             }
             continue;
           }

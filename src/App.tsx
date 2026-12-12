@@ -112,6 +112,11 @@ const INITIAL_HUD: HudSnapshot = {
   submerged: false,
   cactusSpikeFlash: 0,
   canyonRainFill: 0,
+  birdFollowSec: 0,
+  birdFollowTargetSec: 135,
+  birdFollowingActive: false,
+  secretCaveUnlocked: false,
+  secretRealmUnlocked: false,
 };
 
 export default function App() {
@@ -556,6 +561,11 @@ export default function App() {
           shieldUnlocked={hud.shieldUnlocked}
           shieldActive={hud.shieldActive}
           completedQuests={hud.completedQuests}
+          birdFollowSec={hud.birdFollowSec ?? 0}
+          birdFollowTargetSec={hud.birdFollowTargetSec ?? 135}
+          birdFollowingActive={Boolean(hud.birdFollowingActive)}
+          secretCaveUnlocked={Boolean(hud.secretCaveUnlocked)}
+          secretRealmUnlocked={Boolean(hud.secretRealmUnlocked)}
           onSelectSword={handleSelectSword}
           onToggleShield={handleToggleShield}
           onWarpRealm={handleWarpRealm}

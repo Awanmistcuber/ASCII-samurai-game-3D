@@ -32,28 +32,31 @@ export function sampleThemedWallTexture(
 ): WallTexelSample {
   const shade = side === 1 ? 0.78 : 1.0;
 
-  // Animated Cascading Alpine Waterfall Wall (streaming cyan-white sheets + foam crest + churning plunge mist!)
-  if (tile === TileType.Waterfall) {
-    const flowV = (v * 3.8 - tSec * 2.6 + Math.sin(u * 14) * 0.25) % 1;
+  // Animated Cascading Waterfall Wall (Alpine & Colossal 10-Storey Sanctuary GiantWaterfall!)
+  if (tile === TileType.Waterfall || tile === TileType.GiantWaterfall) {
+    const isGiant = tile === TileType.GiantWaterfall;
+    const freqV = isGiant ? 8.5 : 3.8;
+    const speed = isGiant ? 4.2 : 2.6;
+    const flowV = (v * freqV - tSec * speed + Math.sin(u * 14) * 0.25) % 1;
     const fWrap = flowV < 0 ? flowV + 1 : flowV;
-    const streamRibbon = Math.sin(u * 26 + Math.sin(v * 8 - tSec * 4.5) * 0.9);
-    const isTopCrest = v < 0.12 + Math.sin(u * 18 + tSec * 3.2) * 0.03;
-    const isPlungeMist = v > 0.80 + Math.sin(u * 22 - tSec * 5.2) * 0.04;
+    const streamRibbon = Math.sin(u * (isGiant ? 34 : 26) + Math.sin(v * (isGiant ? 14 : 8) - tSec * 4.5) * 0.9);
+    const isTopCrest = v < (isGiant ? 0.08 : 0.12) + Math.sin(u * 18 + tSec * 3.2) * 0.025;
+    const isPlungeMist = v > (isGiant ? 0.84 : 0.80) + Math.sin(u * 22 - tSec * 5.2) * 0.035;
     if (isTopCrest || isPlungeMist) {
       const foam = ((Math.floor(u * 20 + tSec * 9) + Math.floor(v * 18)) % 3) === 0;
       return {
         ch: isPlungeMist ? (foam ? 42 : 126) : foam ? 126 : 61, // '*' '~' '='
-        r: (foam ? 252 : 216) * shade,
-        g: (foam ? 255 : 244) * shade,
+        r: (foam ? 252 : isGiant ? 210 : 216) * shade,
+        g: (foam ? 255 : isGiant ? 252 : 244) * shade,
         b: 255 * shade,
-        bgR: (isPlungeMist ? 116 : 86) * shade,
-        bgG: (isPlungeMist ? 196 : 174) * shade,
-        bgB: (isPlungeMist ? 236 : 222) * shade,
+        bgR: (isPlungeMist ? (isGiant ? 124 : 116) : 86) * shade,
+        bgG: (isPlungeMist ? (isGiant ? 224 : 196) : isGiant ? 204 : 174) * shade,
+        bgB: (isPlungeMist ? 242 : 228) * shade,
         bold: 1,
       };
     }
-    const brightStreak = streamRibbon > 0.35 || fWrap < 0.24;
-    const rockPeek = streamRibbon < -0.78 && fWrap > 0.55;
+    const brightStreak = streamRibbon > 0.28 || fWrap < 0.26;
+    const rockPeek = !isGiant && streamRibbon < -0.78 && fWrap > 0.55;
     if (rockPeek) {
       return {
         ch: 35,
@@ -68,12 +71,12 @@ export function sampleThemedWallTexture(
     }
     return {
       ch: brightStreak ? (fWrap < 0.14 ? 33 : 124) : 58, // '!' '|' ':'
-      r: (brightStreak ? 228 : 118) * shade,
-      g: (brightStreak ? 248 : 214) * shade,
-      b: (brightStreak ? 255 : 248) * shade,
-      bgR: (brightStreak ? 58 : 26) * shade,
-      bgG: (brightStreak ? 156 : 112) * shade,
-      bgB: (brightStreak ? 218 : 178) * shade,
+      r: (brightStreak ? 236 : isGiant ? 104 : 118) * shade,
+      g: (brightStreak ? 252 : isGiant ? 232 : 214) * shade,
+      b: (brightStreak ? 255 : 250) * shade,
+      bgR: (brightStreak ? 58 : isGiant ? 22 : 26) * shade,
+      bgG: (brightStreak ? (isGiant ? 186 : 156) : isGiant ? 142 : 112) * shade,
+      bgB: (brightStreak ? 228 : isGiant ? 196 : 178) * shade,
       bold: brightStreak ? 1 : 0,
     };
   }
@@ -575,6 +578,37 @@ export function sampleThemedWallTexture(
       bgG: gBand * 0.44 * shade,
       bgB: bBand * 0.46 * shade,
       bold: band === 2 || flute ? 1 : 0,
+    };
+  }
+  if (theme === 'sanctuary') {
+    // Lush emerald moss-draped limestone sanctuary cliffs with hanging floral vines!
+    const vine = Math.sin(u * 22.0 + Math.sin(v * 6.0) * 0.7) > 0.45 && v < 0.75;
+    const mossCap = v < 0.18 + Math.sin(u * 12) * 0.04;
+    if (mossCap || vine) {
+      return {
+        ch: vine ? 124 : 34, // '|' '"'
+        r: (mossCap ? 104 : 74) * shade,
+        g: (mossCap ? 216 : 196) * shade,
+        b: (mossCap ? 118 : 104) * shade,
+        bgR: 26 * shade,
+        bgG: 86 * shade,
+        bgB: 52 * shade,
+        bold: mossCap ? 1 : 0,
+      };
+    }
+    const band = Math.floor(v * 7.5) % 3;
+    const rB = band === 0 ? 116 : band === 1 ? 94 : 138;
+    const gB = band === 0 ? 156 : band === 1 ? 136 : 172;
+    const bB = band === 0 ? 124 : band === 1 ? 114 : 132;
+    return {
+      ch: strata > 0.2 ? 61 : 35,
+      r: rB * shade,
+      g: gB * shade,
+      b: bB * shade,
+      bgR: rB * 0.44 * shade,
+      bgG: gB * 0.48 * shade,
+      bgB: bB * 0.46 * shade,
+      bold: 0,
     };
   }
   if (theme === 'frost') {
