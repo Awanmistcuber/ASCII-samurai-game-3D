@@ -1,5 +1,5 @@
 import { WildlifeEntity, WildlifeKind } from './types';
-import { CANYON_RIM_Z } from './world';
+import { BirdWaypoint, CanyonBridgeSpec, CANYON_RIM_Z } from './world';
 
 export interface WildlifeSpec {
   kind: WildlifeKind;
@@ -119,15 +119,15 @@ export function createCanyonWildlife(
       baseAltitude: 0,
       state: 'pause',
     },
-    // Two colossal Canyon Condors soaring slowly — first one circles right near the spawn overlook so players can spot & follow it!
+    // Two colossal Canyon Condors — Lead Condor (#3) roams the full multi-bridge canyon tour starting right beside Rim Overlook!
     {
       id: 3,
       kind: 'giant-bird',
-      x: 138.0,
-      y: 120.0,
+      x: 132.5,
+      y: 127.0,
       orbitRadius: 17,
       orbitSpeed: 0.24,
-      baseAltitude: 5.2,
+      baseAltitude: 3.4,
       state: 'soar',
     },
     {
@@ -250,12 +250,15 @@ export interface BirdGuideOptions {
   secretCave: { x: number; y: number } | null;
   birdFollowProgress: number; // 0..1
   secretCaveUnlocked: boolean;
+  birdRoute?: readonly BirdWaypoint[];
+  mainBridge?: CanyonBridgeSpec | null;
 }
 
 /**
  * Advances passive canyon & sanctuary wildlife. They NEVER attack the player.
- * On Red Canyon, when the player stays near a Giant Canyon Condor, it enters Guiding Flight
- * and leads them gracefully across the rim toward the Secret Cave!
+ * On Red Canyon, the Giant Canyon Condor roams a full walkable rim-and-bridge route
+ * across the suspension bridges and paces itself for the player, swooping low over
+ * bridges before guiding them to the cliffside Secret Cave courtyard.
  * Returns the first newly discovered animal if the player spots one up close.
  */
 export function stepCanyonWildlife(
@@ -271,6 +274,8 @@ export function stepCanyonWildlife(
   const cave = guideOptions?.secretCave ?? null;
   const followProgress = Math.max(0, Math.min(1, guideOptions?.birdFollowProgress ?? 0));
   const caveUnlocked = Boolean(guideOptions?.secretCaveUnlocked);
+  const birdRoute = guideOptions?.birdRoute;
+  const mainBridge = guideOptions?.mainBridge ?? null;
 
   for (let i = 0; i < animals.length; i++) {
     const w = animals[i];
@@ -286,71 +291,136 @@ export function stepCanyonWildlife(
     if (w.kind === 'giant-bird') {
       w.wingPhase += dt * 3.4;
 
-      // Once Secret Cave is unlocked, the lead condor circles right over the Secret Cave entrance!
+      // Once Secret Cave is unlocked, the Lead Condor routes safely across the Grand Crimson Bridge
+      // (if still on the west rim) and then circles right in front of the cliffside Secret Cave courtyard!
       if (cave && caveUnlocked && w.id === 3) {
         w.state = 'guide';
-        w.angle += 0.52 * dt;
-        const targetX = cave.x + 0.5 + Math.cos(w.angle) * 6.5;
-        const targetY = cave.y + 0.5 + Math.sin(w.angle) * 6.5;
+        let targetX: number;
+        let targetY: number;
+        let targetZ = CANYON_RIM_Z + 2.9 + Math.sin(w.wingPhase * 0.8) * 0.45;
+        if (mainBridge && w.x < mainBridge.end + 1.0) {
+          // Cross cleanly down the bridge centerline so player can walk right beneath it
+          targetX = w.x < mainBridge.start - 1.5 ? mainBridge.start - 0.5 : mainBridge.end + 3.5;
+          targetY = mainBridge.centerY + 0.5;
+          targetZ = CANYON_RIM_Z + 2.4 + Math.sin(w.wingPhase * 0.8) * 0.3;
+        } else {
+          w.angle += 0.58 * dt;
+          targetX = cave.x + 0.5 + Math.cos(w.angle) * 3.6;
+          targetY = cave.y + 3.4 + Math.sin(w.angle) * 2.4;
+        }
         const dtx = targetX - w.x;
         const dty = targetY - w.y;
         const dLen = Math.hypot(dtx, dty);
-        const speed = Math.min(10.5, Math.max(3.2, dLen * 1.4));
+        // Wait gently if player lags behind on the final stretch
+        const maxSpd = distToPlayer > 18 ? 2.4 : 6.4;
+        const speed = Math.min(maxSpd, Math.max(2.0, dLen * 1.3));
         if (dLen > 0.1) {
           w.vx = (dtx / dLen) * speed;
           w.vy = (dty / dLen) * speed;
           w.x += w.vx * dt;
           w.y += w.vy * dt;
+          if (mainBridge && w.x < mainBridge.end + 1.0) {
+            w.angle = Math.atan2(w.vy, w.vx);
+          }
         }
-        w.z = CANYON_RIM_Z + 3.8 + Math.sin(w.wingPhase * 0.8) * 0.75;
+        w.z = targetZ;
         continue;
       }
 
-      // Guiding Flight: when player tracks a Giant Condor closely (within 28 tiles), it glides
-      // scenically around the canyon and sweeps progressively closer to the Secret Cave!
-      if (cave && distToPlayer <= 28.0) {
-        w.state = 'guide';
-        // Scenic rim waypoints leading from the Rim Overlook -> Grand Bridge -> Secret Cave
-        const waypoints: ReadonlyArray<[number, number]> = [
-          [136, 124],
-          [148, 128],
-          [160, 128],
-          [168, 134],
-          [164, 122],
-          [cave.x + 0.5, cave.y + 0.5],
-        ];
-        // As followProgress nears 1.0, bias directly toward the Secret Cave waypoint
-        const wpIdx =
-          followProgress >= 0.78
-            ? waypoints.length - 1
-            : (w.guideWaypointIndex ?? 0) % (waypoints.length - 1);
-        const [wx, wy] = waypoints[wpIdx];
-        const dWp = Math.hypot(wx - w.x, wy - w.y);
-        if (dWp < 5.5 && followProgress < 0.78) {
-          w.guideWaypointIndex = (wpIdx + 1) % (waypoints.length - 1);
+      // Structured Multi-Bridge Tour & Player-Paced Guiding Flight:
+      // Lead Condor (#3) always patrols the scenic walkable bridge tour; any condor within 30 tiles
+      // enters player-paced Guiding Flight across all bridges and trails before sweeping to the Secret Cave!
+      const effectiveRoute: readonly BirdWaypoint[] | null =
+        birdRoute && birdRoute.length > 0
+          ? birdRoute
+          : cave
+            ? [
+                { x: 132.5, y: 128.5, label: 'Rim Overlook' },
+                { x: 140.5, y: 128.5, overBridge: true, label: 'Grand Crimson Bridge' },
+                { x: 152.5, y: 128.5, label: 'Eastern Rim' },
+                { x: cave.x + 0.5, y: cave.y + 3.5, label: 'Secret Cave Courtyard' },
+              ]
+            : null;
+      const useRoute = Boolean(effectiveRoute && effectiveRoute.length > 0 && (w.id === 3 || distToPlayer <= 30.0));
+      if (useRoute && effectiveRoute && effectiveRoute.length > 0) {
+        const isActivelyGuiding = Boolean(cave && distToPlayer <= 30.0);
+        w.state = isActivelyGuiding ? 'guide' : 'soar';
+
+        // Initialize to nearest route waypoint so the bird never cuts awkwardly across a lethal chasm
+        if (w.guideWaypointIndex === undefined || w.guideWaypointIndex >= effectiveRoute.length) {
+          let bestIdx = 0;
+          let bestDist = Infinity;
+          for (let k = 0; k < effectiveRoute.length; k++) {
+            const dk = Math.hypot(effectiveRoute[k].x - w.x, effectiveRoute[k].y - w.y);
+            if (dk < bestDist) {
+              bestDist = dk;
+              bestIdx = k;
+            }
+          }
+          w.guideWaypointIndex = bestIdx;
         }
-        // Pace smoothly: if player is close (< 11 tiles) glide forward at 4.6 u/s; if farther, circle gently & wait!
-        if (distToPlayer > 15.5) {
-          w.angle += 0.65 * dt;
-          const holdX = w.x + Math.cos(w.angle) * 2.2 + (playerX - w.x) * 0.18;
-          const holdY = w.y + Math.sin(w.angle) * 2.2 + (playerY - w.y) * 0.18;
-          w.vx = (holdX - w.x) * 1.4;
-          w.vy = (holdY - w.y) * 1.4;
+
+        // Near 86%+ follow progress, smoothly peel off toward the Secret Cliff Cave (crossing Grand Crimson Bridge if west!)
+        let wx: number;
+        let wy: number;
+        let overBridge = false;
+        const finalApproach = Boolean(cave && isActivelyGuiding && followProgress >= 0.86);
+        if (finalApproach && cave) {
+          if (mainBridge && w.x < mainBridge.end + 1.0) {
+            wx = w.x < mainBridge.start - 1.5 ? mainBridge.start - 0.5 : mainBridge.end + 3.0;
+            wy = mainBridge.centerY + 0.5;
+            overBridge = true;
+          } else {
+            wx = cave.x + 0.5;
+            wy = cave.y + 3.5;
+          }
         } else {
-          const dirX = (wx - w.x) / Math.max(0.1, dWp);
-          const dirY = (wy - w.y) / Math.max(0.1, dWp);
-          const glideSpd = distToPlayer < 8.5 ? 5.2 : 3.4;
-          w.vx = dirX * glideSpd + Math.cos(w.wingPhase * 0.45) * 0.9;
-          w.vy = dirY * glideSpd + Math.sin(w.wingPhase * 0.45) * 0.9;
+          const wpIdx = w.guideWaypointIndex % effectiveRoute.length;
+          const wp = effectiveRoute[wpIdx];
+          wx = wp.x;
+          wy = wp.y;
+          overBridge = Boolean(wp.overBridge);
+          const dWp = Math.hypot(wx - w.x, wy - w.y);
+          if (dWp < 4.5) {
+            w.guideWaypointIndex = (wpIdx + 1) % effectiveRoute.length;
+          }
+        }
+
+        const dxWp = wx - w.x;
+        const dyWp = wy - w.y;
+        const dWp = Math.hypot(dxWp, dyWp);
+
+        if (isActivelyGuiding && distToPlayer > 17.0) {
+          // Player fell slightly behind: circle gracefully and wait overhead so they can catch up!
+          w.angle += 0.72 * dt;
+          const circleX = w.x + Math.cos(w.angle) * 2.4 + (playerX - w.x) * 0.14;
+          const circleY = w.y + Math.sin(w.angle) * 2.4 + (playerY - w.y) * 0.14;
+          w.vx = (circleX - w.x) * 1.45;
+          w.vy = (circleY - w.y) * 1.45;
+        } else {
+          const dirX = dxWp / Math.max(0.1, dWp);
+          const dirY = dyWp / Math.max(0.1, dWp);
+          // Comfortable player-matched glide speeds (player walks ~5.0, sprints ~7.4)
+          const glideSpd = !isActivelyGuiding
+            ? 3.2
+            : distToPlayer <= 10.5
+            ? 4.7
+            : 2.7;
+          const swayAmp = overBridge ? 0.25 : 0.65;
+          w.vx = dirX * glideSpd + Math.cos(w.wingPhase * 0.45) * swayAmp;
+          w.vy = dirY * glideSpd + Math.sin(w.wingPhase * 0.45) * swayAmp;
           w.angle = Math.atan2(w.vy, w.vx);
         }
         w.x += w.vx * dt;
         w.y += w.vy * dt;
-        w.z = CANYON_RIM_Z + 3.6 + Math.sin(w.wingPhase * 0.7) * 0.7;
+        const targetZ = overBridge
+          ? CANYON_RIM_Z + 2.45 + Math.sin(w.wingPhase * 0.75) * 0.35
+          : CANYON_RIM_Z + 3.25 + Math.sin(w.wingPhase * 0.7) * 0.55;
+        w.z += (targetZ - w.z) * Math.min(1, dt * 4.5);
         continue;
       }
 
-      // Default majestic canyon soaring orbit
+      // Secondary condor soaring orbit when far from player
       w.state = 'soar';
       w.angle += w.orbitSpeed * dt;
       const targetX = w.homeX + Math.cos(w.angle) * w.orbitRadius;

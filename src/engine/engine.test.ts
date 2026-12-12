@@ -2418,6 +2418,230 @@ test('Red Canyon bans fog, bird-following unlocks Secret Cave, and Emerald Bloss
   assert.ok(renderMs < 60, `3D Emerald Sanctuary render must stay fast (took ${renderMs.toFixed(1)}ms)`);
 });
 
+test('Structured waterfalls have cliff walls, headwaters & outflow rivers, Secret Cave sits in front of a cliff wall, Bird roams bridges, and 3D Sanctuary has zero grey horizon void', () => {
+  // 1. Structured Alpine & Sanctuary Waterfalls: every site must have flanking RockWall cliffs,
+  //    source headwaters Water behind the crest, cascade tiles, plunge pool, and continuous outflow river!
+  for (const realmId of ['himavat-peaks', 'emerald-sanctuary'] as const) {
+    const world = new ProceduralWorld(20260417, realmId);
+    assert.ok(world.waterfalls.length >= 6, `${realmId} must define structured WaterfallSites (got ${world.waterfalls.length})`);
+    const expectedCascade = realmId === 'emerald-sanctuary' ? TileType.GiantWaterfall : TileType.Waterfall;
+
+    for (const site of world.waterfalls) {
+      assert.ok(site.crestZ > site.baseZ + 2.0, `${site.id} must drop cleanly from crestZ (${site.crestZ}) to baseZ (${site.baseZ})`);
+      assert.ok(site.riverLength >= 10, `${site.id} must have a real outflow river (len=${site.riverLength})`);
+
+      assert.equal(
+        world.getTile(site.x, site.y),
+        expectedCascade,
+        `${site.id} center (${site.x},${site.y}) must be cascade`
+      );
+      const dirX = site.facing === 'e' ? 1 : site.facing === 'w' ? -1 : 0;
+      const dirY = site.facing === 's' ? 1 : site.facing === 'n' ? -1 : 0;
+      const px = -dirY;
+      const py = dirX;
+      const cheekX = site.x + px * (site.halfWidth + 1);
+      const cheekY = site.y + py * (site.halfWidth + 1);
+      assert.equal(
+        world.getTile(cheekX, cheekY),
+        TileType.RockWall,
+        `${site.id} must have a fixed flanking cliff RockWall beside cascade at (${cheekX},${cheekY})`
+      );
+      const srcX = site.x - dirX * 3;
+      const srcY = site.y - dirY * 3;
+      assert.equal(
+        world.getTile(srcX, srcY),
+        TileType.Water,
+        `${site.id} must have a visible source headwaters Water behind crest at (${srcX},${srcY})`
+      );
+      const poolX = site.x + dirX * 2;
+      const poolY = site.y + dirY * 2;
+      assert.equal(
+        world.getTile(poolX, poolY),
+        TileType.Water,
+        `${site.id} must end in a Water plunge pool at (${poolX},${poolY})`
+      );
+      // Outflow river meanders gently as it flows away from the waterfall base — verify it exists at f=8 downstream
+      let foundRiver = false;
+      for (let lat = -4; lat <= 4; lat++) {
+        const rx = site.x + dirX * 8 + px * lat;
+        const ry = site.y + dirY * 8 + py * lat;
+        const sample = world.sampleWaterfallPart(rx, ry);
+        if (
+          sample !== null &&
+          (sample.kind === 'outflow-river' || sample.kind === 'plunge-pool') &&
+          world.getTile(rx, ry) === TileType.Water
+        ) {
+          foundRiver = true;
+          break;
+        }
+      }
+      assert.ok(foundRiver, `${site.id} must generate a flowing Water outflow river downstream from its plunge pool`);
+    }
+  }
+
+  // 2. Red Canyon Secret Cave sits directly recessed in front of a solid sandstone cliff wall with walkable courtyard in front
+  const canyon = new ProceduralWorld(20260417, 'red-canyon');
+  assert.ok(canyon.secretCave !== null, 'Red Canyon must place a Secret Cave');
+  const cave = canyon.secretCave!;
+  assert.equal(canyon.getTile(cave.x, cave.y), TileType.SecretCave);
+  assert.equal(
+    canyon.getTile(cave.x, cave.y - 1),
+    TileType.RockWall,
+    'Secret Cave must sit directly in front of a solid cliff RockWall behind it'
+  );
+  assert.equal(
+    canyon.getTile(cave.x - 1, cave.y - 1),
+    TileType.RockWall,
+    'Secret Cave cliff massif must extend behind left flank'
+  );
+  assert.equal(
+    canyon.getTile(cave.x + 1, cave.y - 1),
+    TileType.RockWall,
+    'Secret Cave cliff massif must extend behind right flank'
+  );
+  assert.ok(
+    isTileWalkable(canyon.getTile(cave.x, cave.y + 1)) && isTileWalkable(canyon.getTile(cave.x, cave.y + 2)),
+    'Secret Cave must have a clear walkable approach courtyard directly in front'
+  );
+
+  // 3. Multi-bridge bird-following route roams safely across suspension bridges and paces for the player
+  assert.ok(canyon.canyonBirdRoute.length >= 12, `Expected >= 12 bird route waypoints, got ${canyon.canyonBirdRoute.length}`);
+  const bridgeWaypoints = canyon.canyonBirdRoute.filter((wp) => wp.overBridge);
+  assert.ok(bridgeWaypoints.length >= 3, `Bird route must cross multiple bridges (found ${bridgeWaypoints.length})`);
+  for (const wp of canyon.canyonBirdRoute) {
+    const t = canyon.getTile(Math.floor(wp.x), Math.floor(wp.y));
+    assert.notEqual(
+      t,
+      TileType.CanyonAbyss,
+      `Bird waypoint (${wp.x},${wp.y}) '${wp.label ?? ''}' must never float over unwalkable CanyonAbyss`
+    );
+  }
+  const wildlife = createCanyonWildlife((x, y) => canyon.getTerrainElevation(x, y));
+  const condor = wildlife.find((w) => w.id === 3 && w.kind === 'giant-bird')!;
+  assert.ok(condor, 'Lead Canyon Condor must exist');
+  const startX = condor.x;
+  for (let i = 0; i < 12; i++) {
+    stepCanyonWildlife(
+      wildlife,
+      condor.x - 4,
+      condor.y,
+      0.2,
+      (x, y) => canyon.isWalkable(x, y),
+      (x, y) => canyon.getTerrainElevation(x, y),
+      {
+        secretCave: cave,
+        birdFollowProgress: 0.35,
+        secretCaveUnlocked: false,
+        birdRoute: canyon.canyonBirdRoute,
+        mainBridge: canyon.canyonBridges[0] ?? null,
+      }
+    );
+  }
+  assert.equal(condor.state, 'guide');
+  assert.ok(Math.hypot(condor.x - startX, 0) > 1.5, 'Condor should steadily advance along the multi-bridge route when player follows closely');
+
+  // 4. 3D Emerald Blossom Sanctuary at exact screenshot coordinates (171.5, 123.5) facing 112° at Z=7.2:
+  //    Zero blank grey mist void below horizon, zero dark charcoal bar above horizon, lazy chunk streaming preserved!
+  const sanctuary = new ProceduralWorld(20260417, 'emerald-sanctuary');
+  sanctuary.ensureChunksAround(171.5, 123.5, 1);
+  const terminal = new AsciiTerminalBuffer();
+  const renderer = new WolfensteinAsciiRenderer();
+  const emptyU8 = new Uint8Array(0);
+  const emptyF32 = new Float32Array(0);
+  const t0 = performance.now();
+  renderer.render(
+    terminal,
+    sanctuary,
+    {
+      camX: 171.5,
+      camY: 123.5,
+      camAngle: (112 * Math.PI) / 180,
+      headBobOffset: 0,
+      timeOfDay: 0.45,
+      elapsedSec: 5.0,
+      stance: 'kaze',
+      slashProgress: 0,
+      slashComboStep: 0,
+      skillFlash: 0,
+      burstFlash: 0,
+      playerHitFlash: 0,
+      showKatana: true,
+      lightingFast: false,
+      inWater: false,
+      crocLeapOverlayProgress: 0,
+      weather: 'clear',
+      weatherIntensity: 0,
+      lightningFlash: 0,
+      season: 'spring',
+      snowBuildup: 0,
+      sakuraProximity: 0,
+      equippedSword: 'iron',
+      shieldActive: false,
+      shieldBlockFlash: 0,
+      portalWarpFlash: 0,
+      hitSparkTimer: 0,
+      parryActive: false,
+      parryFlash: 0,
+      riposteReady: false,
+      cycloneFlash: 0,
+      plungeFlash: 0,
+      verticalLiftOffset: 0,
+      playerElevationZ: 7.2,
+      unlockedRealms: ['sakura-edo', 'red-canyon', 'emerald-sanctuary'],
+      secretCaveUnlocked: true,
+    },
+    [],
+    [],
+    [],
+    emptyU8,
+    emptyF32,
+    emptyF32,
+    emptyF32,
+    emptyF32,
+    emptyU8,
+    emptyU8,
+    emptyU8,
+    emptyU8,
+    0,
+    [],
+    emptyF32
+  );
+  const elapsed = performance.now() - t0;
+  assert.ok(elapsed < 60, `3D Sanctuary far-horizon render must stay fast (took ${elapsed.toFixed(1)}ms)`);
+  assert.ok(
+    sanctuary.getLoadedChunkCount() <= 16,
+    `3D far-horizon march must never load distant chunks (loaded ${sanctuary.getLoadedChunkCount()})`
+  );
+
+  // Verify center-left horizon rows (rows 40..58 across cols 35..85) have zero blank grey void & zero dark charcoal slab!
+  const back = (terminal as unknown as {
+    back: { chars: Uint16Array; bgR: Uint8Array; bgG: Uint8Array; bgB: Uint8Array };
+  }).back;
+  let blankGreyCells = 0;
+  let darkCharcoalRidgeCells = 0;
+  for (let row = 40; row <= 58; row++) {
+    for (let col = 35; col <= 85; col++) {
+      const idx = row * terminal.cols + col;
+      const ch = back.chars[idx];
+      const br = back.bgR[idx];
+      const bg = back.bgG[idx];
+      const bb = back.bgB[idx];
+      if (row >= 48 && ch === 32 && Math.abs(br - bg) < 28 && bg < 122) {
+        blankGreyCells++;
+      }
+      if (row < 48 && br < 42 && bg < 62 && bb < 72) {
+        darkCharcoalRidgeCells++;
+      }
+    }
+  }
+  assert.equal(blankGreyCells, 0, `Expected 0 blank grey void cells below horizon (found ${blankGreyCells})`);
+  assert.equal(
+    darkCharcoalRidgeCells,
+    0,
+    `Expected 0 dark charcoal ridge slab cells above horizon (found ${darkCharcoalRidgeCells})`
+  );
+});
+
 
 
 

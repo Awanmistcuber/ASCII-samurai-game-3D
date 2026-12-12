@@ -442,6 +442,7 @@ export class WolfensteinAsciiRenderer {
     const isCelestialSky = visualTheme === 'celestial';
     const isAlpineSky = visualTheme === 'alpine';
     const isCanyonSky = visualTheme === 'canyon';
+    const isSanctuarySky = visualTheme === 'sanctuary';
 
     for (let col = 0; col < cols; col++) {
       const camNorm = (2 * col) / cols - 1;
@@ -465,6 +466,12 @@ export class WolfensteinAsciiRenderer {
         const p2 = Math.pow(Math.max(0, Math.sin(rayAngle * 3.5 - 0.7)), 1.6) * 0.78;
         const p3 = Math.max(0, Math.cos(rayAngle * 7.0 + 1.1)) * 0.24;
         fujiHeight = Math.min(0.40, (p1 * 0.32 + p2 * 0.24 + p3 * 0.14)) * rows;
+      } else if (isSanctuarySky) {
+        // Lush Emerald Blossom Sanctuary towering jade mountain cliffs with distant sunlit waterfall ribbons!
+        const p1 = Math.pow(Math.max(0, Math.cos(rayAngle * 2.5 + 0.6)), 1.35);
+        const p2 = Math.pow(Math.max(0, Math.sin(rayAngle * 4.0 - 0.5)), 1.5) * 0.76;
+        const p3 = Math.max(0, Math.cos(rayAngle * 8.5 + 1.4)) * 0.22;
+        fujiHeight = Math.min(0.36, p1 * 0.26 + p2 * 0.22 + p3 * 0.14) * rows;
       } else if (isCanyonSky) {
         // Dramatic USA Red Valley flat-topped mesas, Bryce hoodoo buttes & distant Rainbow Bridge arch!
         const mesaWave = Math.sin(rayAngle * 3.0 + 0.4) * 0.5 + Math.cos(rayAngle * 5.0 - 0.8) * 0.35;
@@ -503,20 +510,26 @@ export class WolfensteinAsciiRenderer {
             0.35) *
           rows *
           0.16
-        : isCanyonSky
-          ? (Math.abs(Math.sin(rayAngle * 4.8 + 0.3)) * 0.42 +
-              Math.floor(Math.abs(Math.cos(rayAngle * 8.2)) * 3) * 0.16 +
-              0.28) *
+        : isSanctuarySky
+          ? (Math.abs(Math.sin(rayAngle * 3.8 + 0.4)) * 0.48 +
+              Math.abs(Math.cos(rayAngle * 8.2 - 0.6)) * 0.28 +
+              0.34) *
             rows *
-            0.13
-          : isSeaSky
-            ? (Math.sin(rayAngle * 8 + tSec * 0.5) * 0.2 + 0.35) * rows * 0.03
-            : (Math.sin(rayAngle * 5.0) * 0.45 +
-                Math.sin(rayAngle * 11.3 + 1.2) * 0.28 +
-                Math.cos(rayAngle * 19.0) * 0.12 +
-                0.95) *
+            0.14
+          : isCanyonSky
+            ? (Math.abs(Math.sin(rayAngle * 4.8 + 0.3)) * 0.42 +
+                Math.floor(Math.abs(Math.cos(rayAngle * 8.2)) * 3) * 0.16 +
+                0.28) *
               rows *
-              0.075;
+              0.13
+            : isSeaSky
+              ? (Math.sin(rayAngle * 8 + tSec * 0.5) * 0.2 + 0.35) * rows * 0.03
+              : (Math.sin(rayAngle * 5.0) * 0.45 +
+                  Math.sin(rayAngle * 11.3 + 1.2) * 0.28 +
+                  Math.cos(rayAngle * 19.0) * 0.12 +
+                  0.95) *
+                rows *
+                0.075;
 
       const fujiTopRow = horizon - Math.floor(fujiHeight);
       const ridgeTopRow = horizon - Math.floor(ridgeHeight);
@@ -541,6 +554,19 @@ export class WolfensteinAsciiRenderer {
             rr = (snowCrest ? 188 : 112) * (1 - depthT * 0.18);
             rg = (snowCrest ? 208 : 138) * (1 - depthT * 0.18);
             rb = (snowCrest ? 228 : 168) * (1 - depthT * 0.18);
+          } else if (isSanctuarySky) {
+            // Sunlit emerald-jade foothills & misty blossom valleys (never dark charcoal!)
+            const distantFall = Math.abs(Math.sin(rayAngle * 7.5 + 0.85)) > 0.945 && depthT > 0.12;
+            if (distantFall) {
+              rr = 112;
+              rg = 212;
+              rb = 224;
+            } else {
+              const mistFade = depthT * 0.32;
+              rr = 48 * (1 - mistFade) + 84 * mistFade;
+              rg = 134 * (1 - mistFade) + 174 * mistFade;
+              rb = 92 * (1 - mistFade) + 148 * mistFade;
+            }
           } else if (isCanyonSky) {
             // Stratified Red Valley & Bryce Canyon crimson/terracotta/ochre distant ridges!
             const band = Math.floor(depthT * 4);
@@ -558,28 +584,36 @@ export class WolfensteinAsciiRenderer {
           } else if (isCelestialSky) {
             rr = 136; rg = 128; rb = 164;
           }
-          let rFr = rr + 24;
-          let rFg = rg + 26;
-          let rFb = rb + 32;
+          let rFr = isSanctuarySky ? Math.min(248, rr + 48) : rr + 24;
+          let rFg = isSanctuarySky ? Math.min(252, rg + 52) : rg + 26;
+          let rFb = isSanctuarySky ? Math.min(255, rb + 36) : rb + 32;
           let ch = isSeaSky
             ? 126
-            : isCanyonSky
-              ? depthT < 0.24
-                ? 61
-                : depthT < 0.62
-                  ? 58
-                  : 46
-              : isAlpineSky
-                ? depthT < 0.22
+            : isSanctuarySky
+              ? Math.abs(Math.sin(rayAngle * 7.5 + 0.85)) > 0.945 && depthT > 0.12
+                ? 124
+                : depthT < 0.24
                   ? 94
-                  : depthT < 0.55
-                    ? 47
+                  : depthT < 0.62
+                    ? 34
                     : 58
-                : depthT < 0.25
-                  ? 94
-                  : depthT < 0.65
+              : isCanyonSky
+                ? depthT < 0.24
+                  ? 61
+                  : depthT < 0.62
                     ? 58
-                    : 46;
+                    : 46
+                : isAlpineSky
+                  ? depthT < 0.22
+                    ? 94
+                    : depthT < 0.55
+                      ? 47
+                      : 58
+                  : depthT < 0.25
+                    ? 94
+                    : depthT < 0.65
+                      ? 58
+                      : 46;
           if (isDenseFog3D) {
             const veil = (0.62 + depthT * 0.28) * fogK3D;
             rr = rr * (1 - veil) + fogR * veil;
@@ -594,7 +628,7 @@ export class WolfensteinAsciiRenderer {
           continue;
         }
 
-        // Distant Landmark Silhouette (Mt. Fuji / Indian Shikhara / Ghost Galleon / Red Canyon Mesas & Arch)
+        // Distant Landmark Silhouette (Mt. Fuji / Indian Shikhara / Ghost Galleon / Red Canyon Mesas & Arch / Sanctuary Emerald Peaks)
         if (!inArchWindow && fujiHeight > 2 && row >= fujiTopRow && row < horizon) {
           const fujiVertT = (row - fujiTopRow) / Math.max(1, horizon - fujiTopRow);
           let fCh = 58;
@@ -605,7 +639,31 @@ export class WolfensteinAsciiRenderer {
           let fBg = 0;
           let fBb = 0;
           let fBold = 0;
-          if (isCanyonSky) {
+          if (isSanctuarySky) {
+            // Sunlit distant emerald peaks draped in hanging foliage & pale-cyan 10-storey waterfalls!
+            const farWf = Math.abs(Math.sin(rayAngle * 7.5 + 0.85)) > 0.945 && fujiVertT > 0.16;
+            const sunlitCrest = row <= fujiTopRow + 2;
+            if (farWf) {
+              const flow = ((row - Math.floor(tSec * 8)) & 1) === 0;
+              fCh = flow ? 124 : 58; // '|' ':'
+              fFr = 216;
+              fFg = 250;
+              fFb = 255;
+              fBr = 74;
+              fBg = 182;
+              fBb = 198;
+              fBold = 1;
+            } else {
+              fCh = sunlitCrest ? 94 : fujiVertT < 0.55 ? 34 : 58; // '^' '"' ':'
+              fFr = sunlitCrest ? 156 : 112;
+              fFg = sunlitCrest ? 228 : 196;
+              fFb = sunlitCrest ? 164 : 138;
+              fBr = sunlitCrest ? 68 : 54;
+              fBg = sunlitCrest ? 156 : 138;
+              fBb = sunlitCrest ? 112 : 104;
+              fBold = sunlitCrest ? 1 : 0;
+            }
+          } else if (isCanyonSky) {
             const strata = Math.floor(fujiVertT * 5);
             const sunlitTop = row <= fujiTopRow + 1;
             fCh = sunlitTop ? 61 : strata % 2 === 0 ? 35 : 58;
@@ -1254,31 +1312,57 @@ export class WolfensteinAsciiRenderer {
           let wallX = side === 0 ? view.camY + currDist * rayDirY : view.camX + currDist * rayDirX;
           wallX -= Math.floor(wallX);
 
-          // 2) Full-height walls (Colossal 10-Storey GiantWaterfalls, Alpine Waterfalls, RockWalls, ShrineWalls, MonumentWalls)
+          // 2) Full-height walls (Structured 10-Storey GiantWaterfalls, Alpine Waterfalls, Flanking Cliff Walls, Secret Cave Cliff Face, Monuments)
           if (isRaycastWallTile(nextTile)) {
             const isMonWall = nextTile === TileType.MonumentWall;
             const isGiantWaterfall = nextTile === TileType.GiantWaterfall;
             const isWaterfallWall = nextTile === TileType.Waterfall || isGiantWaterfall;
-            const wallHeightZ = isMonWall
-              ? 2.35
-              : isGiantWaterfall
-                ? 9.5
-                : isWaterfallWall
-                  ? 2.05
-                  : nextTile === TileType.RockWall
-                    ? 1.78
-                    : 1.18;
-            const wallBaseZ = isGiantWaterfall ? Math.min(prevElev, 0.2) : Math.min(prevElev, nextElev);
-            const wallTopZ = isGiantWaterfall
-              ? Math.max(nextElev + 4.8, CANYON_RIM_Z + 2.8)
-              : Math.max(prevElev, nextElev) + wallHeightZ;
+            const wfSite =
+              isWaterfallWall || nextTile === TileType.RockWall
+                ? world.getWaterfallSiteAt(mapX, mapY)
+                : null;
+            const isCaveCliff =
+              nextTile === TileType.RockWall &&
+              isCanyon3D &&
+              world.isCanyonSecretCaveWallAt(mapX, mapY);
+
+            let wallBaseZ: number;
+            let wallTopZ: number;
+            if (wfSite) {
+              if (isWaterfallWall) {
+                wallBaseZ = wfSite.baseZ;
+                wallTopZ = wfSite.crestZ;
+              } else {
+                // Solid flanking cliff cheeks rise slightly above the waterfall crest so water pours out of a real gorge!
+                wallBaseZ = Math.min(prevElev, wfSite.baseZ);
+                wallTopZ = wfSite.crestZ + (isSanctuary3D ? 1.45 : 1.15);
+              }
+            } else if (isCaveCliff) {
+              // Monumental stratified sandstone cliff face framing the recessed Secret Cave entrance
+              wallBaseZ = Math.min(prevElev, CANYON_RIM_Z - 0.5);
+              wallTopZ = CANYON_RIM_Z + 4.4;
+            } else {
+              const wallHeightZ = isMonWall
+                ? 2.35
+                : isGiantWaterfall
+                  ? 9.5
+                  : isWaterfallWall
+                    ? 2.05
+                    : nextTile === TileType.RockWall
+                      ? 1.78
+                      : 1.18;
+              wallBaseZ = isGiantWaterfall ? Math.min(prevElev, 0.2) : Math.min(prevElev, nextElev);
+              wallTopZ = isGiantWaterfall
+                ? Math.max(nextElev + 4.8, CANYON_RIM_Z + 2.8)
+                : Math.max(prevElev, nextElev) + wallHeightZ;
+            }
             const drawStartRaw = Math.floor(horizon - ((wallTopZ - alpineEyeZ) * alpineElevScale) / currDist);
             const drawEndRaw = Math.floor(horizon - ((wallBaseZ - alpineEyeZ) * alpineElevScale) / currDist);
             const drawStart = Math.max(0, drawStartRaw);
             const drawEnd = Math.min(topDrawnRow - 1, drawEndRaw);
             const lineHeight = Math.max(1, drawEndRaw - drawStartRaw);
 
-            this.zBuffer[col] = currDist;
+            this.zBuffer[col] = Math.min(this.zBuffer[col], currDist);
             this.wallTopBuffer[col] = Math.min(this.wallTopBuffer[col], drawStart);
 
             if (drawStart <= drawEnd) {
@@ -1347,7 +1431,16 @@ export class WolfensteinAsciiRenderer {
               }
               topDrawnRow = Math.min(topDrawnRow, drawStart);
             }
-            break;
+            // If standing high above a lower waterfall/cliff wall, keep marching so the headwaters & valley behind remain visible!
+            if (topDrawnRow <= horizon || (!wfSite && !isCaveCliff && !isWaterfallWall)) {
+              break;
+            }
+            prevTile = nextTile;
+            prevElev = Math.max(nextElev, wallTopZ);
+            prevMapX = mapX;
+            prevMapY = mapY;
+            prevDist = currDist;
+            continue;
           }
 
           // 3) Rising 3D Snow Step Ledge or Sheer Mountain Cliff Face!
@@ -1706,22 +1799,169 @@ export class WolfensteinAsciiRenderer {
           prevDist = currDist;
         }
 
-        // Fill any remaining distant valley mist strip between horizon and topDrawnRow
+        // Fast O(1) non-chunk-loading analytical far-horizon terrain march:
+        // Eliminates the flat grey empty void below horizon when rays hit the 3x3 chunk boundary or maxDist!
+        if (isValley3D && topDrawnRow > horizon && !cameraUnderwater) {
+          let farDist = Math.max(prevDist + 0.8, 12.0);
+          let farPrevElev = prevElev;
+          for (let step = 0; step < 16 && topDrawnRow > horizon && farDist < 68; step++) {
+            const fx = Math.floor(view.camX + rayDirX * farDist);
+            const fy = Math.floor(view.camY + rayDirY * farDist);
+            const far = world.sampleFarHeightfield(fx, fy);
+            const isFarWaterfall = far.kind === 'waterfall';
+            const isFarWater = far.kind === 'water' || far.kind === 'abyss';
+            const isFarBridge = far.kind === 'bridge';
+            const farElev = isFarWaterfall ? Math.max(far.elev, CANYON_RIM_Z + 1.5) : far.elev;
+            const farRowRaw = Math.floor(horizon - ((farElev - alpineEyeZ) * alpineElevScale) / farDist);
+            const drawTop = Math.max(0, farRowRaw);
+            const drawBot = Math.min(rows - 1, topDrawnRow - 1);
+
+            if (drawTop <= drawBot) {
+              // Gentle aerial perspective blend toward warm/emerald valley horizon mist
+              const aerial = Math.max(0.24, 1 - (farDist - 14) / 76);
+              const hazR = isSanctuary3D ? 82 : 168;
+              const hazG = isSanctuary3D ? 168 : 104;
+              const hazB = isSanctuary3D ? 158 : 78;
+              const isRisingCliff = far.kind === 'cliff' || farElev > farPrevElev + 0.55;
+
+              for (let row = drawTop; row <= drawBot; row++) {
+                let ch: number;
+                let fr: number;
+                let fg: number;
+                let fb: number;
+                let br: number;
+                let bg: number;
+                let bb: number;
+                let bold = 0;
+
+                if (isFarWaterfall) {
+                  const flow = ((row - Math.floor(tSec * 9)) & 1) === 0;
+                  ch = flow ? 124 : 58; // '|' ':'
+                  fr = 212;
+                  fg = 250;
+                  fb = 255;
+                  br = 68;
+                  bg = 186;
+                  bb = 204;
+                  bold = 1;
+                } else if (isFarBridge) {
+                  ch = 61; // '=' distant suspension bridge span
+                  fr = 248;
+                  fg = isSanctuary3D ? 214 : 112;
+                  fb = isSanctuary3D ? 132 : 84;
+                  br = 152;
+                  bg = isSanctuary3D ? 114 : 38;
+                  bb = isSanctuary3D ? 62 : 34;
+                  bold = 1;
+                } else if (isSanctuary3D) {
+                  if (isFarWater) {
+                    const wave = Math.sin(col * 0.25 + row * 0.5 + tSec * 2.2) > 0.2;
+                    ch = wave ? 126 : 61; // '~' '='
+                    fr = 112;
+                    fg = 222;
+                    fb = 224;
+                    br = 26;
+                    bg = 118;
+                    bb = 132;
+                  } else if (isRisingCliff) {
+                    const strata = (row + fx) % 3 === 0;
+                    ch = strata ? 61 : 35; // '=' '#'
+                    fr = 94;
+                    fg = 192;
+                    fb = 124;
+                    br = 34;
+                    bg = 104;
+                    bb = 68;
+                  } else {
+                    const bloomHash = (((fx * 73856093) ^ (fy * 19349663)) >>> 0) & 31;
+                    if (bloomHash === 3 || bloomHash === 11) {
+                      ch = 42; // '*' distant meadow wildflower sparkle
+                      fr = bloomHash === 3 ? 248 : 252;
+                      fg = bloomHash === 3 ? 162 : 226;
+                      fb = bloomHash === 3 ? 214 : 118;
+                    } else {
+                      ch = (col + row) % 3 === 0 ? 34 : 58; // '"' ':'
+                      fr = 116;
+                      fg = 206;
+                      fb = 134;
+                    }
+                    br = 42;
+                    bg = 126;
+                    bb = 82;
+                  }
+                } else {
+                  // Red Canyon Abyss far-horizon mesas & turquoise gorge river
+                  if (isFarWater) {
+                    ch = (col + row) % 2 === 0 ? 126 : 61; // '~' '='
+                    fr = 96;
+                    fg = 196;
+                    fb = 214;
+                    br = 24;
+                    bg = 86;
+                    bb = 108;
+                  } else if (isRisingCliff) {
+                    const band = (row + Math.floor(farElev)) % 3;
+                    ch = band === 0 ? 61 : 35; // '=' '#'
+                    fr = band === 2 ? 236 : 206;
+                    fg = band === 2 ? 142 : 98;
+                    fb = band === 2 ? 88 : 64;
+                    br = 134;
+                    bg = 60;
+                    bb = 42;
+                  } else {
+                    ch = (col + row) % 3 === 0 ? 58 : 46; // ':' '.'
+                    fr = 214;
+                    fg = 122;
+                    fb = 82;
+                    br = 148;
+                    bg = 72;
+                    bb = 48;
+                  }
+                }
+
+                const outFr = fr * ambR * aerial + hazR * (1 - aerial);
+                const outFg = fg * ambG * aerial + hazG * (1 - aerial);
+                const outFb = fb * ambB * aerial + hazB * (1 - aerial);
+                const outBr = br * ambR * aerial + hazR * 0.78 * (1 - aerial);
+                const outBg = bg * ambG * aerial + hazG * 0.78 * (1 - aerial);
+                const outBb = bb * ambB * aerial + hazB * 0.78 * (1 - aerial);
+
+                terminal.setCell(col, row, ch, outFr, outFg, outFb, outBr, outBg, outBb, bold);
+              }
+              topDrawnRow = Math.min(topDrawnRow, drawTop);
+            }
+            farPrevElev = farElev;
+            farDist *= 1.13;
+          }
+        }
+
+        // Smooth atmospheric valley-to-horizon gradient for any remaining 1-3 rows (never a flat grey band!)
         if (topDrawnRow > horizon) {
           const mistStart = Math.max(0, horizon);
           const mistEnd = Math.min(rows - 1, topDrawnRow - 1);
+          const span = Math.max(1, mistEnd - mistStart + 1);
+          const baseNearR = cameraUnderwater ? 14 : isSanctuary3D ? 42 : isCanyon3D ? 136 : 118;
+          const baseNearG = cameraUnderwater ? 82 : isSanctuary3D ? 138 : isCanyon3D ? 74 : 148;
+          const baseNearB = cameraUnderwater ? 108 : isSanctuary3D ? 128 : isCanyon3D ? 56 : 176;
+          const baseFarR = cameraUnderwater ? 22 : isSanctuary3D ? 92 : isCanyon3D ? 178 : 164;
+          const baseFarG = cameraUnderwater ? 96 : isSanctuary3D ? 174 : isCanyon3D ? 114 : 188;
+          const baseFarB = cameraUnderwater ? 122 : isSanctuary3D ? 168 : isCanyon3D ? 92 : 212;
           for (let row = mistStart; row <= mistEnd; row++) {
-            const dot = (col + row * 3) % 9 === 0 ? 46 : 32;
+            const tGrad = (row - mistStart) / span; // 0 at horizon -> 1 near foreground
+            const bgR = baseFarR * (1 - tGrad) + baseNearR * tGrad;
+            const bgG = baseFarG * (1 - tGrad) + baseNearG * tGrad;
+            const bgB = baseFarB * (1 - tGrad) + baseNearB * tGrad;
+            const ripple = isSanctuary3D && (col + row * 3) % 5 === 0 ? 126 : (col + row * 3) % 7 === 0 ? 58 : 46;
             terminal.setCell(
               col,
               row,
-              dot,
-              Math.min(248, fogR + 14),
-              Math.min(250, fogG + 16),
-              Math.min(255, fogB + 18),
-              fogR * 0.84,
-              fogG * 0.84,
-              fogB * 0.86,
+              ripple,
+              Math.min(248, bgR + 42),
+              Math.min(252, bgG + 46),
+              Math.min(255, bgB + 42),
+              bgR,
+              bgG,
+              bgB,
               0
             );
           }

@@ -714,6 +714,13 @@ export class IsometricHybridRenderer {
         };
         const depth = tx + ty;
 
+        const wfSite =
+          tile === TileType.Waterfall || tile === TileType.GiantWaterfall || tile === TileType.RockWall
+            ? world.getWaterfallSiteAt(tx, ty)
+            : null;
+        const isCaveCliff =
+          tile === TileType.RockWall && theme === 'canyon' && world.isCanyonSecretCaveWallAt(tx, ty);
+
         // Determine extruded vertical span (from base floor below to topZ)
         let canyonBaseZ = elev.groundZ - 1.65;
         if (isValleyTheme) {
@@ -722,8 +729,12 @@ export class IsometricHybridRenderer {
           } else if (theme === 'sanctuary' && tile === TileType.Water) {
             canyonBaseZ = elev.groundZ - 0.25;
           } else if (tile === TileType.GiantWaterfall) {
-            // Colossal 10-storey waterfall plunging down the sheer cliff wall!
-            canyonBaseZ = -1.2;
+            // Structured 10-storey waterfall plunging down the sheer cliff wall!
+            canyonBaseZ = wfSite ? wfSite.baseZ - 0.4 : -1.2;
+          } else if (wfSite && tile === TileType.RockWall) {
+            canyonBaseZ = wfSite.baseZ - 0.4;
+          } else if (isCaveCliff) {
+            canyonBaseZ = elev.groundZ - 0.8;
           } else if (tile === TileType.Bridge) {
             // Luxury suspension bridge deck hovers over open chasm air!
             canyonBaseZ = elev.groundZ - 0.45;
@@ -755,24 +766,31 @@ export class IsometricHybridRenderer {
           theme === 'alpine'
             ? tile === TileType.TallPine
               ? elev.groundZ
-              : tile === TileType.Waterfall
-                ? -0.35
-                : Math.min(-0.35, elev.groundZ - 0.95)
+              : wfSite
+                ? wfSite.baseZ - 0.35
+                : tile === TileType.Waterfall
+                  ? -0.35
+                  : Math.min(-0.35, elev.groundZ - 0.95)
             : isValleyTheme
               ? canyonBaseZ
               : elev.isWall
                 ? Math.min(0, elev.groundZ)
                 : -0.35;
-        const baseTopZ =
-          tile === TileType.TallPine ||
-          tile === TileType.RedHoodoo ||
-          tile === TileType.SaguaroCactus ||
-          tile === TileType.DesertFlora ||
-          tile === TileType.WildflowerMeadow ||
-          tile === TileType.EmeraldCanopyTree ||
-          tile === TileType.SecretCave
-            ? elev.groundZ + 0.14
-            : elev.topZ;
+        const baseTopZ = wfSite
+          ? tile === TileType.RockWall
+            ? wfSite.crestZ + (theme === 'sanctuary' ? 1.25 : 0.95)
+            : wfSite.crestZ
+          : isCaveCliff
+            ? elev.groundZ + 3.8
+            : tile === TileType.TallPine ||
+                tile === TileType.RedHoodoo ||
+                tile === TileType.SaguaroCactus ||
+                tile === TileType.DesertFlora ||
+                tile === TileType.WildflowerMeadow ||
+                tile === TileType.EmeraldCanopyTree ||
+                tile === TileType.SecretCave
+              ? elev.groundZ + 0.14
+              : elev.topZ;
         const topZ =
           canyonRainWaterZ !== null && tile !== TileType.CanyonAbyss && tile !== TileType.Water
             ? Math.max(baseTopZ, canyonRainWaterZ)
@@ -1543,18 +1561,20 @@ export class IsometricHybridRenderer {
               },
             });
           } else if (t === TileType.Waterfall) {
-            const gZ = world.getAlpineElevation(tx, ty);
+            const wfSite = world.getWaterfallSiteAt(tx, ty);
+            const gZ = wfSite ? wfSite.crestZ : Math.max(world.getAlpineElevation(tx, ty) + 2.85, 2.85);
+            const botZ = wfSite ? wfSite.baseZ : -0.25;
             const pxW = tx + 0.5;
             const pyW = ty + 0.5;
             items.push({
               depth: pxW + pyW + 0.52,
               wx: pxW,
               wy: pyW,
-              wz: gZ + 0.4,
+              wz: gZ * 0.5,
               skipWallOcclusion: true,
               draw: () => {
-                const topPt = proj(pxW, pyW, Math.max(gZ + 2.85, 2.85));
-                const botPt = proj(pxW, pyW, -0.25);
+                const topPt = proj(pxW, pyW, gZ);
+                const botPt = proj(pxW, pyW, botZ);
                 const s = tileWPx / 42;
                 ctx.save();
                 // Shimmering vertical water ribbons pouring down the cliff
@@ -2020,9 +2040,10 @@ export class IsometricHybridRenderer {
               },
             });
           } else if (t === TileType.GiantWaterfall) {
-            // Colossal 10-Storey Sanctuary Waterfall plunging from rim (Z=19.6) down to turquoise gorge (Z=0.2)!
-            const topZ = Math.max(world.getTerrainElevation(tx, ty) + 2.4, 19.6);
-            const botZ = 0.2;
+            // Structured 10-Storey Sanctuary Waterfall plunging from its cliff crest down into its plunge pool & outflow river!
+            const wfSite = world.getWaterfallSiteAt(tx, ty);
+            const topZ = wfSite ? wfSite.crestZ : Math.max(world.getTerrainElevation(tx, ty) + 2.4, 19.6);
+            const botZ = wfSite ? wfSite.baseZ : 0.2;
             const pxW = tx + 0.5;
             const pyW = ty + 0.5;
             items.push({

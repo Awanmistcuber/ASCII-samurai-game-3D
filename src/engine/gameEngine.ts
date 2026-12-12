@@ -2305,6 +2305,8 @@ export class SamuraiGameEngine {
               secretCave: this.world.secretCave,
               birdFollowProgress,
               secretCaveUnlocked: this.secretCaveUnlocked,
+              birdRoute: this.world.canyonBirdRoute,
+              mainBridge: this.world.canyonBridges[0] ?? null,
             }
           : undefined
       );
@@ -2319,7 +2321,7 @@ export class SamuraiGameEngine {
         this.emitHud();
       }
 
-      // Red Canyon Secret Task: Follow a Giant Canyon Condor for 2m 15s (135s) to discover the Secret Cave!
+      // Red Canyon Secret Task: Follow a Giant Canyon Condor for 2m 15s (135s) across bridges & rims to discover the Secret Cave!
       if (this.isCanyonRealm() && this.world.secretCave) {
         let closestBird: WildlifeEntity | null = null;
         let closestBirdDist = Infinity;
@@ -2332,7 +2334,7 @@ export class SamuraiGameEngine {
             closestBird = w;
           }
         }
-        const followingNow = closestBird !== null && closestBirdDist <= 28.5;
+        const followingNow = closestBird !== null && closestBirdDist <= 30.0;
         this.birdFollowingActive = followingNow;
 
         if (followingNow && closestBird) {
@@ -4141,13 +4143,13 @@ export class SamuraiGameEngine {
       this.emitHud();
     }
 
-    // Secret Cave Entrance in Red Canyon Abyss (revealed after following the Canyon Bird for 2m 15s!)
+    // Secret Cave Entrance in Red Canyon Abyss (recessed into cliff wall; revealed after following the Canyon Bird!)
     if (this.isCanyonRealm() && this.world.secretCave && this.secretCaveUnlocked) {
       const dCave = Math.hypot(
         this.world.secretCave.x + 0.5 - this.playerX,
         this.world.secretCave.y + 0.5 - this.playerY
       );
-      if (dCave <= 4.0) {
+      if (dCave <= 4.8) {
         this.interactPrompt = '[F] Enter Secret Cave -> Emerald Blossom Sanctuary';
         return;
       }
@@ -4240,7 +4242,7 @@ export class SamuraiGameEngine {
         this.world.secretCave.x + 0.5 - this.playerX,
         this.world.secretCave.y + 0.5 - this.playerY
       );
-      if (dCave <= 4.0) {
+      if (dCave <= 4.8) {
         const target = this.world.secretCave.targetRealm;
         if (!this.campaign.unlockedRealms.includes(target)) {
           this.campaign.unlockedRealms.push(target);

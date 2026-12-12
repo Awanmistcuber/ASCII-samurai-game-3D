@@ -116,6 +116,50 @@ export interface CanyonBridgeSpec {
   towerHeight: number;
 }
 
+export interface WaterfallSite {
+  id: string;
+  /** Center tile of the waterfall cascade face */
+  x: number;
+  y: number;
+  /** Outward pouring direction: 'n' (-y), 's' (+y), 'e' (+x), 'w' (-x) */
+  facing: 'n' | 's' | 'e' | 'w';
+  /** Half-width of the waterfall cascade chute (2 => 5 tiles wide) */
+  halfWidth: number;
+  /** Elevation of the top cliff crest & source headwaters */
+  crestZ: number;
+  /** Elevation of the plunge pool & outflow river bed */
+  baseZ: number;
+  /** Length in tiles of the outflow river flowing away from the waterfall base */
+  riverLength: number;
+  /** True for colossal 10-storey Sanctuary waterfalls */
+  giant: boolean;
+  /** Precomputed bounding box for fast O(1) rejection */
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  phase: number;
+}
+
+export type WaterfallPartKind =
+  | 'cascade'
+  | 'cliff-wall'
+  | 'headwaters'
+  | 'plunge-pool'
+  | 'outflow-river';
+
+export interface BirdWaypoint {
+  x: number;
+  y: number;
+  overBridge?: boolean;
+  label: string;
+}
+
+export interface FarHeightfieldSample {
+  elev: number;
+  kind: 'rim' | 'water' | 'abyss' | 'bridge' | 'waterfall' | 'cliff';
+}
+
 function buildOrganicValleySpine(
   cx: number,
   cy: number,
@@ -579,7 +623,9 @@ export class ProceduralWorld {
   public readonly monuments: MonumentPoint[];
   public readonly canyonValleys: readonly ClimbableValleySpec[];
   public readonly canyonBridges: readonly CanyonBridgeSpec[];
+  public readonly waterfalls: readonly WaterfallSite[];
   public readonly secretCave: SecretCavePoint | null;
+  public readonly canyonBirdRoute: readonly BirdWaypoint[];
   public readonly exploredChunks: Set<number> = new Set();
 
   private readonly chunkCache: Map<number, WorldChunk> = new Map();
@@ -607,6 +653,7 @@ export class ProceduralWorld {
     this.canyonValleys = usesValleyHeightfield ? generateRedCanyonValleys(this.seed) : [];
     this.canyonBridges = usesValleyHeightfield ? this.generateCanyonBridges() : [];
     this.secretCave = this.isCanyon ? this.placeCanyonSecretCave() : null;
+    this.canyonBirdRoute = this.isCanyon ? this.generateCanyonBirdRoute() : [];
 
     this.shrines = this.generateShrineLocations();
     this.chests = this.generateChestLocations();
@@ -619,6 +666,11 @@ export class ProceduralWorld {
       WORLD_WIDTH,
       WORLD_HEIGHT
     );
+    this.waterfalls = this.isAlpine
+      ? this.generateAlpineWaterfalls()
+      : this.isSanctuary
+        ? this.generateSanctuaryWaterfalls()
+        : [];
 
     const skipRoads = this.isAlpine || this.isCanyon || this.isSanctuary;
     for (const shrine of this.shrines) {
@@ -657,18 +709,20 @@ export class ProceduralWorld {
   }
 
   private placeCanyonSecretCave(): SecretCavePoint {
-    // Place the hidden cliffside cave on a guaranteed flat, reachable rim east of the Grand Crimson Bridge
+    // Place the hidden cliffside cave directly IN FRONT of a solid red sandstone cliff wall massif
+    // on a guaranteed flat, reachable plateau east of the Grand Crimson Bridge (with clear south approach!)
     const candidates: Array<[number, number]> = [
-      [166, 118],
-      [164, 126],
-      [168, 134],
-      [114, 112],
-      [112, 142],
+      [166, 122],
+      [164, 130],
+      [168, 136],
+      [160, 118],
+      [114, 114],
+      [112, 144],
     ];
     for (const [cx, cy] of candidates) {
       let clear = true;
-      for (let dy = -2; dy <= 2 && clear; dy++) {
-        for (let dx = -2; dx <= 2; dx++) {
+      for (let dy = -4; dy <= 5 && clear; dy++) {
+        for (let dx = -4; dx <= 4; dx++) {
           if (this.isCanyonGorgeChannel(cx + dx, cy + dy) || this.isCanyonBridgeAt(cx + dx, cy + dy)) {
             clear = false;
             break;
@@ -676,21 +730,155 @@ export class ProceduralWorld {
         }
       }
       const v = this.sampleClosestCanyonValley(cx, cy);
-      if (clear && (!v || v.normDist > 1.15)) {
+      if (clear && (!v || v.normDist > 1.18)) {
         return {
           x: cx,
           y: cy,
-          name: 'Secret Moss Cave · Emerald Blossom Sanctuary',
+          name: 'Secret Cliff Cave · Emerald Blossom Sanctuary',
           targetRealm: 'emerald-sanctuary',
         };
       }
     }
     return {
-      x: this.spawnX + 8,
-      y: this.spawnY - 7,
-      name: 'Secret Moss Cave · Emerald Blossom Sanctuary',
+      x: this.spawnX + 22,
+      y: this.spawnY - 4,
+      name: 'Secret Cliff Cave · Emerald Blossom Sanctuary',
       targetRealm: 'emerald-sanctuary',
     };
+  }
+
+  /**
+   * Returns true if (ix, iy) belongs to the towering Red Canyon cliff wall massif directly
+   * behind and flanking the Secret Cave entrance (cave opens southward into the courtyard).
+   */
+  public isCanyonSecretCaveWallAt(ix: number, iy: number): boolean {
+    if (!this.isCanyon || !this.secretCave) return false;
+    const dx = ix - this.secretCave.x;
+    const dy = iy - this.secretCave.y;
+    if (Math.abs(dx) > 3 || dy < -2 || dy > 1) return false;
+    // Solid cliff wall directly behind cave mouth (dy = -2, -1 across dx = -3..+3)
+    if (dy === -2 || dy === -1) return true;
+    // Flanking cliff cheeks directly beside the cave archway (dy = 0, dx != 0)
+    if (dy === 0 && dx !== 0) return true;
+    // Front cliff shoulder buttresses framing the entrance courtyard (dy = +1, |dx| >= 2)
+    if (dy === 1 && Math.abs(dx) >= 2) return true;
+    return false;
+  }
+
+  /**
+   * Returns true if (ix, iy) is the clear open sandstone courtyard directly in front (south)
+   * of the Secret Cave cliff face so the player can walk cleanly into the cave mouth.
+   */
+  public isCanyonSecretCaveCourtyardAt(ix: number, iy: number): boolean {
+    if (!this.isCanyon || !this.secretCave) return false;
+    const dx = ix - this.secretCave.x;
+    const dy = iy - this.secretCave.y;
+    return (dy === 1 && Math.abs(dx) <= 1) || (dy >= 2 && dy <= 5 && Math.abs(dx) <= 3);
+  }
+
+  /**
+   * Builds a proper, 100% walkable multi-bridge scenic route across Red Canyon Abyss so the Giant
+   * Canyon Condor roams across bridges, rims, and overlooks before leading the player right up
+   * to the cliff-walled Secret Cave!
+   */
+  private generateCanyonBirdRoute(): BirdWaypoint[] {
+    const route: BirdWaypoint[] = [];
+    const safeSnap = (tx: number, ty: number): { x: number; y: number } => {
+      const clampedX = Math.max(18, Math.min(WORLD_WIDTH - 19, Math.round(tx)));
+      const clampedY = Math.max(18, Math.min(WORLD_HEIGHT - 19, Math.round(ty)));
+      if (
+        !this.isCanyonGorgeChannel(clampedX, clampedY) &&
+        !this.isCanyonSecretCaveWallAt(clampedX, clampedY)
+      ) {
+        return { x: clampedX + 0.5, y: clampedY + 0.5 };
+      }
+      for (let r = 1; r <= 12; r++) {
+        for (const [ox, oy] of [
+          [r, 0],
+          [-r, 0],
+          [0, r],
+          [0, -r],
+          [r, r],
+          [-r, -r],
+          [r, -r],
+          [-r, r],
+        ]) {
+          const nx = Math.max(18, Math.min(WORLD_WIDTH - 19, clampedX + ox));
+          const ny = Math.max(18, Math.min(WORLD_HEIGHT - 19, clampedY + oy));
+          if (!this.isCanyonGorgeChannel(nx, ny) && !this.isCanyonSecretCaveWallAt(nx, ny)) {
+            return { x: nx + 0.5, y: ny + 0.5 };
+          }
+        }
+      }
+      return { x: this.spawnX + 0.5, y: this.spawnY + 0.5 };
+    };
+
+    const addRim = (tx: number, ty: number, label: string): void => {
+      const p = safeSnap(tx, ty);
+      route.push({ x: p.x, y: p.y, label });
+    };
+
+    const addBridgeCrossing = (b: CanyonBridgeSpec, forward: boolean): void => {
+      if (b.orientation === 'ew') {
+        const aX = forward ? b.start - 2.5 : b.end + 2.5;
+        const bX = forward ? b.end + 2.5 : b.start - 2.5;
+        route.push({ x: aX, y: b.centerY + 0.5, overBridge: true, label: `Approaching ${b.name}` });
+        route.push({ x: b.centerX, y: b.centerY + 0.5, overBridge: true, label: `Crossing ${b.name}` });
+        route.push({ x: bX, y: b.centerY + 0.5, overBridge: true, label: `Over ${b.name}` });
+      } else {
+        const aY = forward ? b.start - 2.5 : b.end + 2.5;
+        const bY = forward ? b.end + 2.5 : b.start - 2.5;
+        route.push({ x: b.centerX + 0.5, y: aY, overBridge: true, label: `Approaching ${b.name}` });
+        route.push({ x: b.centerX + 0.5, y: b.centerY, overBridge: true, label: `Crossing ${b.name}` });
+        route.push({ x: b.centerX + 0.5, y: bY, overBridge: true, label: `Over ${b.name}` });
+      }
+    };
+
+    const bMain = this.canyonBridges.find((b) => b.orientation === 'ew') ?? this.canyonBridges[0];
+    const bNorth = this.canyonBridges.find((b) => b.orientation === 'ns' && b.centerY < this.spawnY);
+    const bSouth = this.canyonBridges.find((b) => b.orientation === 'ns' && b.centerY > this.spawnY);
+
+    // Leg 1: Spawn Rim Overlook -> Cross Grand Crimson Suspension Bridge Eastward
+    addRim(this.spawnX + 4, this.spawnY, 'Rim Overlook');
+    if (bMain) {
+      addBridgeCrossing(bMain, true);
+      // Scenic East Rim loop (staying south of the Secret Cave wall so you explore the mesas first!)
+      addRim(bMain.end + 11, bMain.centerY + 9, 'Eastern Red Mesa');
+      addRim(bMain.end + 15, bMain.centerY + 19, 'Painted Canyon Ledge');
+      addRim(bMain.end + 6, bMain.centerY + 13, 'Crimson Overlook');
+      // Cross back Westward over the Grand Crimson Bridge
+      addBridgeCrossing(bMain, false);
+    }
+
+    // Leg 2: North Rim Trail -> Cross Northern Suspension Bridge Northward & Loop Back South
+    if (bNorth) {
+      addRim(bNorth.centerX + 6, bNorth.end + 10, 'Northern Rim Trail');
+      addBridgeCrossing(bNorth, false); // South (end) -> North (start)
+      addRim(bNorth.centerX - 11, bNorth.start - 9, 'Highland Hoodoo Vista');
+      addRim(bNorth.centerX + 10, bNorth.start - 8, 'Sunlit Arch Rim');
+      addBridgeCrossing(bNorth, true); // North (start) -> South (end)
+    }
+
+    // Leg 3: West Rim Promenade -> Cross Southern Suspension Bridge Southward & Loop Back North
+    addRim(this.spawnX - 9, this.spawnY + 8, 'Western Canyon Rim');
+    if (bSouth) {
+      addRim(bSouth.centerX - 4, bSouth.start - 10, 'Southern Gorge Trail');
+      addBridgeCrossing(bSouth, true); // North (start) -> South (end)
+      addRim(bSouth.centerX + 11, bSouth.end + 9, 'Red Valley Overlook');
+      addRim(bSouth.centerX - 10, bSouth.end + 8, 'Sunset Canyon Terrace');
+      addBridgeCrossing(bSouth, false); // South (end) -> North (start)
+    }
+
+    // Leg 4: Sweep back through central rim & Grand Crimson Bridge toward the cliff-walled Secret Cave
+    addRim(this.spawnX - 2, this.spawnY + 4, 'Central Rim Return');
+    if (bMain) {
+      addBridgeCrossing(bMain, true);
+    }
+    if (this.secretCave) {
+      addRim(this.secretCave.x, this.secretCave.y + 4, 'Secret Cliff Cave Approach');
+    }
+
+    return route;
   }
 
   private generatePortalLocations(): PortalPoint[] {
@@ -1289,54 +1477,339 @@ export class ProceduralWorld {
     return waterZ > groundZ + 0.04 ? waterZ : null;
   }
 
-  /**
-   * Returns true if (ix, iy) is a rim-edge tile in Emerald Blossom Sanctuary where a colossal
-   * 10-storey waterfall cascades down into a deep gorge or plunge basin.
-   */
-  public isSanctuaryGiantWaterfallAt(ix: number, iy: number): boolean {
-    if (!this.isSanctuary) return false;
-    if (this.isCanyonBridgeAt(ix, iy) || this.isCanyonGorgeChannel(ix, iy)) return false;
-    // Keep immediate spawn tiles and bridge approaches unobstructed
-    if (Math.hypot(ix - this.spawnX, iy - this.spawnY) <= 5.5) return false;
-    if (
-      this.isCanyonBridgeAt(ix - 2, iy) ||
-      this.isCanyonBridgeAt(ix + 2, iy) ||
-      this.isCanyonBridgeAt(ix, iy - 2) ||
-      this.isCanyonBridgeAt(ix, iy + 2)
-    ) {
-      return false;
-    }
-    // Check if directly bordering a sheer 10-storey deep gorge drop
-    const bordersGorge =
-      this.isCanyonGorgeChannel(ix + 1, iy) ||
-      this.isCanyonGorgeChannel(ix - 1, iy) ||
-      this.isCanyonGorgeChannel(ix, iy + 1) ||
-      this.isCanyonGorgeChannel(ix, iy - 1);
-    if (!bordersGorge) return false;
-
-    // Guaranteed dramatic twin 10-storey showcase waterfalls flanking the spawn gorge vista!
-    const sdy = iy - this.spawnY;
-    const sdx = ix - this.spawnX;
-    if (sdx >= 6 && sdx <= 26 && ((sdy >= -10 && sdy <= -5) || (sdy >= 5 && sdy <= 10))) {
-      return true;
-    }
-    // Recurring 10-storey waterfall curtains along all deep emerald gorges across the map
-    const band = Math.sin(ix * 0.17 + iy * 0.13 + (this.seed % 31) * 0.1);
-    return band > 0.62;
+  private makeWaterfallSite(
+    id: string,
+    x: number,
+    y: number,
+    facing: 'n' | 's' | 'e' | 'w',
+    halfWidth: number,
+    crestZ: number,
+    baseZ: number,
+    riverLength: number,
+    giant: boolean
+  ): WaterfallSite {
+    const fx = facing === 'e' ? 1 : facing === 'w' ? -1 : 0;
+    const fy = facing === 's' ? 1 : facing === 'n' ? -1 : 0;
+    const latPad = halfWidth + 6;
+    const backPad = 9;
+    const fwdPad = riverLength + 2;
+    const minX =
+      fx === 0 ? x - latPad : fx > 0 ? x - backPad : x - fwdPad;
+    const maxX =
+      fx === 0 ? x + latPad : fx > 0 ? x + fwdPad : x + backPad;
+    const minY =
+      fy === 0 ? y - latPad : fy > 0 ? y - backPad : y - fwdPad;
+    const maxY =
+      fy === 0 ? y + latPad : fy > 0 ? y + fwdPad : y + backPad;
+    return {
+      id,
+      x,
+      y,
+      facing,
+      halfWidth,
+      crestZ,
+      baseZ,
+      riverLength,
+      giant,
+      minX,
+      maxX,
+      minY,
+      maxY,
+      phase: hash2D(x, y, this.seed + 7129) * Math.PI * 2,
+    };
   }
 
   /**
-   * Computes Red Canyon Abyss elevation:
+   * Generates fixed, architecturally structured Alpine waterfalls (cliff massif + elevated
+   * headwaters basin + wide waterfall chute + plunge pool + meandering glacial outflow river).
+   * Eliminates random floating/isolated waterfalls!
+   */
+  private generateAlpineWaterfalls(): WaterfallSite[] {
+    const sx = this.spawnX; // 128
+    const sy = this.spawnY; // 128
+    // Align cascade axes on even coordinates so stride-2 queries and wide visuals stay crisp
+    const rawSpecs: Array<{
+      id: string;
+      x: number;
+      y: number;
+      facing: 'n' | 's' | 'e' | 'w';
+      halfWidth: number;
+      crestZ: number;
+      riverLength: number;
+    }> = [
+      // Twin dramatic showcase cascades flanking the glacial spawn basin
+      { id: 'wf-alpine-spawn-north', x: sx + 8, y: sy - 10, facing: 's', halfWidth: 2, crestZ: 2.48, riverLength: 22 },
+      { id: 'wf-alpine-spawn-west', x: sx - 12, y: sy + 6, facing: 'e', halfWidth: 2, crestZ: 2.48, riverLength: 20 },
+      // 8 regional Himalayan cliff waterfalls pouring into glacial valley rivers
+      { id: 'wf-alpine-nw', x: 64, y: 68, facing: 's', halfWidth: 3, crestZ: 3.1, riverLength: 30 },
+      { id: 'wf-alpine-ne', x: 188, y: 66, facing: 's', halfWidth: 3, crestZ: 3.1, riverLength: 30 },
+      { id: 'wf-alpine-north', x: 126, y: 48, facing: 's', halfWidth: 3, crestZ: 3.1, riverLength: 28 },
+      { id: 'wf-alpine-west', x: 52, y: 126, facing: 'e', halfWidth: 3, crestZ: 2.48, riverLength: 28 },
+      { id: 'wf-alpine-east', x: 198, y: 124, facing: 'w', halfWidth: 3, crestZ: 2.48, riverLength: 28 },
+      { id: 'wf-alpine-sw', x: 70, y: 188, facing: 'n', halfWidth: 3, crestZ: 3.1, riverLength: 30 },
+      { id: 'wf-alpine-se', x: 186, y: 184, facing: 'w', halfWidth: 3, crestZ: 3.1, riverLength: 28 },
+      { id: 'wf-alpine-south', x: 130, y: 204, facing: 'n', halfWidth: 3, crestZ: 2.48, riverLength: 28 },
+    ];
+
+    const sites: WaterfallSite[] = [];
+    for (const s of rawSpecs) {
+      // Avoid overwriting any monument or shrine plaza
+      let conflict = false;
+      for (const sh of this.shrines) {
+        if (Math.hypot(sh.x - s.x, sh.y - s.y) < 12) {
+          conflict = true;
+          break;
+        }
+      }
+      for (const mon of this.monuments) {
+        if (Math.hypot(mon.x - s.x, mon.y - s.y) < mon.footprintRadius + 10) {
+          conflict = true;
+          break;
+        }
+      }
+      if (conflict) continue;
+      sites.push(
+        this.makeWaterfallSite(s.id, s.x, s.y, s.facing, s.halfWidth, s.crestZ, 0.0, s.riverLength, false)
+      );
+    }
+    return sites;
+  }
+
+  /**
+   * Generates fixed, colossal 10-storey structured waterfalls in Emerald Blossom Sanctuary:
+   * each anchored cleanly at a sheer mossy gorge rim with solid flanking cliffs, an upper
+   * headwaters stream feeding the lip, a 5-tile wide 10-storey cascade, plunge pool, & outflow river!
+   */
+  private generateSanctuaryWaterfalls(): WaterfallSite[] {
+    const sites: WaterfallSite[] = [];
+    const findGorgeEdgeX = (iy: number, side: 'west' | 'east'): number => {
+      const gx = Math.round(this.getMainGorgeCenterX(iy));
+      let cur = gx;
+      if (side === 'west') {
+        while (cur > gx - 12 && this.isCanyonGorgeChannel(cur, iy)) cur--;
+        return cur;
+      }
+      while (cur < gx + 12 && this.isCanyonGorgeChannel(cur, iy)) cur++;
+      return cur;
+    };
+    const findCrossGorgeEdgeY = (ix: number, southGorge: boolean, side: 'north' | 'south'): number => {
+      const gy = Math.round(southGorge ? this.getSouthGorgeCenterY(ix) : this.getCrossGorgeCenterY(ix));
+      let cur = gy;
+      if (side === 'north') {
+        while (cur > gy - 12 && this.isCanyonGorgeChannel(ix, cur)) cur--;
+        return cur;
+      }
+      while (cur < gy + 12 && this.isCanyonGorgeChannel(ix, cur)) cur++;
+      return cur;
+    };
+
+    const tryAdd = (
+      id: string,
+      x: number,
+      y: number,
+      facing: 'n' | 's' | 'e' | 'w',
+      halfWidth: number,
+      riverLength: number
+    ): void => {
+      // Snap cascade axis to even coord so stride-2 inspections always hit the cascade cleanly
+      const sx = facing === 'e' || facing === 'w' ? (x & ~1) : x;
+      const sy = facing === 'n' || facing === 's' ? (y & ~1) : y;
+      // Keep spawn clearing and all suspension bridges unobstructed!
+      if (Math.hypot(sx - this.spawnX, sy - this.spawnY) < 8) return;
+      for (const b of this.canyonBridges) {
+        if (Math.hypot(sx - b.centerX, sy - b.centerY) < 10) return;
+      }
+      for (const ex of sites) {
+        if (Math.hypot(sx - ex.x, sy - ex.y) < 14) return;
+      }
+      sites.push(
+        this.makeWaterfallSite(
+          id,
+          sx,
+          sy,
+          facing,
+          halfWidth,
+          CANYON_RIM_Z,
+          CANYON_ABYSS_Z,
+          riverLength,
+          true
+        )
+      );
+    };
+
+    // 1-3: Dramatic showcase 10-storey waterfalls framing the Spawn Grand Bridge gorge vista!
+    const yNorthVista = this.spawnY - 12;
+    const ySouthVista = this.spawnY + 12;
+    tryAdd('wf-sanc-vista-ne', findGorgeEdgeX(yNorthVista, 'east'), yNorthVista, 'w', 2, 24);
+    tryAdd('wf-sanc-vista-nw', findGorgeEdgeX(yNorthVista - 2, 'west'), yNorthVista - 2, 'e', 2, 24);
+    tryAdd('wf-sanc-vista-se', findGorgeEdgeX(ySouthVista, 'east'), ySouthVista, 'w', 2, 24);
+
+    // 4-8: Regional 10-storey cascades feeding the Northern Serpent Chasm, Southern Rift & Great Rift!
+    tryAdd('wf-sanc-north-west', 86, findCrossGorgeEdgeY(86, false, 'north'), 's', 3, 28);
+    tryAdd('wf-sanc-north-east', 176, findCrossGorgeEdgeY(176, false, 'north'), 's', 3, 28);
+    tryAdd('wf-sanc-south-west', 82, findCrossGorgeEdgeY(82, true, 'south'), 'n', 3, 28);
+    tryAdd('wf-sanc-south-east', 180, findCrossGorgeEdgeY(180, true, 'north'), 's', 3, 28);
+    tryAdd('wf-sanc-far-north', findGorgeEdgeX(64, 'east'), 64, 'w', 3, 28);
+    tryAdd('wf-sanc-far-south', findGorgeEdgeX(198, 'west'), 198, 'e', 3, 28);
+
+    return sites;
+  }
+
+  /**
+   * Evaluates whether tile (ix, iy) belongs to a structured waterfall system:
+   * - 'cascade': the falling waterfall curtain itself
+   * - 'cliff-wall': solid flanking cliff buttresses & back amphitheater framing the waterfall height
+   * - 'headwaters': elevated upper mountain spring / feeding stream pouring into the waterfall crest
+   * - 'plunge-pool': foaming turquoise/glacial basin directly at the waterfall base
+   * - 'outflow-river': continuous meandering water river flowing away from the plunge pool
+   */
+  public sampleWaterfallPart(
+    ix: number,
+    iy: number
+  ): { site: WaterfallSite; kind: WaterfallPartKind } | null {
+    if (this.waterfalls.length === 0) return null;
+    for (let i = 0; i < this.waterfalls.length; i++) {
+      const s = this.waterfalls[i];
+      if (ix < s.minX || ix > s.maxX || iy < s.minY || iy > s.maxY) continue;
+      const fx = s.facing === 'e' ? 1 : s.facing === 'w' ? -1 : 0;
+      const fy = s.facing === 's' ? 1 : s.facing === 'n' ? -1 : 0;
+      const rx = -fy;
+      const ry = fx;
+      const dx = ix - s.x;
+      const dy = iy - s.y;
+      const fwd = dx * fx + dy * fy;
+      const lat = dx * rx + dy * ry;
+      const absLat = Math.abs(lat);
+      const hw = s.halfWidth;
+
+      // 1. Waterfall cascade chute right on the cliff lip (fwd === 0)
+      if (fwd === 0 && absLat <= hw) {
+        return { site: s, kind: 'cascade' };
+      }
+
+      // 2. Elevated source headwaters / upper feeding mountain stream directly behind the crest!
+      if (fwd >= -4 && fwd <= -1 && absLat <= hw) {
+        return { site: s, kind: 'headwaters' };
+      }
+      if (fwd >= -8 && fwd <= -5 && absLat <= Math.max(1, hw - 1)) {
+        return { site: s, kind: 'headwaters' };
+      }
+
+      // 3. Fixed surrounding cliff massif & cheek walls framing the waterfall height!
+      if (fwd >= -6 && fwd <= 1 && absLat >= hw + 1 && absLat <= hw + 2) {
+        return { site: s, kind: 'cliff-wall' };
+      }
+      if (fwd >= -8 && fwd <= -5 && absLat >= Math.max(1, hw - 1) + 1 && absLat <= hw + 2) {
+        return { site: s, kind: 'cliff-wall' };
+      }
+      if (fwd === -9 && absLat <= hw + 2) {
+        return { site: s, kind: 'cliff-wall' };
+      }
+
+      // 4. Foaming plunge pool directly where the waterfall ends!
+      if (fwd >= 1 && fwd <= 3 && absLat <= hw + 1) {
+        return { site: s, kind: 'plunge-pool' };
+      }
+
+      // 5. Continuous winding outflow water river flowing outward from the plunge pool!
+      if (fwd >= 4 && fwd <= s.riverLength) {
+        const meander = Math.sin((fwd - 3) * 0.24 + s.phase) * 2.1;
+        const riverHalfW = s.giant ? 1.85 : 1.35;
+        if (Math.abs(lat - meander) <= riverHalfW) {
+          return { site: s, kind: 'outflow-river' };
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Returns the WaterfallSite at or immediately bordering tile (ix, iy), if any.
+   * Used by 2.5D and 3D renderers to match flanking cliff wall height strictly to the waterfall crest.
+   */
+  public getWaterfallSiteAt(ix: number, iy: number): WaterfallSite | null {
+    const hit = this.sampleWaterfallPart(ix, iy);
+    return hit ? hit.site : null;
+  }
+
+  /**
+   * Returns true if (ix, iy) is a structured colossal 10-storey waterfall cascade tile
+   * in Emerald Blossom Sanctuary.
+   */
+  public isSanctuaryGiantWaterfallAt(ix: number, iy: number): boolean {
+    if (!this.isSanctuary) return false;
+    const hit = this.sampleWaterfallPart(ix, iy);
+    return hit !== null && hit.kind === 'cascade';
+  }
+
+  /**
+   * Pure O(1) analytical far-terrain sampler for 3D valley raymarching beyond the 3x3 loaded
+   * chunk window. NEVER allocates or generates chunks, eliminating the empty grey horizon gap!
+   */
+  public sampleFarHeightfield(ix: number, iy: number): FarHeightfieldSample {
+    if (ix < 0 || iy < 0 || ix >= WORLD_WIDTH || iy >= WORLD_HEIGHT) {
+      return { elev: CANYON_RIM_Z + 1.8, kind: 'cliff' };
+    }
+    if (this.isCanyonBridgeAt(ix, iy)) {
+      return { elev: CANYON_RIM_Z, kind: 'bridge' };
+    }
+    if (this.isSanctuary) {
+      const wf = this.sampleWaterfallPart(ix, iy);
+      if (wf) {
+        if (wf.kind === 'cascade') return { elev: wf.site.crestZ, kind: 'waterfall' };
+        if (wf.kind === 'cliff-wall') return { elev: wf.site.crestZ + 1.8, kind: 'cliff' };
+        if (wf.kind === 'headwaters') return { elev: wf.site.crestZ, kind: 'water' };
+        return { elev: wf.site.baseZ, kind: 'water' };
+      }
+    }
+    if (this.isCanyon && this.isCanyonSecretCaveWallAt(ix, iy)) {
+      return { elev: CANYON_RIM_Z + 1.4, kind: 'cliff' };
+    }
+    if (this.isCanyonGorgeChannel(ix, iy)) {
+      return { elev: CANYON_ABYSS_Z, kind: this.isSanctuary ? 'water' : 'abyss' };
+    }
+    const closestV = this.sampleClosestCanyonValley(ix, iy);
+    if (closestV && closestV.normDist <= 1.04) {
+      const elev = this.computeCanyonElevationRaw(ix, iy);
+      if (this.isSanctuary && closestV.normDist <= 0.24) {
+        return { elev, kind: 'water' };
+      }
+      return { elev, kind: 'rim' };
+    }
+    return { elev: CANYON_RIM_Z, kind: 'rim' };
+  }
+
+  /**
+   * Computes Red Canyon Abyss & Emerald Blossom Sanctuary elevation:
    * - Rim plateau & luxury bridges sit at CANYON_RIM_Z (19.2) with gentle Bryce mesas up to 20.4
-   * - Lethal deep canyon gorges plunge straight down to CANYON_ABYSS_Z (-3.6) — 22.8 units deep!
+   * - Secret Cave cliff massif rises behind the cave mouth at CANYON_RIM_Z + 1.2
+   * - Structured Sanctuary 10-storey waterfalls carve exact cliff walls, upper headwaters,
+   *   plunge pools & outflow rivers
+   * - Deep curved gorges plunge straight down to CANYON_ABYSS_Z (-3.6) — 22.8 units deep!
    * - 13 clustered, non-straight curved valleys carve 10..30 guaranteed stepped jump tiers (0.60/step)
-   *   with organic bends, straight runs, and varied shapes.
    */
   private computeCanyonElevationRaw(ix: number, iy: number): number {
     // Luxury bridges span smoothly at rim altitude
     if (this.isCanyonBridgeAt(ix, iy)) return CANYON_RIM_Z;
 
-    // Ultra-deep lethal curved gorge abyss
+    // Red Canyon Secret Cave: solid sandstone cliff wall directly behind & flanking the cave mouth
+    if (this.isCanyon && this.secretCave) {
+      if (ix === this.secretCave.x && iy === this.secretCave.y) return CANYON_RIM_Z;
+      if (this.isCanyonSecretCaveCourtyardAt(ix, iy)) return CANYON_RIM_Z;
+      if (this.isCanyonSecretCaveWallAt(ix, iy)) return CANYON_RIM_Z + 1.2;
+    }
+
+    // Structured 10-Storey Sanctuary Waterfalls: exact cliff height, headwaters crest, plunge pool & outflow river
+    if (this.isSanctuary) {
+      const wf = this.sampleWaterfallPart(ix, iy);
+      if (wf) {
+        if (wf.kind === 'cliff-wall') return wf.site.crestZ + 1.2;
+        if (wf.kind === 'cascade' || wf.kind === 'headwaters') return wf.site.crestZ;
+        return wf.site.baseZ;
+      }
+    }
+
+    // Ultra-deep lethal curved gorge abyss (or emerald turquoise gorge river on Sanctuary)
     if (this.isCanyonGorgeChannel(ix, iy)) return CANYON_ABYSS_Z;
 
     // Flat spawn rim overlook pad so player spawns calmly looking straight down the crimson bridge & abyss
@@ -1404,6 +1877,15 @@ export class ProceduralWorld {
       }
     }
 
+    // Structured Alpine Waterfalls: fixed cliff massif height, elevated headwaters, & carved valley outflow river!
+    const wf = this.sampleWaterfallPart(ix, iy);
+    if (wf) {
+      if (wf.kind === 'cliff-wall' || wf.kind === 'cascade' || wf.kind === 'headwaters') {
+        return wf.site.crestZ;
+      }
+      return wf.site.baseZ;
+    }
+
     // Dramatic showcase snow mountain ridge just north-east & west of spawn so tall climbable peaks are visible immediately
     const rawTier = this.sampleRawAlpineTier(ix, iy);
     // Smooth ramp away from spawn basin (7.5 -> 16 tiles) so spawn valley steps gently into mountain slopes
@@ -1436,33 +1918,12 @@ export class ProceduralWorld {
   }
 
   /**
-   * Returns true if (wx, wy) in Himavat Alpine Peaks is a scenic cascading waterfall cliff face.
+   * Returns true if (wx, wy) in Himavat Alpine Peaks is a structured cascading waterfall cliff face.
    */
   public isAlpineWaterfallAt(wx: number, wy: number): boolean {
     if (!this.isAlpine) return false;
-    const ix = Math.floor(wx);
-    const iy = Math.floor(wy);
-    const sdx = ix - this.spawnX;
-    const sdy = iy - this.spawnY;
-
-    // Guaranteed iconic showcase twin waterfall cliffs right beside the spawn glacial valley!
-    if (sdy === -8 && (sdx === 7 || sdx === 8 || sdx === 9)) return true;
-    if (sdx === 10 && (sdy === -3 || sdy === -2 || sdy === -1)) return true;
-    if (sdx === -10 && (sdy === 5 || sdy === 6)) return true;
-
-    const myElev = this.getAlpineElevation(ix, iy);
-    if (myElev < 1.24) return false;
-
-    // Procedural cliff waterfalls wherever high snow ledges drop steeply into a lower terrace or glacial valley
-    const nElev = this.getAlpineElevation(ix, iy - 1);
-    const sElev = this.getAlpineElevation(ix, iy + 1);
-    const eElev = this.getAlpineElevation(ix + 1, iy);
-    const wElev = this.getAlpineElevation(ix - 1, iy);
-    const minNeighbor = Math.min(nElev, sElev, eElev, wElev);
-    if (myElev - minNeighbor < 0.58) return false;
-
-    const wfNoise = fbm2D(ix * 0.11, iy * 0.11, this.seed + 1907, 2);
-    return wfNoise > 0.66;
+    const hit = this.sampleWaterfallPart(Math.floor(wx), Math.floor(wy));
+    return hit !== null && hit.kind === 'cascade';
   }
 
   private generateChunk(cx: number, cy: number): WorldChunk {
@@ -1494,53 +1955,13 @@ export class ProceduralWorld {
       }
     }
 
-    // Precompute 20x20 elevation pad & 18x18 waterfall mask ONCE for alpine chunks (18x faster chunk streaming!)
-    let elevPad: Float32Array | null = null;
-    let wfPad: Uint8Array | null = null;
+    // Precompute alpine chunk elevations once for fast 3D/2.5D streaming
     if (isAlpineRealm) {
-      elevPad = new Float32Array(20 * 20);
-      for (let py = 0; py < 20; py++) {
-        const wyP = baseY + py - 2;
-        const rowOff = py * 20;
-        for (let px = 0; px < 20; px++) {
-          elevPad[rowOff + px] = this.computeAlpineElevationRaw(baseX + px - 2, wyP);
-        }
-      }
-      wfPad = new Uint8Array(18 * 18);
-      for (let py = 0; py < 18; py++) {
-        const wyP = baseY + py - 1;
-        const sdy = wyP - this.spawnY;
-        const epRow = (py + 1) * 20;
-        const wfRow = py * 18;
-        for (let px = 0; px < 18; px++) {
-          const wxP = baseX + px - 1;
-          const sdx = wxP - this.spawnX;
-          if (
-            (sdy === -8 && (sdx === 7 || sdx === 8 || sdx === 9)) ||
-            (sdx === 10 && (sdy === -3 || sdy === -2 || sdy === -1)) ||
-            (sdx === -10 && (sdy === 5 || sdy === 6))
-          ) {
-            wfPad[wfRow + px] = 1;
-            continue;
-          }
-          const myE = elevPad[epRow + (px + 1)];
-          if (myE < 1.24) continue;
-          const minN = Math.min(
-            elevPad[epRow - 20 + (px + 1)],
-            elevPad[epRow + 20 + (px + 1)],
-            elevPad[epRow + (px + 2)],
-            elevPad[epRow + px]
-          );
-          if (myE - minN >= 0.58 && fbm2D(wxP * 0.11, wyP * 0.11, this.seed + 1907, 2) > 0.66) {
-            wfPad[wfRow + px] = 1;
-          }
-        }
-      }
       for (let ly = 0; ly < CHUNK_SIZE; ly++) {
-        const epRow = (ly + 2) * 20 + 2;
+        const wyP = baseY + ly;
         const outRow = ly * CHUNK_SIZE;
         for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-          elevations[outRow + lx] = elevPad[epRow + lx];
+          elevations[outRow + lx] = this.computeAlpineElevationRaw(baseX + lx, wyP);
         }
       }
     }
@@ -1625,7 +2046,14 @@ export class ProceduralWorld {
             });
             continue;
           }
-          if (this.secretCave && Math.hypot(wx - this.secretCave.x, wy - this.secretCave.y) <= 2.6) {
+          if (this.isCanyonSecretCaveWallAt(wx, wy)) {
+            // Solid red sandstone cliff wall directly behind & flanking the Secret Cave mouth
+            const dxC = wx - this.secretCave!.x;
+            const dyC = wy - this.secretCave!.y;
+            tiles[idx] = dyC === 1 && Math.abs(dxC) === 3 ? TileType.RedHoodoo : TileType.RockWall;
+            continue;
+          }
+          if (this.isCanyonSecretCaveCourtyardAt(wx, wy)) {
             tiles[idx] = TileType.RedRockSlope;
             continue;
           }
@@ -1777,23 +2205,31 @@ export class ProceduralWorld {
             }
             continue;
           }
+          const wfSanctuary = this.sampleWaterfallPart(wx, wy);
+          if (wfSanctuary) {
+            if (wfSanctuary.kind === 'cascade') {
+              tiles[idx] = TileType.GiantWaterfall;
+              lights.push({
+                x: wx + 0.5,
+                y: wy + 0.5,
+                radius: 13.5,
+                r: 150,
+                g: 245,
+                b: 255,
+                intensity: 1.18,
+                flicker: 0.14,
+              });
+            } else if (wfSanctuary.kind === 'cliff-wall') {
+              tiles[idx] = TileType.RockWall;
+            } else {
+              // Source headwaters above cliff crest, plunge pool at base, and meandering outflow river!
+              tiles[idx] = TileType.Water;
+            }
+            continue;
+          }
           if (this.isCanyonGorgeChannel(wx, wy)) {
             // Deep turquoise river gorges fed by 10-storey waterfalls!
             tiles[idx] = TileType.Water;
-            continue;
-          }
-          if (this.isSanctuaryGiantWaterfallAt(wx, wy)) {
-            tiles[idx] = TileType.GiantWaterfall;
-            lights.push({
-              x: wx + 0.5,
-              y: wy + 0.5,
-              radius: 13.0,
-              r: 150,
-              g: 245,
-              b: 255,
-              intensity: 1.15,
-              flicker: 0.14,
-            });
             continue;
           }
 
@@ -1862,16 +2298,17 @@ export class ProceduralWorld {
         const sdySpawn = wy - this.spawnY;
         const spawnDist = Math.hypot(sdxSpawn, sdySpawn);
         if (isAlpineRealm && Math.abs(sdxSpawn) <= 8 && Math.abs(sdySpawn) <= 8) {
-          // Showcase alpine valley clearing: NO walled courtyard or roads — open snow, tall pines, warm campfires, and nearby waterfall plunge pool!
-          if (sdySpawn === -8 && (sdxSpawn === 7 || sdxSpawn === 8)) {
-            tiles[idx] = TileType.Waterfall;
-            lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 9.0, r: 165, g: 230, b: 255, intensity: 0.95, flicker: 0.12 });
-          } else if (
-            (sdySpawn === -7 || sdySpawn === -6) &&
-            sdxSpawn >= 6 &&
-            sdxSpawn <= 8
-          ) {
-            tiles[idx] = TileType.Water;
+          // Showcase alpine valley clearing: open snow, tall pines, warm campfires, & structured outflow stream!
+          const wfSpawn = this.sampleWaterfallPart(wx, wy);
+          if (wfSpawn) {
+            if (wfSpawn.kind === 'cascade') {
+              tiles[idx] = TileType.Waterfall;
+              lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 9.5, r: 165, g: 230, b: 255, intensity: 0.98, flicker: 0.12 });
+            } else if (wfSpawn.kind === 'cliff-wall') {
+              tiles[idx] = TileType.RockWall;
+            } else {
+              tiles[idx] = TileType.Water;
+            }
           } else if (
             (sdxSpawn === -4 && sdySpawn === -4) ||
             (sdxSpawn === 4 && sdySpawn === 4)
@@ -2031,36 +2468,37 @@ export class ProceduralWorld {
           continue;
         }
 
-        // Himavat Alpine Peaks: snow-only steep mountains, glacial valleys, tall pines, waterfalls, & NO roads (undefined paths!)
-        if (isAlpineRealm && wfPad) {
-          const wfIdx = (ly + 1) * 18 + (lx + 1);
-          if (wfPad[wfIdx]) {
-            tiles[idx] = TileType.Waterfall;
-            lights.push({
-              x: wx + 0.5,
-              y: wy + 0.5,
-              radius: 8.5,
-              r: 170,
-              g: 232,
-              b: 255,
-              intensity: 0.9,
-              flicker: 0.14,
-            });
+        // Himavat Alpine Peaks: snow-only steep mountains, structured cliff waterfalls + outflow rivers, tall pines, & undefined paths!
+        if (isAlpineRealm) {
+          const wfAlpine = this.sampleWaterfallPart(wx, wy);
+          if (wfAlpine) {
+            if (wfAlpine.kind === 'cascade') {
+              tiles[idx] = TileType.Waterfall;
+              lights.push({
+                x: wx + 0.5,
+                y: wy + 0.5,
+                radius: 9.5,
+                r: 170,
+                g: 232,
+                b: 255,
+                intensity: 0.95,
+                flicker: 0.14,
+              });
+            } else if (wfAlpine.kind === 'cliff-wall') {
+              tiles[idx] = TileType.RockWall;
+            } else {
+              // Upper mountain source spring, foaming plunge pool, & meandering glacial outflow river!
+              tiles[idx] = TileType.Water;
+            }
             continue;
           }
 
           const elev = elevations[idx];
-          const nearWaterfall =
-            wfPad[wfIdx - 18] === 1 ||
-            wfPad[wfIdx + 18] === 1 ||
-            wfPad[wfIdx - 1] === 1 ||
-            wfPad[wfIdx + 1] === 1;
 
-          // Glacial river streams & waterfall plunge pools along deep valley floors
+          // Glacial river streams along deep valley floors
           if (elev <= 0.05) {
             const valleyStreamNoise = fbm2D(wx * 0.022, wy * 0.022, this.seed + 419, 3);
-            const inStream = Math.abs(valleyStreamNoise - 0.5) < 0.018;
-            if (nearWaterfall || inStream) {
+            if (Math.abs(valleyStreamNoise - 0.5) < 0.018) {
               tiles[idx] = TileType.Water;
               continue;
             }
