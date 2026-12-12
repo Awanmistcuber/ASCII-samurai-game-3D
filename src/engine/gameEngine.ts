@@ -280,6 +280,7 @@ export class SamuraiGameEngine {
   private wildlife: WildlifeEntity[] = [];
   private activeCheckpoint: { x: number; y: number; z: number; angle: number; name: string } | null = null;
   private canyonAbyssFallTimer = 0;
+  private canyonRainFill = 0;
   private nextCrocId = 1;
   private crocSpawnTimer = 0.4;
   private crocLeapOverlayTimer = 0;
@@ -995,6 +996,7 @@ export class SamuraiGameEngine {
         }
       : null;
     this.canyonAbyssFallTimer = 0;
+    this.canyonRainFill = 0;
     this.crocSpawnTimer = 0.2;
     this.crocLeapOverlayTimer = 0;
     this.wasPlayerInWater = false;
@@ -1087,6 +1089,8 @@ export class SamuraiGameEngine {
     this.crocodiles = [];
     this.crocLeapOverlayTimer = 0;
     this.canyonAbyssFallTimer = 0;
+    this.canyonRainFill =
+      REALMS[realmId].visualTheme === 'canyon' && this.weatherState.current === 'rain' ? 0.58 : 0;
     const isCanyonLoaded = REALMS[realmId].visualTheme === 'canyon';
     this.wildlife = isCanyonLoaded
       ? createCanyonWildlife((x, y) => this.world.getTerrainElevation(x, y))
@@ -1379,18 +1383,29 @@ export class SamuraiGameEngine {
     this.audio.unlock();
     this.ambientAudio.unlock(this.audio.getContext());
 
-    // Himavat Alpine Peaks strictly supports only two weathers: Snow and Rain
+    // Himavat Alpine Peaks strictly supports only two weathers: Snow and Rain;
+    // Red Canyon cycles Clear -> Rain -> Fog (never snow on sun-baked desert rock)
     const next: WeatherType = this.isAlpineRealm()
       ? this.weatherState.current === 'snow'
         ? 'rain'
         : 'snow'
-      : cycleNextWeather(this.weatherState.current);
+      : this.isCanyonRealm()
+        ? this.weatherState.current === 'clear'
+          ? 'rain'
+          : this.weatherState.current === 'rain'
+            ? 'fog'
+            : 'clear'
+        : cycleNextWeather(this.weatherState.current);
     this.weatherState.current = next;
     this.weatherState.intensity = next === 'clear' ? 0 : 0.96;
     this.weatherState.timer = 45;
     if (next === 'rain') {
       // Immediate subtle storm arrival lightning pulse & thunder roll
       this.weatherState.lightningFlash = 0.78;
+      if (this.isCanyonRealm()) {
+        // Fill lower canyon gaps with visible rainwater immediately when monsoon hits (never to the brim!)
+        this.canyonRainFill = Math.max(this.canyonRainFill, 0.62);
+      }
     } else {
       this.weatherState.lightningFlash = 0;
     }
@@ -1398,6 +1413,9 @@ export class SamuraiGameEngine {
       // Mountains remain snow-covered regardless of Snow or Rain weather
       this.seasonState.current = 'winter';
       this.seasonState.snowBuildup = 0.94;
+    } else if (this.isCanyonRealm()) {
+      this.seasonState.current = 'summer';
+      this.seasonState.snowBuildup = 0;
     } else if (next === 'snow') {
       // Immediate visible frost/snow dusting that deepens further as snowfall continues
       this.seasonState.snowBuildup = Math.max(this.seasonState.snowBuildup, 0.28);
@@ -1408,9 +1426,11 @@ export class SamuraiGameEngine {
     this.reactionBanner = {
       text: this.isAlpineRealm()
         ? `ALPINE WEATHER: ${wm.label.toUpperCase()} (SNOW / RAIN)`
-        : `WEATHER: ${wm.label.toUpperCase()}`,
+        : this.isCanyonRealm() && next === 'rain'
+          ? 'CANYON MONSOON — RAINWATER FILLING VALLEY GAPS!'
+          : `WEATHER: ${wm.label.toUpperCase()}`,
       color: next === 'snow' ? '#bae6fd' : next === 'rain' ? '#60a5fa' : next === 'fog' ? '#cbd5e1' : '#f5d27a',
-      timer: 1.5,
+      timer: 1.8,
     };
     this.terminal.invalidateAll();
     this.emitHud();
@@ -1587,6 +1607,7 @@ export class SamuraiGameEngine {
         }
       : null;
     this.canyonAbyssFallTimer = 0;
+    this.canyonRainFill = 0;
     this.crocLeapOverlayTimer = 0;
     this.wasPlayerInWater = false;
     this.clearPools();
@@ -2104,10 +2125,22 @@ export class SamuraiGameEngine {
       this.seasonState.current = 'winter';
       this.seasonState.snowBuildup = Math.max(0.92, this.seasonState.snowBuildup);
     } else if (this.isCanyonRealm()) {
-      // Sun-baked USA Red Canyon stays clear/dry desert air with zero snow
+      // USA Red Canyon stays snow-free desert air, but monsoon rains visibly pool in lower valley gaps
       this.seasonState.current = 'summer';
       this.seasonState.snowBuildup = 0;
+      if (this.weatherState.current === 'snow') {
+        this.weatherState.current = 'rain';
+      }
+      if (this.settings.weatherEffects && this.weatherState.current === 'rain') {
+        this.canyonRainFill = Math.min(
+          1,
+          this.canyonRainFill + dt * 0.095 * Math.max(0.45, this.weatherState.intensity)
+        );
+      } else {
+        this.canyonRainFill = Math.max(0, this.canyonRainFill - dt * 0.032);
+      }
     } else {
+      this.canyonRainFill = 0;
       const seasonAdvanced = stepSeasonState(this.seasonState, this.weatherState, dt);
       if (seasonAdvanced) {
         const sc = getSeasonConfig(this.seasonState.current);
@@ -2136,7 +2169,13 @@ export class SamuraiGameEngine {
         dt,
         (x, y) => {
           const t = this.world.getTileIfLoaded(x, y);
-          return t !== null && t !== TileType.CanyonAbyss && t !== TileType.RedHoodoo && t !== TileType.RockWall;
+          return (
+            t !== null &&
+            t !== TileType.CanyonAbyss &&
+            t !== TileType.RedHoodoo &&
+            t !== TileType.SaguaroCactus &&
+            t !== TileType.RockWall
+          );
         },
         (x, y) => this.world.getTerrainElevationIfLoaded(Math.floor(x), Math.floor(y)) ?? CANYON_RIM_Z
       );
@@ -2379,7 +2418,16 @@ export class SamuraiGameEngine {
       this.executeKatanaSlash();
     }
 
-    const inWater = this.world.isWaterAt(this.playerX, this.playerY);
+    const canyonPoolWaterZ =
+      this.isCanyonRealm() && this.canyonRainFill > 0.02 && !this.world.isCanyonAbyssAt(this.playerX, this.playerY)
+        ? this.world.getCanyonRainWaterLevel(
+            Math.floor(this.playerX),
+            Math.floor(this.playerY),
+            this.canyonRainFill
+          )
+        : null;
+    const inCanyonRainPool = canyonPoolWaterZ !== null && this.playerZ <= canyonPoolWaterZ + 0.15;
+    const inWater = this.world.isWaterAt(this.playerX, this.playerY) || inCanyonRainPool;
     if (inWater && !this.wasPlayerInWater) {
       this.audio.playWaterSplash(true);
       this.spawnWaterSplash(this.playerX, this.playerY, 10);
@@ -2389,11 +2437,17 @@ export class SamuraiGameEngine {
             color: '#7dd3fc',
             timer: 1.7,
           }
-        : {
-            text: 'CROCODILE WATERS — DODGE!',
-            color: '#facc15',
-            timer: 1.9,
-          };
+        : inCanyonRainPool
+          ? {
+              text: 'CANYON RAINWATER POOL!',
+              color: '#38bdf8',
+              timer: 1.8,
+            }
+          : {
+              text: 'CROCODILE WATERS — DODGE!',
+              color: '#facc15',
+              timer: 1.9,
+            };
     }
     this.wasPlayerInWater = inWater;
 
@@ -4295,6 +4349,7 @@ export class SamuraiGameEngine {
         lightningFlash: this.settings.weatherEffects ? this.weatherState.lightningFlash : 0,
         season: this.seasonState.current,
         snowBuildup: this.settings.weatherEffects ? this.seasonState.snowBuildup : 0,
+        canyonRainFill: this.isCanyonRealm() ? this.canyonRainFill : 0,
         sakuraProximity,
         viewTransitionFlash: this.viewTransitionFlash,
       };
@@ -4388,6 +4443,7 @@ export class SamuraiGameEngine {
           plungeFlash: this.plungeFlash,
           verticalLiftOffset: this.isHeightfieldRealm() ? plungeLift : Math.max(plungeLift, zLift) + climbLift,
           playerElevationZ: this.playerZ,
+          canyonRainFill: this.isCanyonRealm() ? this.canyonRainFill : 0,
           unlockedRealms: this.campaign.unlockedRealms,
         },
         this.visibleLightsScratch,

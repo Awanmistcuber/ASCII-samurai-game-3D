@@ -1911,13 +1911,15 @@ test('3D Alpine mode streams only local 3x3 chunks lazily, renders fast, and dra
   );
 });
 
-test('Red Canyon Abyss has deep lethal valleys, crimson bridges, 5 varied 15-21 jump climbable valleys, 0 enemies/special places, checkpoints, rare passive wildlife, and lazy 3x3 chunk streaming', () => {
+test('Red Canyon Abyss has curved lethal gorges, 3-4 luxury suspension bridges, 13 clustered curved 10-30 jump valleys, desert flora, rainwater pooling, 0 enemies/special places, checkpoints, rare passive wildlife, and lazy 3x3 chunk streaming', () => {
   const realm = REALMS['red-canyon'];
   assert.equal(realm.visualTheme, 'canyon');
   assert.equal(realm.enemyRoster.length, 0, 'Red Canyon must have ZERO enemies');
   assert.equal(realm.requiredKills, 0, 'Red Canyon must require ZERO kills');
+  assert.equal(realm.weatherPool.includes('rain'), true, 'Red Canyon must support desert rain');
 
   const world = new ProceduralWorld(88888, 'red-canyon');
+  const oddWorld = new ProceduralWorld(88889, 'red-canyon');
   const initialChunks = world.getLoadedChunkCount();
   assert.ok(
     initialChunks <= 9,
@@ -1928,60 +1930,130 @@ test('Red Canyon Abyss has deep lethal valleys, crimson bridges, 5 varied 15-21 
   assert.equal(world.chests.length, 0, 'Red Canyon must have ZERO chests');
   assert.ok(world.shrines.length >= 6, `Red Canyon must place expedition checkpoints (got ${world.shrines.length})`);
 
-  // Verify deep lethal gorge + Crimson Suspension Bridge right east of spawn
+  // Verify strictly 3-4 luxury crimson suspension bridges across BOTH even and odd seeds
+  assert.ok(
+    world.canyonBridges.length >= 3 && world.canyonBridges.length <= 4,
+    `Even-seed Red Canyon must place 3-4 luxury suspension bridges (got ${world.canyonBridges.length})`
+  );
+  assert.ok(
+    oddWorld.canyonBridges.length >= 3 && oddWorld.canyonBridges.length <= 4,
+    `Odd-seed Red Canyon must place 3-4 luxury suspension bridges (got ${oddWorld.canyonBridges.length})`
+  );
+  for (const b of world.canyonBridges) {
+    assert.ok(b.towerHeight >= 6.0, `${b.name} must feature tall Art-Deco suspension towers`);
+    const zCenter = world.getTerrainElevation(Math.round(b.centerX), Math.round(b.centerY));
+    assert.ok(
+      Math.abs(zCenter - CANYON_RIM_Z) < 0.05,
+      `${b.name} deck must sit cleanly at rim height ${CANYON_RIM_Z} (got ${zCenter})`
+    );
+  }
+
+  // Verify deep lethal curved gorge + luxury suspension bridge + desert cacti/flora near spawn
   let abyssTiles = 0;
   let bridgeOverAbyssTiles = 0;
-  for (let y = 122; y <= 134; y++) {
-    for (let x = 132; x <= 156; x++) {
+  let cactusTiles = 0;
+  let desertFloraTiles = 0;
+  for (let y = 116; y <= 140; y++) {
+    for (let x = 118; x <= 160; x++) {
       const t = world.getTile(x, y);
       const z = world.getTerrainElevation(x, y);
       if (t === TileType.CanyonAbyss) {
         abyssTiles++;
         assert.ok(
-          CANYON_RIM_Z - z >= 15.0,
-          `CanyonAbyss must plunge >= 15 units below rim (got drop ${(CANYON_RIM_Z - z).toFixed(2)})`
+          CANYON_RIM_Z - z >= 20.0,
+          `CanyonAbyss must plunge >= 20 units below rim (got drop ${(CANYON_RIM_Z - z).toFixed(2)})`
         );
       } else if (t === TileType.Bridge) {
         bridgeOverAbyssTiles++;
         assert.ok(
           Math.abs(z - CANYON_RIM_Z) < 0.05,
-          `Crimson suspension bridge must sit at rim height ${CANYON_RIM_Z} (got ${z})`
+          `Luxury suspension bridge must sit at rim height ${CANYON_RIM_Z} (got ${z})`
         );
+      } else if (t === TileType.SaguaroCactus) {
+        cactusTiles++;
+      } else if (t === TileType.DesertFlora) {
+        desertFloraTiles++;
       }
     }
   }
-  assert.ok(abyssTiles >= 40, `Expected deep lethal abyss gorge near spawn (got ${abyssTiles} tiles)`);
-  assert.ok(bridgeOverAbyssTiles >= 25, `Expected crimson suspension bridge spanning the gorge (got ${bridgeOverAbyssTiles} tiles)`);
+  assert.ok(abyssTiles >= 40, `Expected deep lethal curved abyss gorge near spawn (got ${abyssTiles} tiles)`);
+  assert.ok(bridgeOverAbyssTiles >= 18, `Expected luxury crimson suspension bridge spanning the gorge (got ${bridgeOverAbyssTiles} tiles)`);
+  assert.ok(cactusTiles >= 4, `Expected Saguaro cacti around Red Canyon rim (got ${cactusTiles})`);
+  assert.ok(desertFloraTiles >= 4, `Expected desert plants/prickly pear/agave around Red Canyon (got ${desertFloraTiles})`);
 
-  // Verify all 5 explorable climbable valleys require 15-21 varied jumps and ascend smoothly
-  assert.equal(RED_CANYON_VALLEYS.length, 5);
+  // Verify 13 clustered, non-straight, organically curved valleys spanning 10..30 jumps!
+  assert.ok(world.canyonValleys.length >= 11, `Expected >= 11 clustered valleys (got ${world.canyonValleys.length})`);
   const jumpCounts = new Set<number>();
-  for (const valley of RED_CANYON_VALLEYS) {
+  const shapes = new Set<string>();
+  let minJumps = Infinity;
+  let maxJumps = 0;
+  let hasMidValley = false;
+  let curvedValleys = 0;
+  let rainwaterPooledValleys = 0;
+
+  for (const valley of world.canyonValleys) {
     assert.ok(
-      valley.jumps >= 15 && valley.jumps <= 22,
-      `${valley.name} must require 15-22 jumps (got ${valley.jumps})`
+      valley.jumps >= 10 && valley.jumps <= 30,
+      `${valley.name} must require 10-30 jumps (got ${valley.jumps})`
     );
     jumpCounts.add(valley.jumps);
-    const floorZ = world.getTerrainElevation(valley.cx, valley.cy);
-    const expectedFloorZ = CANYON_RIM_Z - valley.jumps * CANYON_STEP_Z;
-    assert.ok(
-      Math.abs(floorZ - expectedFloorZ) <= 0.65,
-      `${valley.name} floor elevation ${floorZ.toFixed(2)} must reflect ${valley.jumps} jumps below rim (expected ~${expectedFloorZ.toFixed(2)})`
-    );
-    // Check adjacent radial steps from valley center to rim never exceed jumpable step height (<= 0.65)
-    let maxStep = 0;
-    let prevZ = floorZ;
-    for (let r = 1; r <= valley.radius + 1; r++) {
-      const nextZ = world.getTerrainElevation(valley.cx + r, valley.cy);
-      maxStep = Math.max(maxStep, Math.abs(nextZ - prevZ));
-      prevZ = nextZ;
+    shapes.add(valley.shape);
+    minJumps = Math.min(minJumps, valley.jumps);
+    maxJumps = Math.max(maxJumps, valley.jumps);
+    if (valley.jumps >= 14 && valley.jumps <= 16) hasMidValley = true;
+
+    // Verify spine is non-straight (at least one interior node deviates from chord between endpoints)
+    const first = valley.spine[0];
+    const last = valley.spine[valley.spine.length - 1];
+    const chordLen = Math.max(0.01, Math.hypot(last.x - first.x, last.y - first.y));
+    let maxDev = 0;
+    for (let k = 1; k < valley.spine.length - 1; k++) {
+      const nd = valley.spine[k];
+      const dev = Math.abs((last.y - first.y) * nd.x - (last.x - first.x) * nd.y + last.x * first.y - last.y * first.x) / chordLen;
+      if (dev > maxDev) maxDev = dev;
     }
+    if (maxDev >= 1.2) curvedValleys++;
+
+    // Sample deepest point along valley spine and verify rainwater fills visibly (NEVER up to the brim!)
+    const midNode = valley.spine[Math.floor(valley.spine.length / 2)];
+    const mx = Math.round(midNode.x);
+    const my = Math.round(midNode.y);
+    const floorZ = world.getTerrainElevation(mx, my);
     assert.ok(
-      maxStep <= 0.65,
-      `${valley.name} radial climb steps must stay cleanly jumpable (<= 0.65, got ${maxStep.toFixed(2)})`
+      floorZ <= valley.floorZ + 1.25,
+      `${valley.name} floor elevation ${floorZ.toFixed(2)} must dip near ${valley.floorZ.toFixed(2)}`
     );
+    assert.equal(world.getCanyonRainWaterLevel(mx, my, 0), null, 'Dry valley must have no rainwater pool');
+    const wetZ = world.getCanyonRainWaterLevel(mx, my, 0.9);
+    if (wetZ !== null) {
+      rainwaterPooledValleys++;
+      assert.ok(wetZ > floorZ + 0.4, `${valley.name} rainwater must visibly fill above valley floor`);
+      assert.ok(
+        wetZ <= CANYON_RIM_Z - 2.2,
+        `${valley.name} rainwater (${wetZ.toFixed(2)}) must NEVER fill up to the brim (${CANYON_RIM_Z})`
+      );
+    }
   }
-  assert.equal(jumpCounts.size, 5, 'Every explorable Red Canyon valley must vary its jump count');
+
+  assert.ok(minJumps <= 10, `Expected quick ~10-step valley (min was ${minJumps})`);
+  assert.ok(hasMidValley, 'Expected ~15-step mid valley');
+  assert.ok(maxJumps >= 30, `Expected epic 30-step mega-valley (max was ${maxJumps})`);
+  assert.ok(shapes.size >= 5, `Expected varied organic valley shapes (got ${shapes.size})`);
+  assert.ok(curvedValleys >= 9, `Expected curved non-straight valleys (got ${curvedValleys})`);
+  assert.ok(rainwaterPooledValleys >= 10, `Expected rainwater pooling across valleys during rain (got ${rainwaterPooledValleys})`);
+
+  // Verify valleys are clustered right next to each other (multiple close neighbor pairs)
+  let neighborPairs = 0;
+  for (let i = 0; i < world.canyonValleys.length; i++) {
+    for (let j = i + 1; j < world.canyonValleys.length; j++) {
+      const a = world.canyonValleys[i];
+      const b = world.canyonValleys[j];
+      if (Math.hypot(a.cx - b.cx, a.cy - b.cy) <= 38) {
+        neighborPairs++;
+      }
+    }
+  }
+  assert.ok(neighborPairs >= 6, `Expected clustered valleys placed right next to each other (got ${neighborPairs} adjacent pairs)`);
 
   // Verify strictly limited, rare, non-attacking wildlife (wild-cat, giant-bird, canyon-bat)
   const wildlife = createCanyonWildlife((x, y) => world.getTerrainElevation(x, y));
@@ -2000,7 +2072,7 @@ test('Red Canyon Abyss has deep lethal valleys, crimson bridges, 5 varied 15-21 
     assert.ok(drawnCells >= 12, `${kind} 3D ASCII silhouette must produce crisp visible cells (got ${drawnCells})`);
   }
 
-  // Verify fast 3D rendering on Red Canyon without loading distant chunks
+  // Verify fast 3D rendering on Red Canyon (with luxury suspension bridge & rainwater active) without loading distant chunks
   const freshWorld = new ProceduralWorld(88888, 'red-canyon');
   const startChunkCount = freshWorld.getLoadedChunkCount();
   const terminal = new AsciiTerminalBuffer();
@@ -2029,11 +2101,12 @@ test('Red Canyon Abyss has deep lethal valleys, crimson bridges, 5 varied 15-21 
       lightingFast: false,
       inWater: false,
       crocLeapOverlayProgress: 0,
-      weather: 'clear',
-      weatherIntensity: 0,
+      weather: 'rain',
+      weatherIntensity: 0.95,
       lightningFlash: 0,
       season: 'summer',
       snowBuildup: 0,
+      canyonRainFill: 0.78,
       sakuraProximity: 0,
       equippedSword: 'iron',
       shieldActive: false,

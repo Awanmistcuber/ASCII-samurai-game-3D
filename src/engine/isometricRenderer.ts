@@ -71,6 +71,7 @@ export interface IsometricViewParams {
   lightningFlash: number;
   season?: SeasonType;
   snowBuildup?: number;
+  canyonRainFill?: number;
   sakuraProximity?: number;
   viewTransitionFlash: number;
 }
@@ -179,6 +180,12 @@ function getIsoTilePalette(
 
     case TileType.CanyonCheckpoint:
       return { topRgb: [255, 214, 114], sideRgb: [188, 92, 46], emissive: true };
+
+    case TileType.SaguaroCactus:
+      return { topRgb: [72, 146, 82], sideRgb: [44, 96, 56] };
+
+    case TileType.DesertFlora:
+      return { topRgb: [112, 162, 88], sideRgb: [148, 72, 42] };
 
     case TileType.TallPine:
       return { topRgb: [224, 242, 252], sideRgb: [42, 92, 68] };
@@ -613,6 +620,11 @@ export class IsometricHybridRenderer {
         }
 
         // On Red Canyon, add subtle warm golden-terracotta altitude shading on climbable valley terraces
+        // AND visibly fill submerged lower valley gaps with shimmering rainwater during rain!
+        const canyonRainWaterZ =
+          theme === 'canyon' && (view.canyonRainFill ?? 0) > 0.015
+            ? world.getCanyonRainWaterLevel(tx, ty, view.canyonRainFill ?? 0)
+            : null;
         if (theme === 'canyon' && tile === TileType.RedRockSlope) {
           const tierBand = Math.floor(Math.max(0, elev.groundZ) / 0.60) % 4;
           if (tierBand === 0) {
@@ -624,11 +636,21 @@ export class IsometricHybridRenderer {
             topB = Math.max(30, topB * 0.88);
           }
         }
+        if (canyonRainWaterZ !== null && tile !== TileType.CanyonAbyss) {
+          const rWave = Math.sin(view.elapsedSec * 3.6 + tx * 0.85 + ty * 0.65) * 0.5 + 0.5;
+          const depthRatio = Math.min(1, (canyonRainWaterZ - elev.groundZ) / 1.8);
+          topR = 26 + rWave * 28 + (1 - depthRatio) * 32;
+          topG = 128 + rWave * 36 + (1 - depthRatio) * 22;
+          topB = 158 + rWave * 42;
+          sideR = 20 + rWave * 16;
+          sideG = 86 + rWave * 24;
+          sideB = 118 + rWave * 28;
+        }
 
         const palette: IsoTilePalette = {
           topRgb: [topR, topG, topB],
           sideRgb: [sideR, sideG, sideB],
-          emissive: basePalette.emissive,
+          emissive: basePalette.emissive || (canyonRainWaterZ !== null && tile !== TileType.CanyonAbyss),
         };
         const depth = tx + ty;
 
@@ -640,8 +662,8 @@ export class IsometricHybridRenderer {
           } else if (tile === TileType.Bridge) {
             // Crimson suspension bridge deck hovers over open chasm air!
             canyonBaseZ = elev.groundZ - 0.45;
-          } else if (tile === TileType.RedHoodoo) {
-            canyonBaseZ = elev.groundZ;
+          } else if (tile === TileType.RedHoodoo || tile === TileType.SaguaroCactus || tile === TileType.DesertFlora) {
+            canyonBaseZ = elev.groundZ - 0.45;
           } else {
             // Sheer vertical cliff drop whenever bordering the deep CanyonAbyss gorge!
             const adjAbyss =
@@ -664,8 +686,17 @@ export class IsometricHybridRenderer {
               : elev.isWall
                 ? Math.min(0, elev.groundZ)
                 : -0.35;
+        const baseTopZ =
+          tile === TileType.TallPine ||
+          tile === TileType.RedHoodoo ||
+          tile === TileType.SaguaroCactus ||
+          tile === TileType.DesertFlora
+            ? elev.groundZ + 0.14
+            : elev.topZ;
         const topZ =
-          tile === TileType.TallPine || tile === TileType.RedHoodoo ? elev.groundZ + 0.22 : elev.topZ;
+          canyonRainWaterZ !== null && tile !== TileType.CanyonAbyss
+            ? Math.max(baseTopZ, canyonRainWaterZ)
+            : baseTopZ;
 
         // Project top diamond center and bottom base center
         const topPt = projectIsometric(
@@ -1550,8 +1581,208 @@ export class IsometricHybridRenderer {
                 };
               },
             });
+          } else if (t === TileType.SaguaroCactus) {
+            // Tall sculpted Saguaro Cactus with ribbed columnar trunk, curved side arms & desert crown blossoms
+            const gZ = world.getTerrainElevation(tx, ty) + 0.12;
+            const pxW = tx + 0.5;
+            const pyW = ty + 0.5;
+            const seed = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
+            const cScale = 0.86 + (seed % 28) / 100;
+            const hasLeftArm = (seed & 3) !== 0;
+            const hasRightArm = ((seed >> 2) & 3) !== 0;
+            const leftArmH = 26 + ((seed >> 4) % 14);
+            const rightArmH = 22 + ((seed >> 7) % 16);
+            items.push({
+              depth: pxW + pyW + 0.12,
+              wx: pxW,
+              wy: pyW,
+              wz: gZ + 1.6,
+              skipWallOcclusion: true,
+              draw: () => {
+                const basePt = proj(pxW, pyW, gZ);
+                const s = (tileWPx / 42) * cScale;
+                const h = 66 * s;
+                ctx.save();
+                // Warm desert shadow
+                ctx.fillStyle = 'rgba(34, 12, 8, 0.42)';
+                ctx.beginPath();
+                ctx.ellipse(basePt.x + 5 * s, basePt.y + 2 * s, 11 * s, 4.8 * s, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+                // Left curved Saguaro arm
+                if (hasLeftArm) {
+                  const ay = basePt.y - leftArmH * s;
+                  ctx.strokeStyle = '#14532d';
+                  ctx.lineWidth = 8.4 * s;
+                  ctx.beginPath();
+                  ctx.moveTo(basePt.x - 2 * s, ay);
+                  ctx.quadraticCurveTo(basePt.x - 14 * s, ay, basePt.x - 14 * s, ay - 16 * s);
+                  ctx.stroke();
+                  ctx.strokeStyle = '#22c55e';
+                  ctx.lineWidth = 4.6 * s;
+                  ctx.beginPath();
+                  ctx.moveTo(basePt.x - 3 * s, ay - 0.5 * s);
+                  ctx.quadraticCurveTo(basePt.x - 14.5 * s, ay - 0.5 * s, basePt.x - 14.5 * s, ay - 16 * s);
+                  ctx.stroke();
+                }
+                // Right curved Saguaro arm
+                if (hasRightArm) {
+                  const ay = basePt.y - rightArmH * s;
+                  ctx.strokeStyle = '#14532d';
+                  ctx.lineWidth = 8.0 * s;
+                  ctx.beginPath();
+                  ctx.moveTo(basePt.x + 2 * s, ay);
+                  ctx.quadraticCurveTo(basePt.x + 13 * s, ay, basePt.x + 13 * s, ay - 15 * s);
+                  ctx.stroke();
+                  ctx.strokeStyle = '#16a34a';
+                  ctx.lineWidth = 4.2 * s;
+                  ctx.beginPath();
+                  ctx.moveTo(basePt.x + 2 * s, ay - 0.5 * s);
+                  ctx.quadraticCurveTo(basePt.x + 12.4 * s, ay - 0.5 * s, basePt.x + 12.4 * s, ay - 15 * s);
+                  ctx.stroke();
+                }
+                // Main ribbed trunk
+                ctx.strokeStyle = '#14532d';
+                ctx.lineWidth = 11.2 * s;
+                ctx.beginPath();
+                ctx.moveTo(basePt.x, basePt.y - 2 * s);
+                ctx.lineTo(basePt.x, basePt.y - h);
+                ctx.stroke();
+                ctx.strokeStyle = '#22c55e';
+                ctx.lineWidth = 6.2 * s;
+                ctx.beginPath();
+                ctx.moveTo(basePt.x - 1.4 * s, basePt.y - 2 * s);
+                ctx.lineTo(basePt.x - 1.4 * s, basePt.y - h);
+                ctx.stroke();
+                ctx.strokeStyle = '#86efac';
+                ctx.lineWidth = 1.6 * s;
+                ctx.beginPath();
+                ctx.moveTo(basePt.x - 2.4 * s, basePt.y - 4 * s);
+                ctx.lineTo(basePt.x - 2.4 * s, basePt.y - h + 2 * s);
+                ctx.stroke();
+                // Delicate cream-gold desert crown blossoms (each in its own path so no connecting fill!)
+                ctx.fillStyle = '#fef08a';
+                ctx.beginPath();
+                ctx.arc(basePt.x, basePt.y - h - 2.5 * s, 2.8 * s, 0, Math.PI * 2);
+                ctx.fill();
+                if (hasLeftArm) {
+                  ctx.beginPath();
+                  ctx.arc(basePt.x - 14.2 * s, basePt.y - (leftArmH + 17) * s, 2.2 * s, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+                if (hasRightArm) {
+                  ctx.beginPath();
+                  ctx.arc(basePt.x + 12.8 * s, basePt.y - (rightArmH + 16) * s, 2.1 * s, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+                ctx.restore();
+                return {
+                  minPxX: basePt.x - 20 * s,
+                  minPxY: basePt.y - h - 8 * s,
+                  maxPxX: basePt.x + 20 * s,
+                  maxPxY: basePt.y + 8 * s,
+                };
+              },
+            });
+          } else if (t === TileType.DesertFlora) {
+            // 3 Desert Flora species: Prickly Pear with magenta blooms, Blue-Green Agave rosette, Flowering Yucca
+            const gZ = world.getTerrainElevation(tx, ty) + 0.08;
+            const pxW = tx + 0.5;
+            const pyW = ty + 0.5;
+            const seed = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
+            const species = seed % 3;
+            items.push({
+              depth: pxW + pyW + 0.05,
+              wx: pxW,
+              wy: pyW,
+              wz: gZ + 0.4,
+              skipWallOcclusion: true,
+              draw: () => {
+                const basePt = proj(pxW, pyW, gZ);
+                const s = tileWPx / 42;
+                ctx.save();
+                ctx.fillStyle = 'rgba(38, 14, 10, 0.35)';
+                ctx.beginPath();
+                ctx.ellipse(basePt.x + 2 * s, basePt.y + 1.5 * s, 10 * s, 4.2 * s, 0, 0, Math.PI * 2);
+                ctx.fill();
+                if (species === 0) {
+                  // Prickly Pear cactus pads + magenta/gold buds
+                  const pads = [
+                    { dx: -6, dy: -6, rx: 5.2, ry: 6.8, rot: -0.32, col: '#15803d' },
+                    { dx: 5, dy: -5, rx: 4.8, ry: 6.2, rot: 0.35, col: '#166534' },
+                    { dx: 0, dy: -12, rx: 5.0, ry: 6.5, rot: 0.05, col: '#22c55e' },
+                  ];
+                  for (const p of pads) {
+                    ctx.save();
+                    ctx.translate(basePt.x + p.dx * s, basePt.y + p.dy * s);
+                    ctx.rotate(p.rot);
+                    ctx.fillStyle = p.col;
+                    ctx.beginPath();
+                    ctx.ellipse(0, 0, p.rx * s, p.ry * s, 0, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                  }
+                  ctx.fillStyle = '#f43f5e';
+                  ctx.beginPath();
+                  ctx.arc(basePt.x - 1 * s, basePt.y - 19 * s, 2.5 * s, 0, Math.PI * 2);
+                  ctx.fill();
+                  ctx.beginPath();
+                  ctx.arc(basePt.x + 8 * s, basePt.y - 11 * s, 2.2 * s, 0, Math.PI * 2);
+                  ctx.fill();
+                } else if (species === 1) {
+                  // Spiky Blue-Green Desert Agave rosette
+                  const blades = [-1.15, -0.75, -0.35, 0.0, 0.35, 0.75, 1.15];
+                  for (let b = 0; b < blades.length; b++) {
+                    const ang = blades[b] - Math.PI * 0.5;
+                    const len = (14 + (b === 3 ? 6 : b === 2 || b === 4 ? 3 : 0)) * s;
+                    ctx.fillStyle = b % 2 === 0 ? '#0d9488' : '#2dd4bf';
+                    ctx.beginPath();
+                    ctx.moveTo(basePt.x - 2.6 * s, basePt.y);
+                    ctx.lineTo(basePt.x + Math.cos(ang) * len, basePt.y + Math.sin(ang) * len);
+                    ctx.lineTo(basePt.x + 2.6 * s, basePt.y);
+                    ctx.closePath();
+                    ctx.fill();
+                  }
+                } else {
+                  // Flowering Desert Yucca with golden-cream flower spire
+                  for (let k = -3; k <= 3; k++) {
+                    ctx.strokeStyle = k % 2 === 0 ? '#65a30d' : '#a3e635';
+                    ctx.lineWidth = 2.0 * s;
+                    ctx.beginPath();
+                    ctx.moveTo(basePt.x, basePt.y);
+                    ctx.lineTo(basePt.x + k * 4.2 * s, basePt.y - (11 - Math.abs(k) * 1.4) * s);
+                    ctx.stroke();
+                  }
+                  ctx.strokeStyle = '#ca8a04';
+                  ctx.lineWidth = 2.0 * s;
+                  ctx.beginPath();
+                  ctx.moveTo(basePt.x, basePt.y - 4 * s);
+                  ctx.lineTo(basePt.x, basePt.y - 26 * s);
+                  ctx.stroke();
+                  ctx.fillStyle = '#fef9c3';
+                  ctx.beginPath();
+                  ctx.arc(basePt.x, basePt.y - 26 * s, 3.6 * s, 0, Math.PI * 2);
+                  ctx.fill();
+                  ctx.beginPath();
+                  ctx.arc(basePt.x - 2.2 * s, basePt.y - 22 * s, 2.5 * s, 0, Math.PI * 2);
+                  ctx.fill();
+                  ctx.beginPath();
+                  ctx.arc(basePt.x + 2.2 * s, basePt.y - 21 * s, 2.5 * s, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+                ctx.restore();
+                return {
+                  minPxX: basePt.x - 16 * s,
+                  minPxY: basePt.y - 30 * s,
+                  maxPxX: basePt.x + 16 * s,
+                  maxPxY: basePt.y + 6 * s,
+                };
+              },
+            });
           } else if (t === TileType.Bridge) {
-            // Vivid crimson suspension bridge railings & vertical cables suspended above the abyss
+            // Luxury Crimson & Gold Suspension Bridge ornamental edge balustrade & brass deck lamps
             const gZ = world.getTerrainElevation(tx, ty) + 0.16;
             const pxW = tx + 0.5;
             const pyW = ty + 0.5;
@@ -1560,54 +1791,99 @@ export class IsometricHybridRenderer {
             const edgeW = getTile(tx - 1, ty) !== TileType.Bridge;
             const edgeE = getTile(tx + 1, ty) !== TileType.Bridge;
             if (edgeN || edgeS || edgeW || edgeE) {
+              const hasDeckLamp = ((tx + ty) & 3) === 0;
               items.push({
                 depth: pxW + pyW + 0.35,
                 wx: pxW,
                 wy: pyW,
-                wz: gZ + 0.65,
+                wz: gZ + 0.72,
                 skipWallOcclusion: true,
                 draw: () => {
                   const s = tileWPx / 42;
-                  const railH = 16 * s;
+                  const railH = 18 * s;
                   const pNW = proj(tx, ty, gZ);
                   const pNE = proj(tx + 1, ty, gZ);
                   const pSW = proj(tx, ty + 1, gZ);
                   const pSE = proj(tx + 1, ty + 1, gZ);
                   ctx.save();
-                  const drawRail = (a: { x: number; y: number }, b: { x: number; y: number }) => {
-                    // Vertical steel posts
-                    ctx.strokeStyle = '#991b1b';
+                  const drawLuxuryBalustrade = (
+                    a: { x: number; y: number },
+                    b: { x: number; y: number }
+                  ) => {
+                    const mx = (a.x + b.x) * 0.5;
+                    const my = (a.y + b.y) * 0.5;
+                    // Deep crimson base girder
+                    ctx.strokeStyle = '#7f1d1d';
+                    ctx.lineWidth = 3.2 * s;
+                    ctx.beginPath();
+                    ctx.moveTo(a.x, a.y);
+                    ctx.lineTo(b.x, b.y);
+                    ctx.stroke();
+                    // Ornamental filigree vertical posts & diamond lattice
+                    ctx.strokeStyle = '#b91c1c';
                     ctx.lineWidth = 2.0 * s;
                     ctx.beginPath();
                     ctx.moveTo(a.x, a.y);
                     ctx.lineTo(a.x, a.y - railH);
                     ctx.moveTo(b.x, b.y);
                     ctx.lineTo(b.x, b.y - railH);
-                    ctx.moveTo((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
-                    ctx.lineTo((a.x + b.x) * 0.5, (a.y + b.y) * 0.5 - railH);
+                    ctx.moveTo(mx, my);
+                    ctx.lineTo(mx, my - railH);
                     ctx.stroke();
-                    // Glowing crimson top handrail & mid cable
-                    ctx.strokeStyle = '#ef4444';
-                    ctx.lineWidth = 2.6 * s;
+                    // Gilded Art-Deco diagonal lattice filigree
+                    ctx.strokeStyle = 'rgba(251, 191, 36, 0.78)';
+                    ctx.lineWidth = 1.15 * s;
+                    ctx.beginPath();
+                    ctx.moveTo(a.x, a.y - 2 * s);
+                    ctx.lineTo(mx, my - railH + 2 * s);
+                    ctx.lineTo(b.x, b.y - 2 * s);
+                    ctx.stroke();
+                    // Vivid crimson-scarlet main handrail + golden top trim
+                    ctx.strokeStyle = '#dc2626';
+                    ctx.lineWidth = 3.0 * s;
                     ctx.beginPath();
                     ctx.moveTo(a.x, a.y - railH);
                     ctx.lineTo(b.x, b.y - railH);
                     ctx.stroke();
-                    ctx.strokeStyle = '#fca5a5';
-                    ctx.lineWidth = 1.2 * s;
+                    ctx.strokeStyle = '#fde68a';
+                    ctx.lineWidth = 1.3 * s;
                     ctx.beginPath();
-                    ctx.moveTo(a.x, a.y - railH * 0.52);
-                    ctx.lineTo(b.x, b.y - railH * 0.52);
+                    ctx.moveTo(a.x, a.y - railH - 1.2 * s);
+                    ctx.lineTo(b.x, b.y - railH - 1.2 * s);
                     ctx.stroke();
+                    // Warm glowing brass deck lamp post on alternating balustrade spans
+                    if (hasDeckLamp) {
+                      ctx.strokeStyle = '#f59e0b';
+                      ctx.lineWidth = 2.2 * s;
+                      ctx.beginPath();
+                      ctx.moveTo(mx, my - railH);
+                      ctx.lineTo(mx, my - railH - 11 * s);
+                      ctx.stroke();
+                      const glow = ctx.createRadialGradient(
+                        mx,
+                        my - railH - 12 * s,
+                        0.5,
+                        mx,
+                        my - railH - 12 * s,
+                        10 * s
+                      );
+                      glow.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
+                      glow.addColorStop(0.5, 'rgba(251, 191, 36, 0.35)');
+                      glow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+                      ctx.fillStyle = glow;
+                      ctx.beginPath();
+                      ctx.arc(mx, my - railH - 12 * s, 10 * s, 0, Math.PI * 2);
+                      ctx.fill();
+                    }
                   };
-                  if (edgeN) drawRail(pNW, pNE);
-                  if (edgeS) drawRail(pSW, pSE);
-                  if (edgeW) drawRail(pNW, pSW);
-                  if (edgeE) drawRail(pNE, pSE);
+                  if (edgeN) drawLuxuryBalustrade(pNW, pNE);
+                  if (edgeS) drawLuxuryBalustrade(pSW, pSE);
+                  if (edgeW) drawLuxuryBalustrade(pNW, pSW);
+                  if (edgeE) drawLuxuryBalustrade(pNE, pSE);
                   ctx.restore();
-                  const minPxX = Math.min(pNW.x, pNE.x, pSW.x, pSE.x) - 4;
-                  const maxPxX = Math.max(pNW.x, pNE.x, pSW.x, pSE.x) + 4;
-                  const minPxY = Math.min(pNW.y, pNE.y, pSW.y, pSE.y) - railH - 4;
+                  const minPxX = Math.min(pNW.x, pNE.x, pSW.x, pSE.x) - 10;
+                  const maxPxX = Math.max(pNW.x, pNE.x, pSW.x, pSE.x) + 10;
+                  const minPxY = Math.min(pNW.y, pNE.y, pSW.y, pSE.y) - railH - 16 * s;
                   const maxPxY = Math.max(pNW.y, pNE.y, pSW.y, pSE.y) + 4;
                   return { minPxX, minPxY, maxPxX, maxPxY };
                 },
@@ -1691,8 +1967,260 @@ export class IsometricHybridRenderer {
                 };
               },
             });
+          } else if (
+            t === TileType.RedRockSlope &&
+            (view.canyonRainFill ?? 0) > 0.02 &&
+            ((tx * 3 + ty * 7) & 3) === 0
+          ) {
+            // Animated concentric raindrop ripples shimmering across pooled rainwater in valley basins!
+            const waterZ = world.getCanyonRainWaterLevel(tx, ty, view.canyonRainFill ?? 0);
+            if (waterZ !== null) {
+              const pxW = tx + 0.5;
+              const pyW = ty + 0.5;
+              items.push({
+                depth: pxW + pyW + 0.02,
+                wx: pxW,
+                wy: pyW,
+                wz: waterZ + 0.04,
+                skipWallOcclusion: true,
+                draw: () => {
+                  const pt = proj(pxW, pyW, waterZ + 0.04);
+                  const s = tileWPx / 42;
+                  const phase = ((view.elapsedSec * 1.65 + (tx * 0.37 + ty * 0.53)) % 1 + 1) % 1;
+                  const rx = (3.5 + phase * 14) * s;
+                  const ry = rx * 0.46;
+                  const alpha = (1 - phase) * 0.65;
+                  ctx.save();
+                  ctx.strokeStyle = `rgba(186, 244, 255, ${alpha.toFixed(3)})`;
+                  ctx.lineWidth = 1.4 * s;
+                  ctx.beginPath();
+                  ctx.ellipse(pt.x, pt.y, rx, ry, 0, 0, Math.PI * 2);
+                  ctx.stroke();
+                  ctx.restore();
+                  return {
+                    minPxX: pt.x - rx - 2,
+                    minPxY: pt.y - ry - 2,
+                    maxPxX: pt.x + rx + 2,
+                    maxPxY: pt.y + ry + 2,
+                  };
+                },
+              });
+            }
           }
         }
+      }
+
+      // 0.06. Luxury Art-Deco Crimson Suspension Bridges (twin gilded towers, parabolic catenary cables,
+      //       vertical steel suspender hangers, backstay cliff anchors, and beacon spires)
+      for (let bIdx = 0; bIdx < world.canyonBridges.length; bIdx++) {
+        const b = world.canyonBridges[bIdx];
+        if (Math.hypot(b.centerX - view.camX, b.centerY - view.camY) > 30) continue;
+        const deckZ = world.getTerrainElevation(Math.round(b.centerX), Math.round(b.centerY)) + 0.16;
+        const isEW = b.orientation === 'ew';
+        const hw = b.halfWidth;
+        const towerH = b.towerHeight;
+
+        items.push({
+          depth: b.centerX + b.centerY + 1.1,
+          wx: b.centerX,
+          wy: b.centerY,
+          wz: deckZ + towerH * 0.5,
+          skipWallOcclusion: true,
+          draw: () => {
+            const s = tileWPx / 42;
+            ctx.save();
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            const drawArtDecoTower = (txW: number, tyW: number) => {
+              const pL0 = isEW ? proj(txW, tyW - hw, deckZ) : proj(txW - hw, tyW, deckZ);
+              const pR0 = isEW ? proj(txW, tyW + hw, deckZ) : proj(txW + hw, tyW, deckZ);
+              const pLTop = isEW ? proj(txW, tyW - hw, deckZ + towerH) : proj(txW - hw, tyW, deckZ + towerH);
+              const pRTop = isEW ? proj(txW, tyW + hw, deckZ + towerH) : proj(txW + hw, tyW, deckZ + towerH);
+              const pLMid = isEW ? proj(txW, tyW - hw, deckZ + towerH * 0.55) : proj(txW - hw, tyW, deckZ + towerH * 0.55);
+              const pRMid = isEW ? proj(txW, tyW + hw, deckZ + towerH * 0.55) : proj(txW + hw, tyW, deckZ + towerH * 0.55);
+              const pLHi = isEW ? proj(txW, tyW - hw, deckZ + towerH * 0.84) : proj(txW - hw, tyW, deckZ + towerH * 0.84);
+              const pRHi = isEW ? proj(txW, tyW + hw, deckZ + towerH * 0.84) : proj(txW + hw, tyW, deckZ + towerH * 0.84);
+
+              // Stepped Art-Deco crimson-and-gold masonry pedestals
+              for (const base of [pL0, pR0]) {
+                ctx.fillStyle = '#7f1d1d';
+                ctx.fillRect(base.x - 5.2 * s, base.y - 6 * s, 10.4 * s, 7 * s);
+                ctx.fillStyle = '#f59e0b';
+                ctx.fillRect(base.x - 5.6 * s, base.y - 7.4 * s, 11.2 * s, 1.8 * s);
+              }
+              // Diagonal steel X-truss cross-bracing between twin piers
+              ctx.strokeStyle = 'rgba(185, 28, 28, 0.9)';
+              ctx.lineWidth = 2.0 * s;
+              ctx.beginPath();
+              ctx.moveTo(pLMid.x, pLMid.y);
+              ctx.lineTo(pRHi.x, pRHi.y);
+              ctx.moveTo(pRMid.x, pRMid.y);
+              ctx.lineTo(pLHi.x, pLHi.y);
+              ctx.stroke();
+
+              // Gilded Art-Deco portal arch beam & upper crown crossbeam
+              ctx.strokeStyle = '#991b1b';
+              ctx.lineWidth = 5.4 * s;
+              ctx.beginPath();
+              ctx.moveTo(pLMid.x, pLMid.y);
+              ctx.quadraticCurveTo((pLMid.x + pRMid.x) * 0.5, (pLMid.y + pRMid.y) * 0.5 - 9 * s, pRMid.x, pRMid.y);
+              ctx.moveTo(pLHi.x, pLHi.y);
+              ctx.lineTo(pRHi.x, pRHi.y);
+              ctx.stroke();
+
+              ctx.strokeStyle = '#fbbf24';
+              ctx.lineWidth = 1.8 * s;
+              ctx.beginPath();
+              ctx.moveTo(pLMid.x, pLMid.y - 2 * s);
+              ctx.quadraticCurveTo((pLMid.x + pRMid.x) * 0.5, (pLMid.y + pRMid.y) * 0.5 - 11 * s, pRMid.x, pRMid.y - 2 * s);
+              ctx.moveTo(pLHi.x, pLHi.y - 2.2 * s);
+              ctx.lineTo(pRHi.x, pRHi.y - 2.2 * s);
+              ctx.stroke();
+
+              // Twin towering crimson steel piers with golden edge inlays
+              for (const [bPt, tPt] of [
+                [pL0, pLTop],
+                [pR0, pRTop],
+              ]) {
+                ctx.strokeStyle = '#7f1d1d';
+                ctx.lineWidth = 7.4 * s;
+                ctx.beginPath();
+                ctx.moveTo(bPt.x, bPt.y);
+                ctx.lineTo(tPt.x, tPt.y);
+                ctx.stroke();
+
+                ctx.strokeStyle = '#dc2626';
+                ctx.lineWidth = 4.4 * s;
+                ctx.beginPath();
+                ctx.moveTo(bPt.x - 0.8 * s, bPt.y);
+                ctx.lineTo(tPt.x - 0.8 * s, tPt.y);
+                ctx.stroke();
+
+                ctx.strokeStyle = '#fde68a';
+                ctx.lineWidth = 1.25 * s;
+                ctx.beginPath();
+                ctx.moveTo(bPt.x - 2.2 * s, bPt.y - 4 * s);
+                ctx.lineTo(tPt.x - 2.2 * s, tPt.y);
+                ctx.stroke();
+
+                // Art-Deco gilded finial spire & warm glowing beacon orb
+                ctx.strokeStyle = '#f59e0b';
+                ctx.lineWidth = 2.4 * s;
+                ctx.beginPath();
+                ctx.moveTo(tPt.x, tPt.y);
+                ctx.lineTo(tPt.x, tPt.y - 12 * s);
+                ctx.stroke();
+
+                const pulse = 0.78 + 0.22 * Math.sin(view.elapsedSec * 2.8 + txW);
+                const orbGrad = ctx.createRadialGradient(
+                  tPt.x,
+                  tPt.y - 13 * s,
+                  0.6,
+                  tPt.x,
+                  tPt.y - 13 * s,
+                  11 * s
+                );
+                orbGrad.addColorStop(0, `rgba(254, 249, 195, ${pulse.toFixed(2)})`);
+                orbGrad.addColorStop(0.45, `rgba(251, 191, 36, ${(pulse * 0.45).toFixed(2)})`);
+                orbGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+                ctx.fillStyle = orbGrad;
+                ctx.beginPath();
+                ctx.arc(tPt.x, tPt.y - 13 * s, 11 * s, 0, Math.PI * 2);
+                ctx.fill();
+              }
+            };
+
+            const drawSuspensionCableSide = (sideSign: number) => {
+              const lateral = sideSign * hw;
+              const aX = isEW ? b.towerA.x : b.towerA.x + lateral;
+              const aY = isEW ? b.towerA.y + lateral : b.towerA.y;
+              const bX = isEW ? b.towerB.x : b.towerB.x + lateral;
+              const bY = isEW ? b.towerB.y + lateral : b.towerB.y;
+              const ancAX = isEW ? b.start - 1.2 : b.towerA.x + lateral;
+              const ancAY = isEW ? b.towerA.y + lateral : b.start - 1.2;
+              const ancBX = isEW ? b.end + 1.2 : b.towerB.x + lateral;
+              const ancBY = isEW ? b.towerB.y + lateral : b.end + 1.2;
+
+              // 1. Vertical steel suspender hanger cables dropping from parabolic main catenary to deck
+              const hangerCount = 11;
+              ctx.strokeStyle = 'rgba(254, 215, 170, 0.72)';
+              ctx.lineWidth = 1.15 * s;
+              ctx.beginPath();
+              for (let k = 1; k < hangerCount; k++) {
+                const u = k / hangerCount;
+                const wxH = aX + (bX - aX) * u;
+                const wyH = aY + (bY - aY) * u;
+                const sag = 4 * u * (1 - u);
+                const cableZ = deckZ + towerH - sag * (towerH - 1.15);
+                const topH = proj(wxH, wyH, cableZ);
+                const botH = proj(wxH, wyH, deckZ + 0.45);
+                ctx.moveTo(topH.x, topH.y);
+                ctx.lineTo(botH.x, botH.y);
+              }
+              ctx.stroke();
+
+              // 2. Main parabolic suspension cable + cliff anchor backstays (crimson steel core + golden specular)
+              const segs = 16;
+              const drawPath = (color: string, width: number, yOff: number) => {
+                ctx.strokeStyle = color;
+                ctx.lineWidth = width;
+                ctx.beginPath();
+                const pAncA = proj(ancAX, ancAY, deckZ + 0.2);
+                const pTopA = proj(aX, aY, deckZ + towerH);
+                const pTopB = proj(bX, bY, deckZ + towerH);
+                const pAncB = proj(ancBX, ancBY, deckZ + 0.2);
+                ctx.moveTo(pAncA.x, pAncA.y + yOff);
+                ctx.lineTo(pTopA.x, pTopA.y + yOff);
+                for (let k = 1; k <= segs; k++) {
+                  const u = k / segs;
+                  const wxC = aX + (bX - aX) * u;
+                  const wyC = aY + (bY - aY) * u;
+                  const sag = 4 * u * (1 - u);
+                  const cz = deckZ + towerH - sag * (towerH - 1.15);
+                  const pt = proj(wxC, wyC, cz);
+                  ctx.lineTo(pt.x, pt.y + yOff);
+                }
+                ctx.lineTo(pAncB.x, pAncB.y + yOff);
+                ctx.stroke();
+                // Gilded anchor saddle caps
+                void pTopB;
+              };
+              drawPath('#7f1d1d', 4.0 * s, 0);
+              drawPath('#ef4444', 2.2 * s, -0.5 * s);
+              drawPath('rgba(253, 224, 71, 0.78)', 0.95 * s, -1.2 * s);
+            };
+
+            // Golden centerline runner inlaid down the luxury bridge deck
+            const deckStart = isEW ? proj(b.start, b.centerY + 0.5, deckZ + 0.05) : proj(b.centerX + 0.5, b.start, deckZ + 0.05);
+            const deckEnd = isEW ? proj(b.end, b.centerY + 0.5, deckZ + 0.05) : proj(b.centerX + 0.5, b.end, deckZ + 0.05);
+            ctx.strokeStyle = 'rgba(251, 191, 36, 0.42)';
+            ctx.lineWidth = 2.0 * s;
+            ctx.setLineDash([5 * s, 5 * s]);
+            ctx.beginPath();
+            ctx.moveTo(deckStart.x, deckStart.y);
+            ctx.lineTo(deckEnd.x, deckEnd.y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Back suspension cable -> Twin Art-Deco Towers -> Front suspension cable
+            drawSuspensionCableSide(-1);
+            drawArtDecoTower(b.towerA.x, b.towerA.y);
+            drawArtDecoTower(b.towerB.x, b.towerB.y);
+            drawSuspensionCableSide(1);
+
+            ctx.restore();
+            const pA = proj(b.towerA.x, b.towerA.y, deckZ + towerH);
+            const pB = proj(b.towerB.x, b.towerB.y, deckZ + towerH);
+            const pBase = proj(b.centerX, b.centerY, deckZ);
+            return {
+              minPxX: Math.min(pA.x, pB.x, pBase.x) - 180 * s,
+              minPxY: Math.min(pA.y, pB.y, pBase.y) - 40 * s,
+              maxPxX: Math.max(pA.x, pB.x, pBase.x) + 180 * s,
+              maxPxY: Math.max(pA.y, pB.y, pBase.y) + 80 * s,
+            };
+          },
+        });
       }
     }
 

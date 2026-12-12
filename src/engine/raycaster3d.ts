@@ -65,7 +65,9 @@ export function is3DPropTile(tile: TileType): boolean {
     tile === TileType.RelicAltar ||
     tile === TileType.MonumentArch ||
     tile === TileType.RedHoodoo ||
-    tile === TileType.CanyonCheckpoint
+    tile === TileType.CanyonCheckpoint ||
+    tile === TileType.SaguaroCactus ||
+    tile === TileType.DesertFlora
   );
 }
 
@@ -231,6 +233,7 @@ export interface FirstPersonViewState {
   plungeFlash?: number;
   verticalLiftOffset?: number;
   playerElevationZ?: number;
+  canyonRainFill?: number;
   unlockedRealms?: readonly RealmId[];
 }
 
@@ -816,10 +819,13 @@ export class WolfensteinAsciiRenderer {
 
         let prevTile = startTile;
         let prevElev = startElev;
+        let prevMapX = startMapX;
+        let prevMapY = startMapY;
         let prevDist = 0.14;
         let topDrawnRow = rows;
         let side: 0 | 1 = 0;
         const maxSteps = isCanyon3D ? 36 : 28;
+        const canyonRainFill = isCanyon3D ? (view.canyonRainFill ?? 0) : 0;
 
         for (let step = 0; step < maxSteps; step++) {
           if (sideDistX < sideDistY) {
@@ -841,20 +847,28 @@ export class WolfensteinAsciiRenderer {
           const nextElev =
             nextTile !== null ? (world.getTerrainElevationIfLoaded(mapX, mapY) ?? prevElev) : prevElev;
 
-          // 1) Paint horizontal snow/water/shrine plateau surface of (prevTile, prevElev) across [prevDist..currDist]
-          if (prevElev < alpineEyeZ - 0.02 && topDrawnRow > 0) {
-            const dzEye = alpineEyeZ - prevElev;
+          // Rainwater pooling surface altitude inside Red Canyon valley gaps (never up to the rim!)
+          const isCanyonAbyssPlat = isCanyon3D && prevTile === TileType.CanyonAbyss;
+          const rainWaterZ =
+            isCanyon3D && canyonRainFill > 0.015 && !isCanyonAbyssPlat
+              ? world.getCanyonRainWaterLevel(prevMapX, prevMapY, canyonRainFill)
+              : null;
+          const isCanyonRainPool = rainWaterZ !== null;
+          const surfaceElev = isCanyonRainPool ? Math.max(prevElev, rainWaterZ) : prevElev;
+
+          // 1) Paint horizontal snow/water/sandstone/rain-pool plateau surface across [prevDist..currDist]
+          if (surfaceElev < alpineEyeZ - 0.02 && topDrawnRow > 0) {
+            const dzEye = alpineEyeZ - surfaceElev;
             const platNearRaw = Math.floor(horizon + (dzEye * alpineElevScale) / prevDist);
             const platFarRaw = Math.floor(horizon + (dzEye * alpineElevScale) / currDist);
             const platNear = Math.min(topDrawnRow - 1, platNearRaw);
             const platFar = Math.max(0, platFarRaw);
 
             if (platNear >= platFar) {
-              const altLift = Math.min(28, prevElev * 8.5);
+              const altLift = Math.min(28, surfaceElev * 8.5);
               const isDropEdge = nextTile !== null && !isRaycastWallTile(nextTile) && nextElev < prevElev - 0.25;
               const isAbyssDropEdge = isCanyon3D && nextTile === TileType.CanyonAbyss;
               const isWaterPlat = prevTile === TileType.Water;
-              const isCanyonAbyssPlat = isCanyon3D && prevTile === TileType.CanyonAbyss;
               const isCanyonBridgePlat = isCanyon3D && prevTile === TileType.Bridge;
               const isRoadPlat =
                 prevTile === TileType.StoneRoad ||
@@ -886,17 +900,19 @@ export class WolfensteinAsciiRenderer {
 
                 if (isCanyonAbyssPlat) {
                   // Ultra-deep canyon gorge floor far below with shimmering Grand Canyon emerald-turquoise river!
-                  const ripple = Math.sin(wxF * 3.8 + tSec * 3.2 + Math.cos(wyF * 2.9));
-                  const centerRiver = Math.abs(Math.sin((wxF + wyF) * 0.25)) < 0.72;
+                  const ripple = Math.sin(wxF * 3.8 + tSec * (3.2 + canyonRainFill * 2.4) + Math.cos(wyF * 2.9));
+                  const riverWidth = 0.72 + canyonRainFill * 0.24;
+                  const centerRiver = Math.abs(Math.sin((wxF + wyF) * 0.25)) < riverWidth;
                   if (centerRiver) {
-                    ch = ripple > 0.36 ? 126 : ripple < -0.36 ? 61 : 45; // '~' '=' '-'
-                    fr = ripple > 0.36 ? 118 : 42;
-                    fg = ripple > 0.36 ? 242 : 196;
-                    fb = ripple > 0.36 ? 226 : 182;
-                    br = 10;
-                    bg = 48;
-                    bb = 54;
-                    bold = ripple > 0.48 ? 1 : 0;
+                    const foam = canyonRainFill > 0.25 && ripple > 0.62;
+                    ch = foam ? 42 : ripple > 0.36 ? 126 : ripple < -0.36 ? 61 : 45;
+                    fr = foam ? 215 : ripple > 0.36 ? 118 : 42;
+                    fg = foam ? 248 : ripple > 0.36 ? 242 : 196;
+                    fb = foam ? 255 : ripple > 0.36 ? 226 : 182;
+                    br = 12 + canyonRainFill * 14;
+                    bg = 52 + canyonRainFill * 32;
+                    bb = 62 + canyonRainFill * 38;
+                    bold = ripple > 0.44 ? 1 : 0;
                   } else {
                     ch = 58;
                     fr = 76;
@@ -906,28 +922,49 @@ export class WolfensteinAsciiRenderer {
                     bg = 10;
                     bb = 10;
                   }
+                } else if (isCanyonRainPool) {
+                  // Shimmering desert monsoon rainwater pooled in lower valley gaps (visibly wet, never to the rim!)
+                  const ripple = Math.sin(wxF * 4.4 + tSec * 4.2 + Math.cos(wyF * 3.9));
+                  const rainRing = ((Math.floor(wxF * 3 + tSec * 2) * 17 + Math.floor(wyF * 3) * 31) % 19) === 0;
+                  ch = rainRing ? 111 : ripple > 0.38 ? 126 : ripple < -0.35 ? 61 : 45; // 'o' '~' '=' '-'
+                  fr = rainRing ? 220 : ripple > 0.38 ? 132 : 76;
+                  fg = rainRing ? 248 : ripple > 0.38 ? 228 : 194;
+                  fb = rainRing ? 255 : ripple > 0.38 ? 248 : 226;
+                  br = 22;
+                  bg = 78 + Math.max(0, ripple * 16);
+                  bb = 108 + Math.max(0, ripple * 22);
+                  bold = rainRing || ripple > 0.52 ? 1 : 0;
                 } else if (isCanyonBridgePlat) {
-                  // Iconic Crimson Suspension Bridge deck planks & scarlet safety edge rails!
-                  const railEdge =
-                    fx < 0.11 || fx > 0.89 || fy < 0.11 || fy > 0.89;
+                  // Luxury Crimson & Gold Suspension Bridge deck planks, golden centerline inlay & gilded balustrades!
+                  const railEdge = fx < 0.12 || fx > 0.88 || fy < 0.12 || fy > 0.88;
+                  const goldInlay = Math.abs(fx - 0.5) < 0.08 || Math.abs(fy - 0.5) < 0.08;
                   const plankSeam = ((Math.floor(fx * 6) + Math.floor(fy * 6)) & 1) === 0;
                   if (railEdge && isAbyssDropEdge) {
-                    ch = 124; // '|' crimson railing post
-                    fr = 255;
-                    fg = 104;
-                    fb = 92;
-                    br = 138;
+                    ch = 124; // '|' gilded crimson balustrade post
+                    fr = 254;
+                    fg = 215;
+                    fb = 112;
+                    br = 152;
                     bg = 24;
                     bb = 24;
                     bold = 1;
+                  } else if (goldInlay && plankSeam) {
+                    ch = 61; // '=' brass centerline inlay
+                    fr = 254;
+                    fg = 214;
+                    fb = 108;
+                    br = 132;
+                    bg = 36;
+                    bb = 26;
+                    bold = 1;
                   } else {
                     ch = plankSeam ? 61 : 35; // '=' '#'
-                    fr = plankSeam ? 248 : 212;
-                    fg = plankSeam ? 114 : 68;
-                    fb = plankSeam ? 96 : 62;
-                    br = plankSeam ? 122 : 94;
-                    bg = plankSeam ? 28 : 22;
-                    bb = plankSeam ? 26 : 22;
+                    fr = plankSeam ? 246 : 206;
+                    fg = plankSeam ? 104 : 62;
+                    fb = plankSeam ? 86 : 56;
+                    br = plankSeam ? 118 : 88;
+                    bg = plankSeam ? 24 : 18;
+                    bb = plankSeam ? 24 : 20;
                     bold = plankSeam ? 1 : 0;
                   }
                 } else if (isCanyon3D) {
@@ -1392,6 +1429,8 @@ export class WolfensteinAsciiRenderer {
 
           prevTile = nextTile;
           prevElev = nextElev;
+          prevMapX = mapX;
+          prevMapY = mapY;
           prevDist = currDist;
         }
 
@@ -2539,6 +2578,32 @@ export class WolfensteinAsciiRenderer {
     }
 
     // ------------------------------------------------------------------
+    // PASS 5.3: 3D Luxury Art-Deco Crimson Suspension Bridges (towers, catenary cables, hangers & beacons)
+    // ------------------------------------------------------------------
+    if (isCanyon3D && world.canyonBridges.length > 0) {
+      this.draw3DCanyonSuspensionBridges(
+        terminal,
+        world,
+        view,
+        cols,
+        rows,
+        horizon,
+        alpineEyeZ,
+        alpineElevScale,
+        dirX,
+        dirY,
+        planeX,
+        planeY,
+        invDet,
+        effectiveMaxDist,
+        fogR,
+        fogG,
+        fogB,
+        tSec
+      );
+    }
+
+    // ------------------------------------------------------------------
     // PASS 5.5: Dynamic Pure-ASCII Seasonal & Weather Overlays
     // ------------------------------------------------------------------
     this.drawSeasonalOverlay(terminal, season, snowBuildup, sakuraProximity, cols, rows, tSec);
@@ -2657,6 +2722,13 @@ export class WolfensteinAsciiRenderer {
     } else if (tile === TileType.CanyonCheckpoint) {
       heightScale = 1.62;
       widthScale = 1.05;
+    } else if (tile === TileType.SaguaroCactus) {
+      heightScale = 2.18;
+      widthScale = 1.18;
+    } else if (tile === TileType.DesertFlora) {
+      heightScale = 0.72;
+      widthScale = 0.96;
+      bottomLift = 0.01;
     }
 
     const sprH = Math.max(3, Math.floor(baseH * heightScale));
@@ -2920,6 +2992,103 @@ export class WolfensteinAsciiRenderer {
             fg = rim ? 174 : 104;
             fb = rim ? 112 : 64;
             br = 112; bg = 48; bb = 28;
+          }
+        } else if (tile === TileType.SaguaroCactus) {
+          // Iconic 3D Saguaro Cactus: ribbed emerald trunk, curved arms & delicate desert crown blooms
+          const hasLeft = (variant & 3) !== 0;
+          const hasRight = ((variant >> 1) & 3) !== 0;
+          const inTrunk = Math.abs(u - 0.5) < 0.125 && v > 0.08;
+          const inLeftVert = hasLeft && Math.abs(u - 0.24) < 0.085 && v >= 0.24 && v <= 0.56;
+          const inLeftElbow = hasLeft && u >= 0.24 && u <= 0.44 && Math.abs(v - 0.55) < 0.07;
+          const inRightVert = hasRight && Math.abs(u - 0.76) < 0.085 && v >= 0.30 && v <= 0.62;
+          const inRightElbow = hasRight && u >= 0.56 && u <= 0.76 && Math.abs(v - 0.61) < 0.07;
+          const isCrownFlower =
+            (Math.abs(u - 0.5) < 0.09 && v >= 0.03 && v <= 0.09) ||
+            (hasLeft && Math.abs(u - 0.24) < 0.06 && v >= 0.19 && v <= 0.25) ||
+            (hasRight && Math.abs(u - 0.76) < 0.06 && v >= 0.25 && v <= 0.31);
+
+          if (isCrownFlower) {
+            hit = true;
+            emissive = true;
+            ch = 42; // '*'
+            fr = 254; fg = 240; fb = 148;
+            br = 104; bg = 98; bb = 26;
+            bold = 1;
+          } else if (inTrunk || inLeftVert || inLeftElbow || inRightVert || inRightElbow) {
+            hit = true;
+            const rib = Math.sin(u * 38) > 0.1;
+            const sunlit = u < 0.52 ? 1.08 : 0.74;
+            ch = rib ? 124 : 35; // '|' '#' fluted cactus ribs
+            fr = (rib ? 116 : 62) * sunlit;
+            fg = (rib ? 222 : 162) * sunlit;
+            fb = (rib ? 122 : 84) * sunlit;
+            br = 20 * sunlit;
+            bg = 72 * sunlit;
+            bb = 34 * sunlit;
+            bold = rib ? 1 : 0;
+          }
+        } else if (tile === TileType.DesertFlora) {
+          // 3 Desert Flora species: Prickly Pear with magenta blooms, Blue-Green Agave, Flowering Yucca
+          const species = variant % 3;
+          if (species === 0) {
+            const p1 = Math.hypot((u - 0.36) * 2.4, (v - 0.72) * 1.9) < 0.44;
+            const p2 = Math.hypot((u - 0.64) * 2.5, (v - 0.74) * 2.0) < 0.42;
+            const p3 = Math.hypot((u - 0.50) * 2.4, (v - 0.48) * 2.0) < 0.42;
+            const bloom = Math.hypot((u - 0.50) * 3.0, (v - 0.28) * 3.0) < 0.26;
+            if (bloom) {
+              hit = true;
+              emissive = true;
+              ch = 42;
+              fr = 255; fg = 112; fb = 162;
+              br = 128; bg = 24; bb = 58;
+              bold = 1;
+            } else if (p1 || p2 || p3) {
+              hit = true;
+              const spine = ((Math.floor(u * 14) + Math.floor(v * 14)) % 5) === 0;
+              ch = spine ? 43 : 79; // '+' 'O'
+              fr = spine ? 236 : 74;
+              fg = spine ? 228 : 186;
+              fb = spine ? 156 : 92;
+              br = 24; bg = 78; bb = 38;
+              bold = spine ? 1 : 0;
+            }
+          } else if (species === 1) {
+            // Spiky Blue-Green Desert Agave rosette
+            const dxA = u - 0.5;
+            const dyA = 0.96 - v;
+            const ang = Math.atan2(dyA, dxA);
+            const dist = Math.hypot(dxA * 1.15, dyA);
+            const blade = Math.abs(Math.sin(ang * 5.5)) > 0.42 && dist < 0.68 && v > 0.22;
+            if (blade) {
+              hit = true;
+              ch = dxA < -0.1 ? 92 : dxA > 0.1 ? 47 : 124; // '\' '/' '|'
+              fr = 84; fg = 216; fb = 198;
+              br = 18; bg = 82; bb = 78;
+              bold = dist > 0.52 ? 1 : 0;
+            }
+          } else {
+            // Flowering Desert Yucca with golden-cream flower spire
+            const inStalk = Math.abs(u - 0.5) < 0.045 && v > 0.14 && v < 0.85;
+            const inCrown = Math.hypot((u - 0.5) * 2.2, (v - 0.18) * 2.4) < 0.34;
+            const inBase = v > 0.60 && Math.abs(u - 0.5) < (v - 0.54) * 1.1;
+            if (inCrown) {
+              hit = true;
+              emissive = true;
+              ch = 42;
+              fr = 254; fg = 248; fb = 196;
+              br = 128; bg = 104; bb = 32;
+              bold = 1;
+            } else if (inStalk) {
+              hit = true;
+              ch = 124;
+              fr = 216; fg = 178; fb = 76;
+              br = 72; bg = 54; bb = 22;
+            } else if (inBase) {
+              hit = true;
+              ch = u < 0.5 ? 92 : 47;
+              fr = 152; fg = 214; fb = 84;
+              br = 42; bg = 76; bb = 24;
+            }
           }
         } else if (tile === TileType.ToriiCore) {
           // Iconic 3D Japanese Vermilion Torii Gate with curved kasagi top beam & glowing spirit seal
@@ -5182,6 +5351,211 @@ export class WolfensteinAsciiRenderer {
         } else if (chompFlash > 0.15 && Math.abs(row - rows * 0.5) < 4) {
           // Ferocious crimson-white CHOMP snap shockwave across center
           terminal.setCell(col, row, 42, 255, 220, 210, 215, 38, 42, 1);
+        }
+      }
+    }
+  }
+
+  /**
+   * Projects luxury Art-Deco Crimson Suspension Bridges in full 3D perspective:
+   * twin crimson-and-gold suspension towers with portal arches & glowing beacon spires,
+   * sweeping parabolic catenary main suspension cables + cliff backstays,
+   * vertical steel suspender hanger cables, and warm brass deck lamps.
+   */
+  private draw3DCanyonSuspensionBridges(
+    terminal: AsciiTerminalBuffer,
+    world: ProceduralWorld,
+    view: FirstPersonViewState,
+    cols: number,
+    rows: number,
+    horizon: number,
+    eyeZ: number,
+    elevScale: number,
+    dirX: number,
+    dirY: number,
+    planeX: number,
+    planeY: number,
+    invDet: number,
+    maxDist: number,
+    fogR: number,
+    fogG: number,
+    fogB: number,
+    tSec: number
+  ): void {
+    const projectPoint = (
+      wx: number,
+      wy: number,
+      wz: number
+    ): { col: number; row: number; depth: number; fog: number } | null => {
+      const rx = wx - view.camX;
+      const ry = wy - view.camY;
+      const tX = invDet * (dirY * rx - dirX * ry);
+      const tY = invDet * (-planeY * rx + planeX * ry);
+      if (tY <= 0.35 || tY > maxDist + 8) return null;
+      const col = Math.floor(cols * 0.5 * (1 + tX / tY));
+      const row = Math.floor(horizon - ((wz - eyeZ) * elevScale) / tY);
+      const fog = Math.max(0.08, Math.min(1, 1 - (tY / Math.max(1, maxDist + 6)) * 0.92));
+      return { col, row, depth: tY, fog };
+    };
+
+    const plot3DCell = (
+      col: number,
+      row: number,
+      depth: number,
+      fog: number,
+      ch: number,
+      fr: number,
+      fg: number,
+      fb: number,
+      br: number,
+      bg: number,
+      bb: number,
+      bold = 1,
+      emissive = false
+    ) => {
+      if (col < 0 || col >= cols || row < 0 || row >= rows) return;
+      const idx = row * cols + col;
+      if (this.useAlpineCellZ && depth >= this.alpineCellZBuffer[idx] + 0.15) return;
+      const f = emissive ? Math.max(0.5, fog) : fog;
+      const oFr = fr * f + fogR * (1 - f);
+      const oFg = fg * f + fogG * (1 - f);
+      const oFb = fb * f + fogB * (1 - f);
+      const oBr = br * f + fogR * 0.72 * (1 - f);
+      const oBg = bg * f + fogG * 0.72 * (1 - f);
+      const oBb = bb * f + fogB * 0.72 * (1 - f);
+      terminal.setCell(col, row, ch, oFr, oFg, oFb, oBr, oBg, oBb, bold);
+      if (this.useAlpineCellZ && depth < this.alpineCellZBuffer[idx]) {
+        this.alpineCellZBuffer[idx] = depth;
+      }
+    };
+
+    const draw3DSegment = (
+      ax: number,
+      ay: number,
+      az: number,
+      bx: number,
+      by: number,
+      bz: number,
+      steps: number,
+      ch: number,
+      fr: number,
+      fg: number,
+      fb: number,
+      br: number,
+      bg: number,
+      bb: number,
+      thickX = 0,
+      emissive = false
+    ) => {
+      for (let i = 0; i <= steps; i++) {
+        const u = i / Math.max(1, steps);
+        const pt = projectPoint(ax + (bx - ax) * u, ay + (by - ay) * u, az + (bz - az) * u);
+        if (!pt) continue;
+        for (let dx = -thickX; dx <= thickX; dx++) {
+          plot3DCell(pt.col + dx, pt.row, pt.depth, pt.fog, ch, fr, fg, fb, br, bg, bb, 1, emissive);
+        }
+      }
+    };
+
+    for (let bi = 0; bi < world.canyonBridges.length; bi++) {
+      const b = world.canyonBridges[bi];
+      if (Math.hypot(b.centerX - view.camX, b.centerY - view.camY) > maxDist + 14) continue;
+
+      const isEW = b.orientation === 'ew';
+      const deckZ = CANYON_RIM_Z;
+      const towerH = b.towerHeight;
+      const hw = b.halfWidth;
+      const pulse = 0.8 + 0.2 * Math.sin(tSec * 3.2 + bi * 1.7);
+
+      // 1. Twin Art-Deco Crimson & Gold Suspension Towers at both bridgeheads
+      const towers = [b.towerA, b.towerB];
+      for (let ti = 0; ti < towers.length; ti++) {
+        const tw = towers[ti];
+        const lx = isEW ? tw.x : tw.x - hw;
+        const ly = isEW ? tw.y - hw : tw.y;
+        const rx = isEW ? tw.x : tw.x + hw;
+        const ry = isEW ? tw.y + hw : tw.y;
+
+        // Twin vertical crimson steel piers (thick near, sleek far)
+        const distT = Math.hypot(tw.x - view.camX, tw.y - view.camY);
+        const pierThick = distT < 11 ? 1 : 0;
+        draw3DSegment(lx, ly, deckZ, lx, ly, deckZ + towerH, 28, 72, 238, 74, 62, 118, 22, 22, pierThick);
+        draw3DSegment(rx, ry, deckZ, rx, ry, deckZ + towerH, 28, 72, 238, 74, 62, 118, 22, 22, pierThick);
+
+        // Gilded Art-Deco portal arch crossbeam (mid & crown)
+        draw3DSegment(lx, ly, deckZ + towerH * 0.56, rx, ry, deckZ + towerH * 0.56, 14, 61, 254, 212, 110, 142, 34, 26);
+        draw3DSegment(lx, ly, deckZ + towerH * 0.86, rx, ry, deckZ + towerH * 0.86, 14, 61, 254, 212, 110, 142, 34, 26);
+
+        // Diagonal steel X-truss bracing between upper portal beams
+        draw3DSegment(lx, ly, deckZ + towerH * 0.56, rx, ry, deckZ + towerH * 0.86, 12, 47, 224, 96, 78, 92, 22, 20);
+        draw3DSegment(rx, ry, deckZ + towerH * 0.56, lx, ly, deckZ + towerH * 0.86, 12, 92, 224, 96, 78, 92, 22, 20);
+
+        // Finial spires & glowing warm brass beacon orbs atop each pier
+        for (const [px, py] of [
+          [lx, ly],
+          [rx, ry],
+        ]) {
+          draw3DSegment(px, py, deckZ + towerH, px, py, deckZ + towerH + 0.9, 4, 124, 252, 210, 96, 122, 74, 22, 0, true);
+          const orbPt = projectPoint(px, py, deckZ + towerH + 1.05);
+          if (orbPt) {
+            plot3DCell(
+              orbPt.col,
+              orbPt.row,
+              orbPt.depth,
+              orbPt.fog,
+              42, // '*'
+              255,
+              Math.round(244 * pulse),
+              Math.round(168 * pulse),
+              184,
+              124,
+              28,
+              1,
+              true
+            );
+          }
+        }
+      }
+
+      // 2. Parabolic Catenary Main Suspension Cables, Cliff Backstays, Vertical Suspender Hangers & Brass Lamps
+      for (const sideSign of [-1, 1]) {
+        const lat = sideSign * hw;
+        const aX = isEW ? b.towerA.x : b.towerA.x + lat;
+        const aY = isEW ? b.towerA.y + lat : b.towerA.y;
+        const bX = isEW ? b.towerB.x : b.towerB.x + lat;
+        const bY = isEW ? b.towerB.y + lat : b.towerB.y;
+        const ancAX = isEW ? b.start - 1.1 : b.towerA.x + lat;
+        const ancAY = isEW ? b.towerA.y + lat : b.start - 1.1;
+        const ancBX = isEW ? b.end + 1.1 : b.towerB.x + lat;
+        const ancBY = isEW ? b.towerB.y + lat : b.end + 1.1;
+
+        // Cliff anchor backstays sloping from tower tops down to sandstone cliff anchors
+        draw3DSegment(ancAX, ancAY, deckZ + 0.25, aX, aY, deckZ + towerH, 12, 47, 248, 122, 92, 114, 24, 22);
+        draw3DSegment(bX, bY, deckZ + towerH, ancBX, ancBY, deckZ + 0.25, 12, 92, 248, 122, 92, 114, 24, 22);
+
+        // Parabolic main suspension cable curve between the twin towers
+        const cableSegs = 22;
+        for (let k = 0; k <= cableSegs; k++) {
+          const u = k / cableSegs;
+          const wxC = aX + (bX - aX) * u;
+          const wyC = aY + (bY - aY) * u;
+          const sag = 4 * u * (1 - u);
+          const cableZ = deckZ + towerH - sag * (towerH - 1.25);
+          const pt = projectPoint(wxC, wyC, cableZ);
+          if (pt) {
+            plot3DCell(pt.col, pt.row, pt.depth, pt.fog, 61, 255, 192, 108, 148, 30, 26, 1, false);
+          }
+
+          // Vertical steel suspender hanger cables dropping to the crimson balustrade + brass deck lamps
+          if (k > 0 && k < cableSegs && k % 2 === 0) {
+            draw3DSegment(wxC, wyC, deckZ + 0.45, wxC, wyC, cableZ, 8, 124, 248, 212, 152, 74, 26, 22);
+            if (k % 4 === 0) {
+              const lampPt = projectPoint(wxC, wyC, deckZ + 1.15);
+              if (lampPt) {
+                plot3DCell(lampPt.col, lampPt.row, lampPt.depth, lampPt.fog, 111, 255, 238, 154, 152, 92, 24, 1, true);
+              }
+            }
+          }
         }
       }
     }
