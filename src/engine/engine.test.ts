@@ -2148,6 +2148,96 @@ test('Red Canyon Abyss has curved lethal gorges, 3-4 luxury suspension bridges, 
     '3D Red Canyon rendering must NOT trigger distant chunk generation outside 3x3 neighborhood'
   );
   assert.ok(renderMs < 60, `3D Red Canyon frame render must stay fast (took ${renderMs.toFixed(1)}ms)`);
+
+  // Verify gradual rainwater rise fills valley gaps monotonically up to ~50% depth (never instant, never to brim)
+  const testValley = world.canyonValleys[0];
+  const testNode = testValley.spine[Math.floor(testValley.spine.length / 2)];
+  const vx = Math.round(testNode.x);
+  const vy = Math.round(testNode.y);
+  const vFloor = world.getTerrainElevation(vx, vy);
+  const vDepth = CANYON_RIM_Z - testValley.floorZ;
+  const w0 = world.getCanyonRainWaterLevel(vx, vy, 0);
+  const wQuarter = world.getCanyonRainWaterLevel(vx, vy, 0.25);
+  const wHalf = world.getCanyonRainWaterLevel(vx, vy, 0.5);
+  const wFull = world.getCanyonRainWaterLevel(vx, vy, 1.0);
+  assert.equal(w0, null, 'Valley must start dry when rain begins at fill=0');
+  assert.ok(wQuarter !== null && wHalf !== null && wFull !== null, 'Rainwater must rise monotonically as storm continues');
+  assert.ok(wQuarter < wHalf && wHalf < wFull, 'Rainwater must fill gradually (quarter < half < full)');
+  const fullRise = wFull - testValley.floorZ;
+  assert.ok(
+    fullRise >= vDepth * 0.45 && fullRise <= vDepth * 0.55,
+    `Full storm rain must fill valley gap by ~half (got ${(fullRise / vDepth * 100).toFixed(1)}%)`
+  );
+
+  // Verify clean 3D submerged underwater rendering + water ripples + cactus spike overlay
+  const subStart = performance.now();
+  renderer.render(
+    terminal,
+    world,
+    {
+      camX: vx + 0.5,
+      camY: vy + 0.5,
+      camAngle: 0.4,
+      headBobOffset: 0,
+      timeOfDay: 0.64,
+      elapsedSec: 2.5,
+      stance: 'kaze',
+      slashProgress: 0,
+      slashComboStep: 0,
+      skillFlash: 0,
+      burstFlash: 0,
+      playerHitFlash: 0,
+      showKatana: true,
+      lightingFast: false,
+      inWater: true,
+      crocLeapOverlayProgress: 0,
+      weather: 'rain',
+      weatherIntensity: 0.96,
+      lightningFlash: 0,
+      season: 'summer',
+      snowBuildup: 0,
+      canyonRainFill: 1.0,
+      waterRipples: [{ x: vx + 0.5, y: vy + 0.5, z: wFull, age: 0.35, maxAge: 1.35, maxRadius: 2.6, strong: true }],
+      cactusSpikeFlash: 0.85,
+      submerged: true,
+      submergedWaterZ: wFull,
+      oxygenRatio: 0.25,
+      sakuraProximity: 0,
+      equippedSword: 'iron',
+      shieldActive: false,
+      shieldBlockFlash: 0,
+      portalWarpFlash: 0,
+      hitSparkTimer: 0,
+      parryActive: false,
+      parryFlash: 0,
+      riposteReady: false,
+      cycloneFlash: 0,
+      plungeFlash: 0,
+      verticalLiftOffset: 0,
+      playerElevationZ: vFloor,
+      unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon'],
+    },
+    [],
+    [],
+    [],
+    emptyU8,
+    emptyF32,
+    emptyF32,
+    emptyF32,
+    emptyF32,
+    emptyU8,
+    emptyU8,
+    emptyU8,
+    emptyU8,
+    0,
+    [],
+    emptyF32,
+    undefined,
+    undefined,
+    wildlife
+  );
+  const subMs = performance.now() - subStart;
+  assert.ok(subMs < 60, `3D submerged underwater frame render must stay fast (took ${subMs.toFixed(1)}ms)`);
 });
 
 

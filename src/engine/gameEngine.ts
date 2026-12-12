@@ -114,6 +114,7 @@ import {
   STANCES,
   SaveGameData,
   TileType,
+  WaterRipple,
   WildlifeEntity,
 } from './types';
 import { createCanyonWildlife, stepCanyonWildlife } from './wildlife';
@@ -281,6 +282,16 @@ export class SamuraiGameEngine {
   private activeCheckpoint: { x: number; y: number; z: number; angle: number; name: string } | null = null;
   private canyonAbyssFallTimer = 0;
   private canyonRainFill = 0;
+  private playerOxygen = 100;
+  private readonly playerMaxOxygen = 100;
+  private isPlayerSubmerged = false;
+  private submergedWaterZ: number | null = null;
+  private lowOxygenWarned = false;
+  private underwaterBubbleTimer = 0;
+  private cactusDamageCooldown = 0;
+  private cactusSpikeFlash = 0;
+  private waterRipples: WaterRipple[] = [];
+  private waterRippleTimer = 0;
   private nextCrocId = 1;
   private crocSpawnTimer = 0.4;
   private crocLeapOverlayTimer = 0;
@@ -997,6 +1008,15 @@ export class SamuraiGameEngine {
       : null;
     this.canyonAbyssFallTimer = 0;
     this.canyonRainFill = 0;
+    this.playerOxygen = this.playerMaxOxygen;
+    this.isPlayerSubmerged = false;
+    this.submergedWaterZ = null;
+    this.lowOxygenWarned = false;
+    this.underwaterBubbleTimer = 0;
+    this.cactusDamageCooldown = 0;
+    this.cactusSpikeFlash = 0;
+    this.waterRipples = [];
+    this.waterRippleTimer = 0;
     this.crocSpawnTimer = 0.2;
     this.crocLeapOverlayTimer = 0;
     this.wasPlayerInWater = false;
@@ -1089,8 +1109,16 @@ export class SamuraiGameEngine {
     this.crocodiles = [];
     this.crocLeapOverlayTimer = 0;
     this.canyonAbyssFallTimer = 0;
-    this.canyonRainFill =
-      REALMS[realmId].visualTheme === 'canyon' && this.weatherState.current === 'rain' ? 0.58 : 0;
+    this.canyonRainFill = 0;
+    this.playerOxygen = this.playerMaxOxygen;
+    this.isPlayerSubmerged = false;
+    this.submergedWaterZ = null;
+    this.lowOxygenWarned = false;
+    this.underwaterBubbleTimer = 0;
+    this.cactusDamageCooldown = 0;
+    this.cactusSpikeFlash = 0;
+    this.waterRipples = [];
+    this.waterRippleTimer = 0;
     const isCanyonLoaded = REALMS[realmId].visualTheme === 'canyon';
     this.wildlife = isCanyonLoaded
       ? createCanyonWildlife((x, y) => this.world.getTerrainElevation(x, y))
@@ -1400,12 +1428,9 @@ export class SamuraiGameEngine {
     this.weatherState.intensity = next === 'clear' ? 0 : 0.96;
     this.weatherState.timer = 45;
     if (next === 'rain') {
-      // Immediate subtle storm arrival lightning pulse & thunder roll
+      // Immediate subtle storm arrival lightning pulse & thunder roll.
+      // On Red Canyon, valleys begin filling GRADUALLY as the storm rains (NO instant water pool!).
       this.weatherState.lightningFlash = 0.78;
-      if (this.isCanyonRealm()) {
-        // Fill lower canyon gaps with visible rainwater immediately when monsoon hits (never to the brim!)
-        this.canyonRainFill = Math.max(this.canyonRainFill, 0.62);
-      }
     } else {
       this.weatherState.lightningFlash = 0;
     }
@@ -1427,7 +1452,7 @@ export class SamuraiGameEngine {
       text: this.isAlpineRealm()
         ? `ALPINE WEATHER: ${wm.label.toUpperCase()} (SNOW / RAIN)`
         : this.isCanyonRealm() && next === 'rain'
-          ? 'CANYON MONSOON — RAINWATER FILLING VALLEY GAPS!'
+          ? 'CANYON STORM RAIN — VALLEYS GRADUALLY FILLING!'
           : `WEATHER: ${wm.label.toUpperCase()}`,
       color: next === 'snow' ? '#bae6fd' : next === 'rain' ? '#60a5fa' : next === 'fog' ? '#cbd5e1' : '#f5d27a',
       timer: 1.8,
@@ -1608,6 +1633,15 @@ export class SamuraiGameEngine {
       : null;
     this.canyonAbyssFallTimer = 0;
     this.canyonRainFill = 0;
+    this.playerOxygen = this.playerMaxOxygen;
+    this.isPlayerSubmerged = false;
+    this.submergedWaterZ = null;
+    this.lowOxygenWarned = false;
+    this.underwaterBubbleTimer = 0;
+    this.cactusDamageCooldown = 0;
+    this.cactusSpikeFlash = 0;
+    this.waterRipples = [];
+    this.waterRippleTimer = 0;
     this.crocLeapOverlayTimer = 0;
     this.wasPlayerInWater = false;
     this.clearPools();
@@ -2132,9 +2166,10 @@ export class SamuraiGameEngine {
         this.weatherState.current = 'rain';
       }
       if (this.settings.weatherEffects && this.weatherState.current === 'rain') {
+        // Gradually fill valley gaps over ~16s as storm rain falls (up to 50% of valley depth)
         this.canyonRainFill = Math.min(
           1,
-          this.canyonRainFill + dt * 0.095 * Math.max(0.45, this.weatherState.intensity)
+          this.canyonRainFill + dt * 0.062 * Math.max(0.45, this.weatherState.intensity)
         );
       } else {
         this.canyonRainFill = Math.max(0, this.canyonRainFill - dt * 0.032);
@@ -2149,6 +2184,21 @@ export class SamuraiGameEngine {
           color: sc.accentHex,
           timer: 2.2,
         };
+      }
+    }
+
+    if (this.cactusDamageCooldown > 0) {
+      this.cactusDamageCooldown = Math.max(0, this.cactusDamageCooldown - dt);
+    }
+    if (this.cactusSpikeFlash > 0) {
+      this.cactusSpikeFlash = Math.max(0, this.cactusSpikeFlash - dt * 2.4);
+    }
+    if (this.waterRipples.length > 0) {
+      for (let i = this.waterRipples.length - 1; i >= 0; i--) {
+        this.waterRipples[i].age += dt;
+        if (this.waterRipples[i].age >= this.waterRipples[i].maxAge) {
+          this.waterRipples.splice(i, 1);
+        }
       }
     }
 
@@ -2264,13 +2314,23 @@ export class SamuraiGameEngine {
       if (this.justPressedKeys.has('Space')) {
         this.jumpBufferTimer = 0.16;
       }
-      if (this.jumpBufferTimer > 0 && this.playerZ <= groundZNow + 0.14 && this.plungeAirTimer <= 0) {
-        this.playerVz = 8.4;
-        this.jumpBufferTimer = 0;
-        this.alpineClimbPromptTimer = 0;
-        this.audio.playDash();
-        if (this.isAlpineRealm()) {
-          this.spawnSnowJumpPuff(this.playerX, this.playerY, groundZNow);
+      if (this.jumpBufferTimer > 0 && this.plungeAirTimer <= 0) {
+        if (this.playerZ <= groundZNow + 0.14) {
+          this.playerVz = 8.4;
+          this.jumpBufferTimer = 0;
+          this.alpineClimbPromptTimer = 0;
+          this.audio.playDash();
+          if (this.isAlpineRealm()) {
+            this.spawnSnowJumpPuff(this.playerX, this.playerY, groundZNow);
+          }
+        } else if (this.isPlayerSubmerged) {
+          // Buoyant swim kick upward while submerged in a flooded canyon valley
+          this.playerVz = Math.max(this.playerVz, 6.2);
+          this.jumpBufferTimer = 0;
+          this.audio.playWaterSplash(false);
+          if (this.submergedWaterZ !== null) {
+            this.spawnWaterRipple(this.playerX, this.playerY, this.submergedWaterZ, false);
+          }
         }
       }
       if (this.justPressedKeys.has('ShiftLeft') || this.justPressedKeys.has('ShiftRight')) {
@@ -2426,11 +2486,16 @@ export class SamuraiGameEngine {
             this.canyonRainFill
           )
         : null;
-    const inCanyonRainPool = canyonPoolWaterZ !== null && this.playerZ <= canyonPoolWaterZ + 0.15;
+    const inCanyonRainPool = canyonPoolWaterZ !== null && this.playerZ <= canyonPoolWaterZ + 0.18;
     const inWater = this.world.isWaterAt(this.playerX, this.playerY) || inCanyonRainPool;
+    const waterSurfaceZ = canyonPoolWaterZ ?? groundZNow + 0.05;
     if (inWater && !this.wasPlayerInWater) {
       this.audio.playWaterSplash(true);
-      this.spawnWaterSplash(this.playerX, this.playerY, 10);
+      this.spawnWaterSplash(this.playerX, this.playerY, 12);
+      // Multi-ring entry ripple burst when entering water pool!
+      this.spawnWaterRipple(this.playerX, this.playerY, waterSurfaceZ, true);
+      this.spawnWaterRipple(this.playerX, this.playerY, waterSurfaceZ, false, 0.14);
+      this.waterRippleTimer = 0.22;
       this.reactionBanner = this.isAlpineRealm()
         ? {
             text: 'GLACIAL WATERFALL STREAM!',
@@ -2461,26 +2526,33 @@ export class SamuraiGameEngine {
     // In 3D Alpine & Red Canyon modes, advance vertical jump velocity BEFORE horizontal ledge collision
     // so pressing [Space] + [W] against a +0.60/+0.62 step lifts cleanly onto the ledge on the same jump!
     if ((isHeightfieldFirstPerson || isCanyonClimbing) && this.plungeAirTimer <= 0) {
-      this.playerVz -= 21.0 * dt;
+      const gravity = this.isPlayerSubmerged ? 11.5 : 21.0;
+      this.playerVz -= gravity * dt;
+      if (this.isPlayerSubmerged && this.playerVz < -3.6) {
+        this.playerVz = -3.6;
+      }
       this.playerZ += this.playerVz * dt;
     }
 
+    let movedThisFrame = 0;
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
       // Snow buildup & seasonal weather gently affect dash lunge reach as well
       const dashSeasonScale = 0.55 + seasonalSpeed * 0.45;
       const dashSpeed = (inWater ? 15.2 : 19.5) * dashSeasonScale;
-      this.movePlayerWithCollision(this.dashDirX * dashSpeed * dt, this.dashDirY * dashSpeed * dt);
+      movedThisFrame = this.movePlayerWithCollision(this.dashDirX * dashSpeed * dt, this.dashDirY * dashSpeed * dt);
       if (inWater) {
         this.spawnWaterSplash(this.playerX, this.playerY, 2);
+        this.spawnWaterRipple(this.playerX, this.playerY, waterSurfaceZ, false);
       }
     } else {
       this.playerStamina = Math.min(this.playerMaxStamina, this.playerStamina + dt * 26);
       if (iLen > 0.001) {
         // Wading through waist-deep river current + seasonal snowdrifts/weather affect movement speed
-        const waterDrag = inWater ? 0.56 : 1.0;
+        const waterDrag = this.isPlayerSubmerged ? 0.52 : inWater ? 0.62 : 1.0;
         const moveSpeed = 6.8 * stanceCfg.speedBonus * waterDrag * seasonalSpeed * Math.max(0.25, inputMag);
         const moved = this.movePlayerWithCollision(ix * moveSpeed * dt, iy * moveSpeed * dt);
+        movedThisFrame = moved;
         this.walkDistance += moved;
         this.footstepAccum += moved;
         if (this.footstepAccum >= (inWater ? 1.35 : 2.0)) {
@@ -2493,6 +2565,18 @@ export class SamuraiGameEngine {
           }
         }
       }
+    }
+
+    // Continuous expanding water ripples while wading or standing in rainwater pool / river
+    if (inWater) {
+      this.waterRippleTimer -= dt;
+      if (this.waterRippleTimer <= 0) {
+        const movingInWater = movedThisFrame > 0.004;
+        this.spawnWaterRipple(this.playerX, this.playerY, waterSurfaceZ, movingInWater);
+        this.waterRippleTimer = movingInWater ? 0.24 : 0.72;
+      }
+    } else {
+      this.waterRippleTimer = 0;
     }
 
     // Vertical Z-axis elevation & step/ledge physics (supports jumping onto stairs, Alpine slopes & Canyon valleys)
@@ -2518,6 +2602,130 @@ export class SamuraiGameEngine {
     }
     const desiredIsoCamZ = this.isCanyonRealm() ? targetGroundZ : targetGroundZ * 0.45;
     this.isoCamZ += (desiredIsoCamZ - this.isoCamZ) * Math.min(1, dt * 8);
+
+    // Underwater Submersion Lung / Breath Meter & Drowning Check
+    const postWaterZ =
+      this.isCanyonRealm() && this.canyonRainFill > 0.02 && !this.world.isCanyonAbyssAt(this.playerX, this.playerY)
+        ? this.world.getCanyonRainWaterLevel(
+            Math.floor(this.playerX),
+            Math.floor(this.playerY),
+            this.canyonRainFill
+          )
+        : null;
+    const playerHeadZ = this.playerZ + 0.88;
+    const submergedNow = postWaterZ !== null && playerHeadZ < postWaterZ;
+    this.isPlayerSubmerged = submergedNow;
+    this.submergedWaterZ = submergedNow ? postWaterZ : null;
+    if (submergedNow && postWaterZ !== null) {
+      // ~11.8 seconds of breath while submerged in a flooded canyon basin
+      this.playerOxygen = Math.max(0, this.playerOxygen - dt * 8.5);
+      this.underwaterBubbleTimer -= dt;
+      if (this.underwaterBubbleTimer <= 0) {
+        this.underwaterBubbleTimer = 0.24;
+        for (let b = 0; b < 2; b++) {
+          this.spawnParticle(
+            this.playerX + (Math.random() - 0.5) * 0.45,
+            this.playerY + (Math.random() - 0.5) * 0.45,
+            (Math.random() - 0.5) * 0.25,
+            (Math.random() - 0.5) * 0.25,
+            0.75 + Math.random() * 0.4,
+            b === 0 ? 111 : 46, // 'o' '.'
+            178,
+            238,
+            255,
+            this.playerZ + 0.85,
+            1.6 + Math.random() * 0.8,
+            -0.5,
+            1.2
+          );
+        }
+      }
+      if (this.playerOxygen <= 32 && !this.lowOxygenWarned) {
+        this.lowOxygenWarned = true;
+        this.reactionBanner = {
+          text: 'LOW OXYGEN — SURFACE FOR AIR!',
+          color: '#f87171',
+          timer: 2.0,
+        };
+      }
+      if (this.playerOxygen <= 0) {
+        this.playerHp = 0;
+        this.playerTrailHp = 0;
+        this.lastDamageSource = {
+          kind: 'hazard',
+          name: 'Canyon Floodwaters',
+          detail: 'Drowned after staying submerged too long in a flooded valley',
+        };
+        this.audio.playDefeatSting();
+        this.finalizeOutcome(false);
+        return;
+      }
+    } else {
+      this.playerOxygen = Math.min(this.playerMaxOxygen, this.playerOxygen + dt * 34);
+      if (this.playerOxygen > 45) {
+        this.lowOxygenWarned = false;
+      }
+    }
+
+    // Desert Cactus Contact Damage & Spike Burst Effect (SaguaroCactus & Prickly Pear / DesertFlora)
+    if (this.cactusDamageCooldown <= 0 && this.invulnTimer <= 0) {
+      let cactusHitX: number | null = null;
+      let cactusHitY: number | null = null;
+      const pTileX = Math.floor(this.playerX);
+      const pTileY = Math.floor(this.playerY);
+      const underTile = this.world.getTileIfLoaded(pTileX, pTileY) ?? this.world.getTile(pTileX, pTileY);
+      if (underTile === TileType.DesertFlora && this.playerZ <= targetGroundZ + 0.45) {
+        cactusHitX = pTileX + 0.5;
+        cactusHitY = pTileY + 0.5;
+      } else {
+        // Check adjacent Saguaro Cactus trunks within contact touch radius (0.86 tiles from tile center)
+        outerCactus: for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const tx = pTileX + dx;
+            const ty = pTileY + dy;
+            const t = this.world.getTileIfLoaded(tx, ty);
+            if (t === TileType.SaguaroCactus) {
+              const cx = tx + 0.5;
+              const cy = ty + 0.5;
+              const cZ = this.world.getTerrainElevationIfLoaded(tx, ty) ?? targetGroundZ;
+              if (Math.hypot(this.playerX - cx, this.playerY - cy) <= 0.86 && Math.abs(this.playerZ - cZ) <= 2.2) {
+                cactusHitX = cx;
+                cactusHitY = cy;
+                break outerCactus;
+              }
+            }
+          }
+        }
+      }
+
+      if (cactusHitX !== null && cactusHitY !== null) {
+        let kx = this.playerX - cactusHitX;
+        let ky = this.playerY - cactusHitY;
+        const kLen = Math.hypot(kx, ky);
+        if (kLen > 0.001) {
+          kx /= kLen;
+          ky /= kLen;
+        } else {
+          kx = -Math.cos(this.playerAngle);
+          ky = -Math.sin(this.playerAngle);
+        }
+        this.cactusDamageCooldown = 0.85;
+        this.cactusSpikeFlash = 1.0;
+        this.spawnCactusSpikeBurst(this.playerX, this.playerY, this.playerZ + 0.55, kx, ky);
+        this.damagePlayer(10, kx * 0.72, ky * 0.72, {
+          kind: 'hazard',
+          name: 'Desert Cactus Spines',
+          detail: 'Pierced by razor-sharp canyon cactus needles',
+        });
+        if (this.playerHp > 0) {
+          this.reactionBanner = {
+            text: 'CACTUS SPINES! -10 HP',
+            color: '#bef264',
+            timer: 1.4,
+          };
+        }
+      }
+    }
 
     // Red Canyon Lethal Deep Abyss Fall Check (Bridges are NOT abyss, so crossing bridges is 100% safe!)
     if (this.isCanyonRealm()) {
@@ -2600,6 +2808,57 @@ export class SamuraiGameEngine {
     }
 
     return Math.hypot(this.playerX - startX, this.playerY - startY);
+  }
+
+  private spawnWaterRipple(
+    x: number,
+    y: number,
+    z: number,
+    strong: boolean,
+    initialAge = 0
+  ): void {
+    if (this.waterRipples.length >= 24) {
+      this.waterRipples.shift();
+    }
+    this.waterRipples.push({
+      x,
+      y,
+      z,
+      age: initialAge,
+      maxAge: strong ? 1.35 : 1.05,
+      maxRadius: strong ? 2.65 : 1.75,
+      strong,
+    });
+  }
+
+  private spawnCactusSpikeBurst(
+    x: number,
+    y: number,
+    z: number,
+    pushX: number,
+    pushY: number
+  ): void {
+    const spikeChars = [124, 47, 92, 94, 42, 43]; // '|' '/' '\' '^' '*' '+'
+    for (let i = 0; i < 18; i++) {
+      const ang = (i / 18) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
+      const spd = 2.8 + Math.random() * 4.4;
+      const isIvory = i % 3 === 0;
+      this.spawnParticle(
+        x + Math.cos(ang) * 0.22,
+        y + Math.sin(ang) * 0.22,
+        Math.cos(ang) * spd + pushX * 1.4,
+        Math.sin(ang) * spd + pushY * 1.4,
+        0.42 + Math.random() * 0.26,
+        spikeChars[i % spikeChars.length],
+        isIvory ? 248 : 163,
+        isIvory ? 250 : 230,
+        isIvory ? 202 : 76,
+        z + (Math.random() - 0.3) * 0.35,
+        2.2 + Math.random() * 2.1,
+        7.8,
+        1.4
+      );
+    }
   }
 
   private spawnSnowJumpPuff(x: number, y: number, z: number): void {
@@ -4350,6 +4609,10 @@ export class SamuraiGameEngine {
         season: this.seasonState.current,
         snowBuildup: this.settings.weatherEffects ? this.seasonState.snowBuildup : 0,
         canyonRainFill: this.isCanyonRealm() ? this.canyonRainFill : 0,
+        waterRipples: this.waterRipples,
+        cactusSpikeFlash: this.cactusSpikeFlash,
+        submerged: this.isPlayerSubmerged,
+        oxygenRatio: this.playerOxygen / this.playerMaxOxygen,
         sakuraProximity,
         viewTransitionFlash: this.viewTransitionFlash,
       };
@@ -4444,6 +4707,11 @@ export class SamuraiGameEngine {
           verticalLiftOffset: this.isHeightfieldRealm() ? plungeLift : Math.max(plungeLift, zLift) + climbLift,
           playerElevationZ: this.playerZ,
           canyonRainFill: this.isCanyonRealm() ? this.canyonRainFill : 0,
+          waterRipples: this.waterRipples,
+          cactusSpikeFlash: this.cactusSpikeFlash,
+          submerged: this.isPlayerSubmerged,
+          submergedWaterZ: this.submergedWaterZ ?? undefined,
+          oxygenRatio: this.playerOxygen / this.playerMaxOxygen,
           unlockedRealms: this.campaign.unlockedRealms,
         },
         this.visibleLightsScratch,
@@ -4639,6 +4907,11 @@ export class SamuraiGameEngine {
       activeCheckpointName: this.activeCheckpoint?.name ?? null,
       wildlifeSpotted: this.wildlife.filter((w) => w.discovered).length,
       totalWildlife: this.wildlife.length,
+      oxygen: Math.round(this.playerOxygen),
+      maxOxygen: this.playerMaxOxygen,
+      submerged: this.isPlayerSubmerged,
+      cactusSpikeFlash: Number(this.cactusSpikeFlash.toFixed(2)),
+      canyonRainFill: Number(this.canyonRainFill.toFixed(2)),
     };
   }
 

@@ -58,6 +58,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const activeCfg = STANCES[hud.stance];
   const burstReady = hud.energy >= activeCfg.burstEnergyCost;
   const lowHp = hpPct <= 30;
+  const oxygenPct = Math.max(0, Math.min(100, (hud.oxygen / Math.max(1, hud.maxOxygen)) * 100));
+  const lowOxygen = hud.submerged && oxygenPct <= 32;
+  const showLungMeter = hud.submerged || hud.oxygen < hud.maxOxygen;
   const compactTop = isCompactLandscape || touchControlsActive;
 
   return (
@@ -73,6 +76,31 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           className="fixed inset-0 pointer-events-none"
           style={{
             boxShadow: 'inset 0 0 90px 18px rgba(190, 32, 42, 0.36)',
+          }}
+        />
+      )}
+
+      {/* Underwater Submersion Peripheral Immersion Vignette */}
+      {hud.submerged && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none transition-opacity duration-200"
+          style={{
+            boxShadow: lowOxygen
+              ? 'inset 0 0 120px 30px rgba(14, 116, 144, 0.52), inset 0 0 60px 14px rgba(220, 38, 38, 0.44)'
+              : 'inset 0 0 110px 26px rgba(14, 116, 144, 0.44)',
+          }}
+        />
+      )}
+
+      {/* Cactus Spine Prick Edge Flash */}
+      {hud.cactusSpikeFlash > 0.04 && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none"
+          style={{
+            opacity: Math.min(1, hud.cactusSpikeFlash),
+            boxShadow: 'inset 0 0 76px 16px rgba(163, 230, 53, 0.34), inset 0 0 36px 8px rgba(220, 38, 38, 0.38)',
           }}
         />
       )}
@@ -289,6 +317,66 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               }}
             >
               {hud.reactionBanner.text}
+            </div>
+          )}
+
+          {/* Underwater Lung / Breath Meter (visible whenever submerged or recovering oxygen) */}
+          {showLungMeter && (
+            <div
+              data-testid="lung-meter"
+              className="px-3.5 py-2 border min-w-[232px] sm:min-w-[268px]"
+              style={{
+                backgroundColor: 'rgba(6, 20, 28, 0.90)',
+                borderColor: lowOxygen ? '#ef4444' : '#38bdf8',
+              }}
+            >
+              <div className="flex items-center justify-between gap-3 mb-1">
+                <div className="flex items-center gap-1.5">
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="w-4 h-4 shrink-0"
+                    fill="none"
+                    stroke={lowOxygen ? '#f87171' : '#7dd3fc'}
+                    strokeWidth="1.9"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 4v8M12 10c-2.8-1.5-6.5.2-7.2 4.3-.6 3.5 1.4 5.7 4 5.7 1.7 0 2.7-1.1 3.2-2.6M12 10c2.8-1.5 6.5.2 7.2 4.3.6 3.5-1.4 5.7-4 5.7-1.7 0-2.7-1.1-3.2-2.6" />
+                  </svg>
+                  <span
+                    className="font-terminal text-[10.5px] sm:text-[11px] font-bold tracking-wider whitespace-nowrap"
+                    style={{ color: lowOxygen ? '#fca5a5' : '#bae6fd' }}
+                  >
+                    {lowOxygen
+                      ? 'LUNGS CRITICAL · SURFACE!'
+                      : hud.submerged
+                        ? 'LUNGS · SUBMERGED'
+                        : 'LUNGS · RECOVERING'}
+                  </span>
+                </div>
+                <span
+                  className="font-terminal text-xs font-bold tabular-nums"
+                  style={{ color: lowOxygen ? '#f87171' : '#e0f2fe' }}
+                >
+                  {Math.round(oxygenPct)}%
+                </span>
+              </div>
+              <div className="relative h-2.5 w-full bg-[#09151c] border border-[#1d4d63] overflow-hidden">
+                <div
+                  className="absolute inset-y-0 left-0 origin-left transition-transform duration-100"
+                  style={{
+                    width: '100%',
+                    transform: `scaleX(${oxygenPct / 100})`,
+                    backgroundColor: lowOxygen ? '#ef4444' : oxygenPct <= 55 ? '#f59e0b' : '#38bdf8',
+                  }}
+                />
+                {/* Crisp segmented breath ticks */}
+                <div className="absolute inset-0 flex justify-between pointer-events-none px-[10%]">
+                  <span className="w-px h-full bg-[#06141c]/65" />
+                  <span className="w-px h-full bg-[#06141c]/65" />
+                  <span className="w-px h-full bg-[#06141c]/65" />
+                  <span className="w-px h-full bg-[#06141c]/65" />
+                </div>
+              </div>
             </div>
           )}
         </div>

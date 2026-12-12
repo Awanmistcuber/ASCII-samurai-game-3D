@@ -107,6 +107,11 @@ const INITIAL_HUD: HudSnapshot = {
   muted: false,
   worldMapOpen: false,
   outcome: null,
+  oxygen: 100,
+  maxOxygen: 100,
+  submerged: false,
+  cactusSpikeFlash: 0,
+  canyonRainFill: 0,
 };
 
 export default function App() {

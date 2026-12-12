@@ -540,4 +540,20 @@ export interface HudSnapshot {
   activeCheckpointName?: string | null;
   wildlifeSpotted?: number;
   totalWildlife?: number;
+  oxygen: number;
+  maxOxygen: number;
+  submerged: boolean;
+  cactusSpikeFlash: number;
+  canyonRainFill: number;
 }
+
+export interface WaterRipple {
+  x: number;
+  y: number;
+  z: number;
+  age: number;
+  maxAge: number;
+  maxRadius: number;
+  strong: boolean;
+}
+

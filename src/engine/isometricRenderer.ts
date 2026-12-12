@@ -25,6 +25,7 @@ import {
   Projectile,
   STANCES,
   TileType,
+  WaterRipple,
   WildlifeEntity,
 } from './types';
 import {
@@ -72,6 +73,10 @@ export interface IsometricViewParams {
   season?: SeasonType;
   snowBuildup?: number;
   canyonRainFill?: number;
+  waterRipples?: readonly WaterRipple[];
+  cactusSpikeFlash?: number;
+  submerged?: boolean;
+  oxygenRatio?: number;
   sakuraProximity?: number;
   viewTransitionFlash: number;
 }
@@ -638,13 +643,15 @@ export class IsometricHybridRenderer {
         }
         if (canyonRainWaterZ !== null && tile !== TileType.CanyonAbyss) {
           const rWave = Math.sin(view.elapsedSec * 3.6 + tx * 0.85 + ty * 0.65) * 0.5 + 0.5;
-          const depthRatio = Math.min(1, (canyonRainWaterZ - elev.groundZ) / 1.8);
-          topR = 26 + rWave * 28 + (1 - depthRatio) * 32;
-          topG = 128 + rWave * 36 + (1 - depthRatio) * 22;
-          topB = 158 + rWave * 42;
-          sideR = 20 + rWave * 16;
-          sideG = 86 + rWave * 24;
-          sideB = 118 + rWave * 28;
+          const depthRatio = Math.min(1, Math.max(0, (canyonRainWaterZ - elev.groundZ) / 3.4));
+          const isShore = depthRatio < 0.18;
+          // Depth-graded canyon rainwater: frothy turquoise shoreline -> deep cerulean basin
+          topR = isShore ? 112 + rWave * 44 : 22 + rWave * 24 + (1 - depthRatio) * 34;
+          topG = isShore ? 204 + rWave * 36 : 114 + rWave * 34 + (1 - depthRatio) * 42;
+          topB = isShore ? 228 + rWave * 24 : 156 + rWave * 38 + (1 - depthRatio) * 24;
+          sideR = 16 + rWave * 14;
+          sideG = 78 + rWave * 22;
+          sideB = 114 + rWave * 26;
         }
 
         const palette: IsoTilePalette = {
@@ -2406,6 +2413,89 @@ export class IsometricHybridRenderer {
             ctx.stroke();
           }
         }
+      }
+      ctx.restore();
+    }
+
+    // 5.2 Player Water Entry & Wading Concentric Ripple Rings (on pooled canyon rainwater & rivers)
+    if (view.waterRipples && view.waterRipples.length > 0) {
+      ctx.save();
+      const s = tileWPx / 42;
+      for (let i = 0; i < view.waterRipples.length; i++) {
+        const rip = view.waterRipples[i];
+        const prog = Math.max(0, Math.min(1, rip.age / Math.max(0.01, rip.maxAge)));
+        const fade = (1 - prog) * (1 - prog * 0.45);
+        if (fade < 0.03) continue;
+        const center = proj(rip.x, rip.y, rip.z + 0.06);
+        const rx = (0.28 + Math.pow(prog, 0.68) * rip.maxRadius) * tileWPx * 0.52;
+        const ry = rx * 0.48;
+
+        // Primary outer water crest ring
+        ctx.strokeStyle = rip.strong
+          ? `rgba(224, 248, 255, ${(fade * 0.92).toFixed(3)})`
+          : `rgba(165, 236, 255, ${(fade * 0.78).toFixed(3)})`;
+        ctx.lineWidth = Math.max(1.1, (rip.strong ? 2.6 : 1.8) * (1 - prog * 0.45) * s);
+        ctx.beginPath();
+        ctx.ellipse(center.x, center.y, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Trailing secondary concentric inner wave ring
+        if (prog > 0.14) {
+          const innerRx = rx * 0.64;
+          const innerRy = ry * 0.64;
+          ctx.strokeStyle = `rgba(125, 211, 252, ${(fade * 0.56).toFixed(3)})`;
+          ctx.lineWidth = Math.max(0.9, 1.3 * (1 - prog * 0.4) * s);
+          ctx.beginPath();
+          ctx.ellipse(center.x, center.y, innerRx, innerRy, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // 5.3 Cactus Contact Spike Thorn Burst Effect around Samurai Hero
+    if ((view.cactusSpikeFlash ?? 0) > 0.04 && view.showHero) {
+      const sf = Math.min(1, view.cactusSpikeFlash ?? 0);
+      const heroCenter = proj(view.playerX, view.playerY, view.playerZ + 0.65);
+      const s = tileWPx / 42;
+      const spread = (1 - sf) * 26 * s;
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2 + 0.2;
+        const r0 = (10 + spread * 0.45) * s;
+        const r1 = (24 + spread) * s;
+        ctx.strokeStyle =
+          i % 2 === 0
+            ? `rgba(217, 249, 157, ${(sf * 0.95).toFixed(3)})`
+            : `rgba(254, 240, 138, ${(sf * 0.88).toFixed(3)})`;
+        ctx.lineWidth = (2.4 - (1 - sf) * 1.1) * s;
+        ctx.beginPath();
+        ctx.moveTo(heroCenter.x + Math.cos(ang) * r0, heroCenter.y + Math.sin(ang) * r0 * 0.72);
+        ctx.lineTo(heroCenter.x + Math.cos(ang) * r1, heroCenter.y + Math.sin(ang) * r1 * 0.72);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 5.4 Subtle Underwater Submersion Overlay Tint & Rising Breath Bubbles in 2.5D
+    if (view.submerged) {
+      ctx.save();
+      const ox = view.oxygenRatio ?? 1;
+      ctx.fillStyle = ox <= 0.32 ? 'rgba(14, 96, 128, 0.26)' : 'rgba(14, 116, 144, 0.22)';
+      ctx.fillRect(0, 0, canvasW, canvasH);
+      const heroPt = proj(view.playerX, view.playerY, view.playerZ + 0.9);
+      const s = tileWPx / 42;
+      for (let b = 0; b < 5; b++) {
+        const phase = ((view.elapsedSec * 1.15 + b * 0.21) % 1 + 1) % 1;
+        const bx = heroPt.x + Math.sin(view.elapsedSec * 4.2 + b * 1.9) * 10 * s;
+        const by = heroPt.y - phase * 42 * s;
+        const rad = (2.1 + (b % 2) * 1.1) * s;
+        ctx.strokeStyle = `rgba(207, 250, 254, ${((1 - phase) * 0.85).toFixed(3)})`;
+        ctx.lineWidth = 1.2 * s;
+        ctx.beginPath();
+        ctx.arc(bx, by, rad, 0, Math.PI * 2);
+        ctx.stroke();
       }
       ctx.restore();
     }

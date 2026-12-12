@@ -22,6 +22,7 @@ import {
   Projectile,
   STANCES,
   TileType,
+  WaterRipple,
   WildlifeEntity,
 } from './types';
 import { sampleThemedWallTexture } from './wallTextures3d';
@@ -234,6 +235,11 @@ export interface FirstPersonViewState {
   verticalLiftOffset?: number;
   playerElevationZ?: number;
   canyonRainFill?: number;
+  waterRipples?: readonly WaterRipple[];
+  cactusSpikeFlash?: number;
+  submerged?: boolean;
+  submergedWaterZ?: number;
+  oxygenRatio?: number;
   unlockedRealms?: readonly RealmId[];
 }
 
@@ -782,6 +788,58 @@ export class WolfensteinAsciiRenderer {
         world.getTileIfLoaded(startMapX, startMapY) ??
         (isCanyon3D ? TileType.RedRockSlope : TileType.SnowSlope);
       const startElev = world.getTerrainElevationIfLoaded(startMapX, startMapY) ?? alpinePlayerZ;
+      const canyonRainFill = isCanyon3D ? (view.canyonRainFill ?? 0) : 0;
+      const camWaterZ =
+        isCanyon3D && canyonRainFill > 0.015
+          ? world.getCanyonRainWaterLevel(startMapX, startMapY, canyonRainFill)
+          : null;
+      const effectiveWaterCeilingZ = camWaterZ ?? view.submergedWaterZ ?? null;
+      const cameraUnderwater =
+        isCanyon3D &&
+        effectiveWaterCeilingZ !== null &&
+        (Boolean(view.submerged) || alpineEyeZ < effectiveWaterCeilingZ - 0.02);
+
+      // Filter nearby active player water ripples once per frame for crisp 3D surface rings
+      const activeRipples: Array<{ x: number; y: number; r1: number; r2: number; alpha: number }> = [];
+      if (isCanyon3D && !cameraUnderwater && view.waterRipples && view.waterRipples.length > 0) {
+        for (let ri = 0; ri < view.waterRipples.length && activeRipples.length < 8; ri++) {
+          const rp = view.waterRipples[ri];
+          if (Math.hypot(rp.x - view.camX, rp.y - view.camY) > 20) continue;
+          const prog = Math.max(0, Math.min(1, rp.age / Math.max(0.01, rp.maxAge)));
+          const alpha = (1 - prog) * (rp.strong ? 1.0 : 0.78);
+          if (alpha <= 0.06) continue;
+          const r1 = 0.25 + Math.pow(prog, 0.68) * rp.maxRadius;
+          activeRipples.push({ x: rp.x, y: rp.y, r1, r2: r1 * 0.62, alpha });
+        }
+      }
+
+      // If camera is submerged underwater, replace the upper desert sky with a clean sunlit underwater dome
+      // and switch distance haze to tranquil cerulean-teal water fog so navigation stays crystal-clear!
+      const hfFogR = cameraUnderwater ? 14 : fogR;
+      const hfFogG = cameraUnderwater ? 78 : fogG;
+      const hfFogB = cameraUnderwater ? 104 : fogB;
+      const hfMaxDist = cameraUnderwater ? Math.min(effectiveMaxDist, 16) : effectiveMaxDist;
+
+      if (cameraUnderwater) {
+        for (let row = 0; row < rows; row++) {
+          const depthT = row / Math.max(1, rows - 1);
+          const upBright = Math.max(0, 1 - depthT * 1.45);
+          const baseBr = Math.round(12 + upBright * 26);
+          const baseBg = Math.round(64 + upBright * 88);
+          const baseBb = Math.round(88 + upBright * 96);
+          for (let col = 0; col < cols; col++) {
+            const caustic =
+              Math.sin(col * 0.14 + tSec * 2.4 + Math.sin(row * 0.18 - tSec * 1.3)) * 0.5 + 0.5;
+            const isSunBand = row < horizon && caustic > 0.76;
+            const ch = isSunBand ? (caustic > 0.88 ? 126 : 45) : (col + row) % 7 === 0 ? 46 : 32; // '~' '-' '.' ' '
+            const fr = isSunBand ? 146 + upBright * 76 : 64 + upBright * 54;
+            const fg = isSunBand ? 228 + upBright * 24 : 168 + upBright * 52;
+            const fb = isSunBand ? 248 : 204 + upBright * 42;
+            terminal.setCell(col, row, ch, fr, fg, fb, baseBr, baseBg, baseBb, 0);
+          }
+        }
+      }
+
       const pulse = 0.84 + 0.16 * Math.sin(tSec * 4.8);
       const ambR = isCanyon3D ? Math.max(0.84, ambient.r) : Math.max(0.68, ambient.r);
       const ambG = isCanyon3D ? Math.max(0.76, ambient.g) : Math.max(0.72, ambient.g);
@@ -825,7 +883,6 @@ export class WolfensteinAsciiRenderer {
         let topDrawnRow = rows;
         let side: 0 | 1 = 0;
         const maxSteps = isCanyon3D ? 36 : 28;
-        const canyonRainFill = isCanyon3D ? (view.canyonRainFill ?? 0) : 0;
 
         for (let step = 0; step < maxSteps; step++) {
           if (sideDistX < sideDistY) {
@@ -839,8 +896,8 @@ export class WolfensteinAsciiRenderer {
           }
 
           const rawDist = side === 0 ? sideDistX - deltaDistX : sideDistY - deltaDistY;
-          const reachedMax = rawDist >= effectiveMaxDist;
-          const currDist = Math.max(prevDist + 0.01, Math.min(effectiveMaxDist, rawDist));
+          const reachedMax = rawDist >= hfMaxDist;
+          const currDist = Math.max(prevDist + 0.01, Math.min(hfMaxDist, rawDist));
 
           // Peek next tile/elevation (non-loading O(1) lookup) so we can highlight drop-off lips cleanly
           const nextTile = reachedMax ? null : world.getTileIfLoaded(mapX, mapY);
@@ -853,12 +910,18 @@ export class WolfensteinAsciiRenderer {
             isCanyon3D && canyonRainFill > 0.015 && !isCanyonAbyssPlat
               ? world.getCanyonRainWaterLevel(prevMapX, prevMapY, canyonRainFill)
               : null;
-          const isCanyonRainPool = rainWaterZ !== null;
-          const surfaceElev = isCanyonRainPool ? Math.max(prevElev, rainWaterZ) : prevElev;
+          // When camera is submerged underwater, ALWAYS render the true submerged sandstone floor below us
+          // instead of skipping it! Only paint top-down water surface when camera eye is above water.
+          const isCanyonRainPool = !cameraUnderwater && rainWaterZ !== null && rainWaterZ < alpineEyeZ - 0.04;
+          const isSubmergedFloor = cameraUnderwater && (rainWaterZ !== null || (effectiveWaterCeilingZ !== null && prevElev < effectiveWaterCeilingZ));
+          const surfaceElev = isCanyonRainPool && rainWaterZ !== null ? Math.max(prevElev, rainWaterZ) : prevElev;
 
           // 1) Paint horizontal snow/water/sandstone/rain-pool plateau surface across [prevDist..currDist]
           if (surfaceElev < alpineEyeZ - 0.02 && topDrawnRow > 0) {
-            const dzEye = alpineEyeZ - surfaceElev;
+            // Clamp dzEye gently near waterline when wading so perspective projection never stretches into messy bands
+            const dzEye = isCanyonRainPool
+              ? Math.max(0.16, alpineEyeZ - surfaceElev)
+              : alpineEyeZ - surfaceElev;
             const platNearRaw = Math.floor(horizon + (dzEye * alpineElevScale) / prevDist);
             const platFarRaw = Math.floor(horizon + (dzEye * alpineElevScale) / currDist);
             const platNear = Math.min(topDrawnRow - 1, platNearRaw);
@@ -876,11 +939,21 @@ export class WolfensteinAsciiRenderer {
                 prevTile === TileType.MonumentFloor ||
                 prevTile === TileType.MonumentCore ||
                 prevTile === TileType.MonumentArch;
+              const waterDepth = isCanyonRainPool && rainWaterZ !== null ? Math.max(0.05, rainWaterZ - prevElev) : 0;
+              const nextIsDryBank =
+                isCanyonRainPool &&
+                rainWaterZ !== null &&
+                nextTile !== null &&
+                nextElev >= rainWaterZ - 0.06;
 
               for (let row = platFar; row <= platNear; row++) {
                 const denom = Math.max(0.35, row - horizon + 0.5);
                 const rowDist = Math.min(currDist, Math.max(prevDist, (dzEye * alpineElevScale) / denom));
-                const fogFactor = compute3DFogFactor(rowDist, effectiveMaxDist, isCanyonAbyssPlat ? 0.14 : 0.06);
+                const fogFactor = compute3DFogFactor(
+                  rowDist,
+                  hfMaxDist,
+                  cameraUnderwater ? 0.14 : isCanyonAbyssPlat ? 0.14 : 0.06
+                );
 
                 const wxF = view.camX + rayDirX * rowDist;
                 const wyF = view.camY + rayDirY * rowDist;
@@ -923,17 +996,68 @@ export class WolfensteinAsciiRenderer {
                     bb = 10;
                   }
                 } else if (isCanyonRainPool) {
-                  // Shimmering desert monsoon rainwater pooled in lower valley gaps (visibly wet, never to the rim!)
-                  const ripple = Math.sin(wxF * 4.4 + tSec * 4.2 + Math.cos(wyF * 3.9));
-                  const rainRing = ((Math.floor(wxF * 3 + tSec * 2) * 17 + Math.floor(wyF * 3) * 31) % 19) === 0;
-                  ch = rainRing ? 111 : ripple > 0.38 ? 126 : ripple < -0.35 ? 61 : 45; // 'o' '~' '=' '-'
-                  fr = rainRing ? 220 : ripple > 0.38 ? 132 : 76;
-                  fg = rainRing ? 248 : ripple > 0.38 ? 228 : 194;
-                  fb = rainRing ? 255 : ripple > 0.38 ? 248 : 226;
-                  br = 22;
-                  bg = 78 + Math.max(0, ripple * 16);
-                  bb = 108 + Math.max(0, ripple * 22);
-                  bold = rainRing || ripple > 0.52 ? 1 : 0;
+                  // Clean depth-shaded canyon rainwater surface with shoreline foam, smooth caustics & player entry ripples!
+                  const depthNorm = Math.min(1, waterDepth / 3.4);
+                  const waveA = Math.sin(wxF * 2.9 + tSec * 3.1 + Math.cos(wyF * 2.4 - tSec * 1.5));
+                  const waveB = Math.sin((wxF - wyF) * 2.1 - tSec * 2.3);
+                  const wave = (waveA + waveB) * 0.5;
+                  const isShoreFoam =
+                    (nextIsDryBank && row <= platFar + 1) ||
+                    (waterDepth < 0.36 && wave > 0.15);
+
+                  // Check expanding concentric player water ripples right on the 3D surface!
+                  let playerRippleStrength = 0;
+                  for (let ri = 0; ri < activeRipples.length; ri++) {
+                    const rp = activeRipples[ri];
+                    const dRip = Math.hypot(wxF - rp.x, wyF - rp.y);
+                    const ringDiff1 = Math.abs(dRip - rp.r1);
+                    const ringDiff2 = Math.abs(dRip - rp.r2);
+                    if (ringDiff1 < 0.24) {
+                      playerRippleStrength = Math.max(
+                        playerRippleStrength,
+                        rp.alpha * (1 - ringDiff1 / 0.24)
+                      );
+                    } else if (ringDiff2 < 0.17) {
+                      playerRippleStrength = Math.max(
+                        playerRippleStrength,
+                        rp.alpha * 0.65 * (1 - ringDiff2 / 0.17)
+                      );
+                    }
+                  }
+
+                  const specular = wave > 0.62 && ((wxI * 7 + wyI * 13 + Math.floor(tSec * 2)) & 3) === 0;
+                  if (playerRippleStrength > 0.24) {
+                    // Bright crisp expanding concentric wave crest around player entry/movement!
+                    ch = playerRippleStrength > 0.55 ? 126 : 45; // '~' '-'
+                    fr = 216 + playerRippleStrength * 38;
+                    fg = 246 + playerRippleStrength * 9;
+                    fb = 255;
+                    br = 34 + playerRippleStrength * 36;
+                    bg = 128 + playerRippleStrength * 48;
+                    bb = 166 + playerRippleStrength * 46;
+                    bold = 1;
+                  } else if (isShoreFoam) {
+                    // Crisp soft shoreline foam meeting the warm red sandstone banks
+                    ch = wave > 0.1 ? 126 : 45; // '~' '-'
+                    fr = 204;
+                    fg = 244;
+                    fb = 252;
+                    br = 46;
+                    bg = 136;
+                    bb = 158;
+                    bold = 1;
+                  } else {
+                    // Rich cerulean-turquoise depth gradient with smooth caustic glints
+                    ch = specular ? 126 : wave > 0.32 ? 126 : wave < -0.34 ? 61 : 45; // '~' '=' '-'
+                    const shallow = 1 - depthNorm;
+                    fr = (specular ? 210 : 88) + shallow * 44;
+                    fg = (specular ? 244 : 186) + shallow * 34;
+                    fb = (specular ? 255 : 222) + shallow * 22;
+                    br = 16 + shallow * 28 + Math.max(0, wave * 12);
+                    bg = 74 + shallow * 46 + Math.max(0, wave * 18);
+                    bb = 108 + shallow * 38 + Math.max(0, wave * 20);
+                    bold = specular ? 1 : 0;
+                  }
                 } else if (isCanyonBridgePlat) {
                   // Luxury Crimson & Gold Suspension Bridge deck planks, golden centerline inlay & gilded balustrades!
                   const railEdge = fx < 0.12 || fx > 0.88 || fy < 0.12 || fy > 0.88;
@@ -1004,6 +1128,17 @@ export class WolfensteinAsciiRenderer {
                       fr = 224; fg = 98; fb = 78; br = 126; bg = 46; bb = 36;
                     }
                   }
+                  if (isSubmergedFloor) {
+                    // Clean underwater caustic refraction over submerged canyon floor steps!
+                    const uCaustic = Math.sin(wxF * 3.1 + tSec * 2.7 + Math.cos(wyF * 2.8)) * 0.5 + 0.5;
+                    const cLift = uCaustic > 0.72 ? 26 : 0;
+                    fr = fr * 0.42 + 28 + cLift;
+                    fg = fg * 0.55 + 88 + cLift;
+                    fb = fb * 0.65 + 114 + cLift;
+                    br = br * 0.36 + 14;
+                    bg = bg * 0.52 + 58 + cLift * 0.5;
+                    bb = bb * 0.62 + 82 + cLift * 0.5;
+                  }
                 } else if (isWaterPlat) {
                   const ripple = Math.sin(wxF * 4.5 + tSec * 3.8 + Math.sin(wyF * 3.2));
                   ch = ripple > 0.42 ? 126 : ripple < -0.42 ? 61 : 45;
@@ -1044,12 +1179,12 @@ export class WolfensteinAsciiRenderer {
                   bb = Math.min(252, 166 + altLift * 1.8);
                 }
 
-                const outFr = fr * ambR * fogFactor + fogR * (1 - fogFactor);
-                const outFg = fg * ambG * fogFactor + fogG * (1 - fogFactor);
-                const outFb = fb * ambB * fogFactor + fogB * (1 - fogFactor);
-                const outBr = br * ambR * fogFactor + fogR * 0.78 * (1 - fogFactor);
-                const outBg = bg * ambG * fogFactor + fogG * 0.78 * (1 - fogFactor);
-                const outBb = bb * ambB * fogFactor + fogB * 0.78 * (1 - fogFactor);
+                const outFr = fr * ambR * fogFactor + hfFogR * (1 - fogFactor);
+                const outFg = fg * ambG * fogFactor + hfFogG * (1 - fogFactor);
+                const outFb = fb * ambB * fogFactor + hfFogB * (1 - fogFactor);
+                const outBr = br * ambR * fogFactor + hfFogR * 0.78 * (1 - fogFactor);
+                const outBg = bg * ambG * fogFactor + hfFogG * 0.78 * (1 - fogFactor);
+                const outBb = bb * ambB * fogFactor + hfFogB * 0.78 * (1 - fogFactor);
 
                 terminal.setCell(col, row, ch, outFr, outFg, outFb, outBr, outBg, outBb, bold);
                 this.alpineCellZBuffer[row * cols + col] = rowDist;
@@ -1158,21 +1293,24 @@ export class WolfensteinAsciiRenderer {
           }
 
           // 3) Rising 3D Snow Step Ledge or Sheer Mountain Cliff Face!
-          if (nextElev > prevElev + 0.05 && topDrawnRow > 0) {
+          // When above water looking at a flooded step, clip submerged risers cleanly to the waterline so nothing z-fights!
+          const riserBaseZ =
+            isCanyonRainPool && rainWaterZ !== null ? Math.max(prevElev, rainWaterZ) : prevElev;
+          if (nextElev > riserBaseZ + 0.05 && topDrawnRow > 0) {
             const riserTopRaw = Math.floor(horizon - ((nextElev - alpineEyeZ) * alpineElevScale) / currDist);
-            const riserBotRaw = Math.floor(horizon - ((prevElev - alpineEyeZ) * alpineElevScale) / currDist);
+            const riserBotRaw = Math.floor(horizon - ((riserBaseZ - alpineEyeZ) * alpineElevScale) / currDist);
             const drawTop = Math.max(0, riserTopRaw);
             const drawBot = Math.min(topDrawnRow - 1, riserBotRaw);
 
             if (drawTop <= drawBot) {
               const riserH = Math.max(1, riserBotRaw - riserTopRaw);
-              const stepDelta = nextElev - prevElev;
+              const stepDelta = nextElev - riserBaseZ;
               const playerClimbGap = nextElev - alpinePlayerZ;
               // Single-tier ledge right in jump reach of the player!
               const isClimbableJumpPoint =
-                stepDelta <= 0.74 && playerClimbGap > 0.14 && playerClimbGap <= 0.82;
-              const isSheerCliff = stepDelta > 0.74;
-              const fogFactor = compute3DFogFactor(currDist, effectiveMaxDist, 0.12);
+                stepDelta <= 0.74 && playerClimbGap > 0.14 && playerClimbGap <= 0.86;
+              const isSheerCliff = nextElev - prevElev > 0.74;
+              const fogFactor = compute3DFogFactor(currDist, hfMaxDist, cameraUnderwater ? 0.16 : 0.12);
               const faceLight = side === 0 ? 1.0 : 0.76;
               const nearJumpMarker = isClimbableJumpPoint && currDist < 11.5;
 
@@ -1319,6 +1457,25 @@ export class WolfensteinAsciiRenderer {
                     bb = sbb * faceLight * depthShadow;
                     bold = isSheerCliff && strataIdx === 3 ? 1 : 0;
                   }
+                  // Clean wet-sandstone waterline & underwater teal tinting on canyon step faces!
+                  if (cameraUnderwater && effectiveWaterCeilingZ !== null && worldZAtRow < effectiveWaterCeilingZ) {
+                    if (!emissive) {
+                      fr = fr * 0.45 + 24;
+                      fg = fg * 0.60 + 82;
+                      fb = fb * 0.72 + 114;
+                      br = br * 0.36 + 12;
+                      bg = bg * 0.52 + 54;
+                      bb = bb * 0.66 + 82;
+                    }
+                  } else if (isCanyonRainPool && rainWaterZ !== null && worldZAtRow - rainWaterZ < 0.15) {
+                    // Crisp dark wet sandstone band right where the water meets the cliff bank
+                    fr *= 0.68;
+                    fg *= 0.74;
+                    fb = Math.min(255, fb * 0.85 + 24);
+                    br *= 0.56;
+                    bg *= 0.66;
+                    bb = Math.min(255, bb * 0.82 + 22);
+                  }
                 } else if (v < 0.24) {
                   // Crisp overhanging sunlit snow cornice lip + unmistakable radiant '^' jump-point chevrons on climbable steps!
                   if (chevronBand) {
@@ -1411,12 +1568,12 @@ export class WolfensteinAsciiRenderer {
                 const eLr = emissive ? Math.max(1.08, lr) : lr;
                 const eLg = emissive ? Math.max(1.08, lg) : lg;
                 const eLb = emissive ? Math.max(1.08, lb) : lb;
-                const outFr = fr * eLr * fogFactor + fogR * (1 - fogFactor);
-                const outFg = fg * eLg * fogFactor + fogG * (1 - fogFactor);
-                const outFb = fb * eLb * fogFactor + fogB * (1 - fogFactor);
-                const outBr = br * eLr * fogFactor + fogR * 0.78 * (1 - fogFactor);
-                const outBg = bg * eLg * fogFactor + fogG * 0.78 * (1 - fogFactor);
-                const outBb = bb * eLb * fogFactor + fogB * 0.78 * (1 - fogFactor);
+                const outFr = fr * eLr * fogFactor + hfFogR * (1 - fogFactor);
+                const outFg = fg * eLg * fogFactor + hfFogG * (1 - fogFactor);
+                const outFb = fb * eLb * fogFactor + hfFogB * (1 - fogFactor);
+                const outBr = br * eLr * fogFactor + hfFogR * 0.78 * (1 - fogFactor);
+                const outBg = bg * eLg * fogFactor + hfFogG * 0.78 * (1 - fogFactor);
+                const outBb = bb * eLb * fogFactor + hfFogB * 0.78 * (1 - fogFactor);
 
                 terminal.setCell(col, row, ch, outFr, outFg, outFb, outBr, outBg, outBb, bold);
                 this.alpineCellZBuffer[row * cols + col] = currDist;
@@ -2604,34 +2761,43 @@ export class WolfensteinAsciiRenderer {
     }
 
     // ------------------------------------------------------------------
-    // PASS 5.5: Dynamic Pure-ASCII Seasonal & Weather Overlays
+    // PASS 5.5: Dynamic Pure-ASCII Seasonal & Weather Overlays (skip raw rain streaks while submerged!)
     // ------------------------------------------------------------------
-    this.drawSeasonalOverlay(terminal, season, snowBuildup, sakuraProximity, cols, rows, tSec);
-    if (weather !== 'clear' && weatherIntensity > 0.04) {
-      this.drawWeatherOverlay(
-        terminal,
-        weather,
-        weatherIntensity,
-        lightningFlash,
-        cols,
-        rows,
-        tSec,
-        horizon,
-        fogR,
-        fogG,
-        fogB
-      );
+    const isSubmerged3D = Boolean(view.submerged);
+    if (!isSubmerged3D) {
+      this.drawSeasonalOverlay(terminal, season, snowBuildup, sakuraProximity, cols, rows, tSec);
+      if (weather !== 'clear' && weatherIntensity > 0.04) {
+        this.drawWeatherOverlay(
+          terminal,
+          weather,
+          weatherIntensity,
+          lightningFlash,
+          cols,
+          rows,
+          tSec,
+          horizon,
+          fogR,
+          fogG,
+          fogB
+        );
+      }
     }
 
     // ------------------------------------------------------------------
-    // PASS 6: First-Person Elemental Energy Wave, Katana, Shield, Water Rim & Crocodile Leap Overlay
+    // PASS 6: First-Person Elemental Energy Wave, Katana, Shield, Water/Underwater & Cactus Spike Overlays
     // ------------------------------------------------------------------
-    if (view.inWater && view.showKatana) {
+    if (isSubmerged3D) {
+      this.drawUnderwaterOverlay(terminal, cols, rows, tSec, view.oxygenRatio ?? 1);
+    } else if (view.inWater && view.showKatana) {
       this.drawWadingWaterRim(terminal, cols, rows, tSec);
     }
 
     if (view.showKatana) {
       this.drawFirstPersonEffectsAndKatana(terminal, view, cols, rows, tSec);
+    }
+
+    if (view.cactusSpikeFlash && view.cactusSpikeFlash > 0.04) {
+      this.drawCactusSpikeOverlay(terminal, view.cactusSpikeFlash, cols, rows);
     }
 
     if (view.portalWarpFlash && view.portalWarpFlash > 0.02) {
@@ -5155,25 +5321,123 @@ export class WolfensteinAsciiRenderer {
     rows: number,
     tSec: number
   ): void {
-    const startRow = Math.max(0, rows - 4);
+    const startRow = Math.max(0, rows - 3);
     for (let row = startRow; row < rows; row++) {
-      const depthF = (row - startRow) / 3;
+      const depthF = (row - startRow) / 2;
       for (let col = 0; col < cols; col++) {
-        const wave = Math.sin(col * 0.22 + tSec * 6.5 + row * 1.4);
-        if (row === startRow && wave < 0.25) continue;
-        const foam = wave > 0.55;
+        const wave = Math.sin(col * 0.19 + tSec * 5.2 + row * 1.3);
+        if (row === startRow && wave < 0.35) continue;
+        const foam = wave > 0.62;
         terminal.setCell(
           col,
           row,
           foam ? 126 : 61, // '~' '='
-          foam ? 214 : 92,
-          foam ? 242 : 168,
-          foam ? 255 : 226,
-          Math.round(18 + depthF * 14),
-          Math.round(58 + depthF * 24),
-          Math.round(96 + depthF * 34),
+          foam ? 218 : 102,
+          foam ? 246 : 186,
+          foam ? 255 : 234,
+          Math.round(16 + depthF * 12),
+          Math.round(62 + depthF * 22),
+          Math.round(98 + depthF * 30),
           foam ? 1 : 0
         );
+      }
+    }
+  }
+
+  /**
+   * Clean underwater atmosphere overlay when the samurai's head is submerged in a flooded canyon valley:
+   * gentle rising air bubbles, top water-surface shimmer band, and low-oxygen perimeter pulse.
+   */
+  private drawUnderwaterOverlay(
+    terminal: AsciiTerminalBuffer,
+    cols: number,
+    rows: number,
+    tSec: number,
+    oxygenRatio: number
+  ): void {
+    // Top 2 rows shimmer like the rippling underside of the sunlit water surface above
+    for (let row = 0; row < Math.min(2, rows); row++) {
+      for (let col = 0; col < cols; col++) {
+        const wave = Math.sin(col * 0.24 + tSec * 4.4 + row * 1.9);
+        if (row === 1 && wave < 0.25) continue;
+        terminal.setCell(
+          col,
+          row,
+          wave > 0.4 ? 126 : 45, // '~' '-'
+          192,
+          244,
+          255,
+          18,
+          104,
+          136,
+          wave > 0.55 ? 1 : 0
+        );
+      }
+    }
+
+    // Gently rising translucent underwater air bubbles (keeps center sightline clean!)
+    const bubbleCount = oxygenRatio <= 0.32 ? 22 : 14;
+    for (let i = 0; i < bubbleCount; i++) {
+      const seed = ((i + 37) * 2654435761) >>> 0;
+      const sideBias = i % 2 === 0 ? 0.04 + ((seed % 26) / 100) : 0.70 + ((seed % 26) / 100);
+      const col = Math.floor(sideBias * cols + Math.sin(tSec * 2.6 + i * 1.7) * 2.2);
+      const speed = 7 + (seed % 9);
+      const row = rows - 1 - (Math.floor(tSec * speed + (seed % rows)) % Math.max(1, rows));
+      if (col < 0 || col >= cols || row < 2 || row >= rows) continue;
+      const big = (seed & 3) === 0;
+      terminal.setCell(
+        col,
+        row,
+        big ? 111 : 46, // 'o' '.'
+        214,
+        248,
+        255,
+        14,
+        82,
+        112,
+        big ? 1 : 0
+      );
+    }
+
+    // Pulsing crimson border ticks when lungs drop below 32%
+    if (oxygenRatio <= 0.32) {
+      const pulse = 0.55 + 0.45 * Math.sin(tSec * 9.0);
+      const rCol = Math.round(220 * pulse);
+      for (let col = 0; col < cols; col += 3) {
+        terminal.setCell(col, rows - 1, 33, 255, 130, 130, rCol, 22, 30, 1);
+      }
+    }
+  }
+
+  /**
+   * Razor-sharp 3D first-person cactus spine impact effect jabbing inward from viewport edges.
+   */
+  private drawCactusSpikeOverlay(
+    terminal: AsciiTerminalBuffer,
+    flash: number,
+    cols: number,
+    rows: number
+  ): void {
+    const k = Math.min(1, flash);
+    const spineDepth = Math.max(2, Math.round(6 * k));
+    const leftRightStep = Math.max(2, Math.floor(rows / 10));
+    for (let r = 2; r < rows - 2; r += leftRightStep) {
+      for (let d = 0; d < spineDepth; d++) {
+        const chL = d === spineDepth - 1 ? 62 : 45; // '>' '-'
+        const chR = d === spineDepth - 1 ? 60 : 45; // '<' '-'
+        const isTip = d === spineDepth - 1;
+        const fr = isTip ? 254 : 186;
+        const fg = isTip ? 248 : 238;
+        const fb = isTip ? 190 : 94;
+        terminal.setCell(d, r, chL, fr, fg, fb, 54, 72, 24, 1);
+        terminal.setCell(cols - 1 - d, r, chR, fr, fg, fb, 54, 72, 24, 1);
+      }
+    }
+    const topBotStep = Math.max(5, Math.floor(cols / 14));
+    for (let c = 4; c < cols - 4; c += topBotStep) {
+      for (let d = 0; d < Math.min(3, spineDepth); d++) {
+        terminal.setCell(c, d, d === Math.min(3, spineDepth) - 1 ? 118 : 124, 217, 249, 157, 48, 66, 22, 1);
+        terminal.setCell(c, rows - 1 - d, d === Math.min(3, spineDepth) - 1 ? 94 : 124, 217, 249, 157, 48, 66, 22, 1);
       }
     }
   }

@@ -1155,8 +1155,8 @@ export class ProceduralWorld {
 
   /**
    * Computes rainwater pool surface altitude in Red Canyon valley gaps & basins when it rains.
-   * Fills ONLY the lower ~28-34% of explorable valley basins (NEVER up to the brim!)
-   * and swells the deep gorge river so rainwater is clearly visible in every canyon gap.
+   * Gradually fills explorable valley basins up to HALF their depth (~50%, NEVER up to the brim!)
+   * as rainFill grows smoothly from 0 -> 1, and swells the deep gorge river below.
    */
   public getCanyonRainWaterLevel(ix: number, iy: number, rainFill: number): number | null {
     if (!this.isCanyon || rainFill <= 0.015) return null;
@@ -1167,18 +1167,18 @@ export class ProceduralWorld {
 
     // Deep lethal gorge river swells visibly during monsoon rain (still far below rim)
     if (this.isCanyonGorgeChannel(ix, iy)) {
-      return CANYON_ABYSS_Z + 0.5 + fill * 3.8;
+      return CANYON_ABYSS_Z + 0.5 + fill * 4.2;
     }
 
-    // Explorable curved valleys fill their lower basins with shimmering turquoise-ochre rainwater
+    // Explorable curved valleys gradually fill up to HALF their depth (50%) with shimmering rainwater
     const closestV = this.sampleClosestCanyonValley(ix, iy);
-    if (!closestV || closestV.normDist > 0.92) return null;
+    if (!closestV || closestV.normDist > 0.94) return null;
 
     const v = closestV.valley;
     const valleyDepth = CANYON_RIM_Z - v.floorZ;
-    // Cap rainwater to ~30% of valley depth (at least 1.5u deep in 10-step valleys, never reaching rim!)
-    const maxWaterRise = Math.min(valleyDepth * 0.33, Math.max(1.65, valleyDepth * 0.29));
-    const waterZ = Math.min(CANYON_RIM_Z - 2.4, v.floorZ + maxWaterRise * fill);
+    // Fill by half (50% of valley depth) when fully rained, strictly below the canyon rim!
+    const maxWaterRise = Math.min(valleyDepth * 0.52, Math.max(2.6, valleyDepth * 0.5));
+    const waterZ = Math.min(CANYON_RIM_Z - 1.8, v.floorZ + maxWaterRise * fill);
     const groundZ = this.getTerrainElevationIfLoaded(ix, iy) ?? this.computeCanyonElevationRaw(ix, iy);
     return waterZ > groundZ + 0.04 ? waterZ : null;
   }
