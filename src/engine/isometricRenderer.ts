@@ -17,6 +17,11 @@ import {
   isPointInsideMonumentInterior,
 } from './monuments';
 import { REALMS, RealmVisualTheme, SWORDS, SwordId } from './realms';
+import {
+  pickTrailCharCode,
+  resolveElementalTrailProfile,
+  sampleTrailRgb,
+} from './swordTrails';
 import { AsciiTerminalBuffer } from './terminalBuffer';
 import {
   ElementType,
@@ -25,6 +30,7 @@ import {
   Projectile,
   STANCES,
   TileType,
+  ValleyDeathAnimState,
   WaterRipple,
   WildlifeEntity,
 } from './types';
@@ -79,6 +85,7 @@ export interface IsometricViewParams {
   oxygenRatio?: number;
   sakuraProximity?: number;
   secretCaveUnlocked?: boolean;
+  valleyDeath?: ValleyDeathAnimState | null;
   viewTransitionFlash: number;
 }
 
@@ -178,12 +185,13 @@ function getIsoTilePalette(
     case TileType.SnowSlope:
       return { topRgb: [232, 244, 255], sideRgb: [132, 168, 204] };
 
-    case TileType.CanyonAbyss:
-      // Deep emerald-turquoise gorge river flowing far below the red cliffs (Grand Canyon inspired)
-      return {
-        topRgb: [18 + wave * 28, 126 + wave * 44, 134 + wave * 38],
-        sideRgb: [62, 24, 22],
-      };
+    case TileType.CanyonAbyss: {
+      // Dry shadowed red-canyon rocky floor (fills with shimmering rainwater ONLY when it rains!)
+      const band = Math.abs(Math.floor(wx * 0.4 + wy * 0.4 + Math.sin(wx * 0.3) * 1.3)) % 3;
+      if (band === 0) return { topRgb: [108, 48, 34], sideRgb: [62, 24, 20] };
+      if (band === 1) return { topRgb: [88, 36, 28], sideRgb: [52, 20, 18] };
+      return { topRgb: [122, 62, 40], sideRgb: [68, 28, 22] };
+    }
 
     case TileType.RedRockSlope: {
       // Stratified Bryce Canyon & Red Valley mineral bands (burnt orange, crimson-maroon, sunlit ochre)
@@ -692,11 +700,11 @@ export class IsometricHybridRenderer {
             topG = Math.min(255, topG * 1.04);
           }
         }
-        if (canyonRainWaterZ !== null && tile !== TileType.CanyonAbyss && tile !== TileType.Water) {
+        if (canyonRainWaterZ !== null && tile !== TileType.Water) {
           const rWave = Math.sin(view.elapsedSec * 3.6 + tx * 0.85 + ty * 0.65) * 0.5 + 0.5;
           const depthRatio = Math.min(1, Math.max(0, (canyonRainWaterZ - elev.groundZ) / 3.4));
           const isShore = depthRatio < 0.18;
-          // Depth-graded valley rainwater: frothy turquoise shoreline -> deep cerulean basin
+          // Depth-graded valley rainwater: frothy turquoise shoreline -> deep cerulean basin (ONLY when raining!)
           topR = isShore ? 112 + rWave * 44 : 22 + rWave * 24 + (1 - depthRatio) * 34;
           topG = isShore ? 204 + rWave * 36 : 114 + rWave * 34 + (1 - depthRatio) * 42;
           topB = isShore ? 228 + rWave * 24 : 156 + rWave * 38 + (1 - depthRatio) * 24;
@@ -710,7 +718,7 @@ export class IsometricHybridRenderer {
           sideRgb: [sideR, sideG, sideB],
           emissive:
             basePalette.emissive ||
-            (canyonRainWaterZ !== null && tile !== TileType.CanyonAbyss && tile !== TileType.Water),
+            (canyonRainWaterZ !== null && tile !== TileType.Water),
         };
         const depth = tx + ty;
 
@@ -792,7 +800,7 @@ export class IsometricHybridRenderer {
               ? elev.groundZ + 0.14
               : elev.topZ;
         const topZ =
-          canyonRainWaterZ !== null && tile !== TileType.CanyonAbyss && tile !== TileType.Water
+          canyonRainWaterZ !== null && tile !== TileType.Water
             ? Math.max(baseTopZ, canyonRainWaterZ)
             : baseTopZ;
 
@@ -1017,7 +1025,7 @@ export class IsometricHybridRenderer {
               ptG * floorPointScale,
               ptB * floorPointScale,
               distAtten,
-              theme === 'canyon' && tile !== TileType.CanyonAbyss
+              theme === 'canyon' && (tile !== TileType.CanyonAbyss || canyonRainWaterZ === null)
             );
 
             // Reserve dense bright glyphs (@ $ %) for walls, stair rims & emissives; keep walkable floors richly textured
@@ -1476,6 +1484,12 @@ export class IsometricHybridRenderer {
       wy: number;
       wz: number;
       skipWallOcclusion?: boolean;
+      waterfallOcclusion?: {
+        topPxY: number;
+        botPxY: number;
+        topZ: number;
+        botZ: number;
+      };
       draw: () => { minPxX: number; minPxY: number; maxPxX: number; maxPxY: number };
     };
     const items: DrawItem[] = [];
@@ -1566,15 +1580,22 @@ export class IsometricHybridRenderer {
             const botZ = wfSite ? wfSite.baseZ : -0.25;
             const pxW = tx + 0.5;
             const pyW = ty + 0.5;
+            const topPtPre = proj(pxW, pyW, gZ);
+            const botPtPre = proj(pxW, pyW, botZ);
             items.push({
-              depth: pxW + pyW + 0.52,
+              depth: pxW + pyW + 0.12,
               wx: pxW,
               wy: pyW,
-              wz: gZ * 0.5,
-              skipWallOcclusion: true,
+              wz: botZ,
+              waterfallOcclusion: {
+                topPxY: topPtPre.y,
+                botPxY: botPtPre.y,
+                topZ: gZ,
+                botZ,
+              },
               draw: () => {
-                const topPt = proj(pxW, pyW, gZ);
-                const botPt = proj(pxW, pyW, botZ);
+                const topPt = topPtPre;
+                const botPt = botPtPre;
                 const s = tileWPx / 42;
                 ctx.save();
                 // Shimmering vertical water ribbons pouring down the cliff
@@ -2040,84 +2061,96 @@ export class IsometricHybridRenderer {
               },
             });
           } else if (t === TileType.GiantWaterfall) {
-            // Structured 10-Storey Sanctuary Waterfall plunging from its cliff crest down into its plunge pool & outflow river!
+            // Structured 10-Storey Sanctuary Waterfall plunging from its cliff crest down into its plunge pool & outflow river,
+            // strictly depth-and-elevation occluded against foreground ground & cliff rim tiles so it NEVER draws over the ground!
             const wfSite = world.getWaterfallSiteAt(tx, ty);
             const topZ = wfSite ? wfSite.crestZ : Math.max(world.getTerrainElevation(tx, ty) + 2.4, 19.6);
-            const botZ = wfSite ? wfSite.baseZ : 0.2;
+            const botZ = wfSite ? wfSite.baseZ : -3.8;
             const pxW = tx + 0.5;
             const pyW = ty + 0.5;
+            const fx = wfSite ? (wfSite.facing === 'e' ? 1 : wfSite.facing === 'w' ? -1 : 0) : 0;
+            const fy = wfSite ? (wfSite.facing === 's' ? 1 : wfSite.facing === 'n' ? -1 : 0) : 1;
+            const topPtPre = proj(pxW, pyW, topZ);
+            const botPtPre = proj(pxW, pyW, botZ);
+            const poolPtPre = proj(pxW + fx * 0.62, pyW + fy * 0.62, botZ);
             items.push({
-              depth: pxW + pyW + 0.65,
+              depth: pxW + pyW + 0.08,
               wx: pxW,
               wy: pyW,
-              wz: topZ * 0.5,
-              skipWallOcclusion: true,
+              wz: botZ,
+              waterfallOcclusion: {
+                topPxY: topPtPre.y,
+                botPxY: botPtPre.y,
+                topZ,
+                botZ,
+              },
               draw: () => {
-                const topPt = proj(pxW, pyW, topZ);
-                const botPt = proj(pxW, pyW, botZ);
+                const topPt = topPtPre;
+                const botPt = botPtPre;
+                const poolPt = poolPtPre;
                 const s = tileWPx / 42;
-                const dropH = Math.max(40 * s, botPt.y - topPt.y);
+                const dropH = Math.max(36 * s, botPt.y - topPt.y);
                 ctx.save();
-                // Towering translucent turquoise-white waterfall sheet
+                // Towering translucent turquoise-white waterfall sheet anchored strictly inside the cliff face
                 const sheetGrad = ctx.createLinearGradient(topPt.x, topPt.y, topPt.x, botPt.y);
-                sheetGrad.addColorStop(0, 'rgba(224, 249, 255, 0.90)');
-                sheetGrad.addColorStop(0.35, 'rgba(56, 219, 248, 0.78)');
-                sheetGrad.addColorStop(0.85, 'rgba(125, 245, 255, 0.82)');
-                sheetGrad.addColorStop(1, 'rgba(240, 253, 255, 0.95)');
+                sheetGrad.addColorStop(0, 'rgba(224, 249, 255, 0.88)');
+                sheetGrad.addColorStop(0.35, 'rgba(56, 219, 248, 0.74)');
+                sheetGrad.addColorStop(0.85, 'rgba(125, 245, 255, 0.80)');
+                sheetGrad.addColorStop(1, 'rgba(240, 253, 255, 0.92)');
                 ctx.fillStyle = sheetGrad;
-                ctx.fillRect(topPt.x - 16 * s, topPt.y, 32 * s, dropH);
+                ctx.fillRect(topPt.x - 14 * s, topPt.y, 28 * s, dropH);
 
                 // 7 rushing animated vertical foam cascades plunging down the 10-storey drop!
                 for (let k = -3; k <= 3; k++) {
-                  const rx = topPt.x + k * 4.4 * s;
+                  const rx = topPt.x + k * 4.0 * s;
                   for (let seg = 0; seg < 4; seg++) {
                     const phase = ((view.elapsedSec * 1.45 + seg * 0.25 + k * 0.17 + tx * 0.11) % 1 + 1) % 1;
                     const ry = topPt.y + phase * (dropH - 18 * s);
                     ctx.strokeStyle =
-                      (k + seg) % 2 === 0 ? 'rgba(255, 255, 255, 0.92)' : 'rgba(165, 243, 252, 0.82)';
-                    ctx.lineWidth = (k === 0 ? 3.8 : 2.3) * s;
+                      (k + seg) % 2 === 0 ? 'rgba(255, 255, 255, 0.90)' : 'rgba(165, 243, 252, 0.80)';
+                    ctx.lineWidth = (k === 0 ? 3.5 : 2.1) * s;
                     ctx.lineCap = 'round';
                     ctx.beginPath();
                     ctx.moveTo(rx, ry);
-                    ctx.lineTo(rx, Math.min(botPt.y, ry + 26 * s));
+                    ctx.lineTo(rx, Math.min(botPt.y, ry + 24 * s));
                     ctx.stroke();
                   }
                 }
                 // Crest lip foam at the 10-storey rim
-                ctx.fillStyle = 'rgba(240, 253, 255, 0.88)';
+                ctx.fillStyle = 'rgba(240, 253, 255, 0.86)';
                 ctx.beginPath();
-                ctx.ellipse(topPt.x, topPt.y + 2 * s, 18 * s, 6.5 * s, 0, 0, Math.PI * 2);
+                ctx.ellipse(topPt.x, topPt.y + 2 * s, 16 * s, 5.8 * s, 0, 0, Math.PI * 2);
                 ctx.fill();
 
-                // Billowing sunlit mist clouds & subtle rainbow arc at the plunge pool base!
-                const puff = Math.sin(view.elapsedSec * 4.8 + tx + ty) * 4 * s;
+                // Billowing sunlit mist clouds anchored at the plunge pool basin below!
+                const puff = Math.sin(view.elapsedSec * 4.8 + tx + ty) * 3.5 * s;
                 const mistGrad = ctx.createRadialGradient(
-                  botPt.x,
-                  botPt.y,
+                  poolPt.x,
+                  poolPt.y,
                   4 * s,
-                  botPt.x,
-                  botPt.y,
-                  34 * s + puff
+                  poolPt.x,
+                  poolPt.y,
+                  30 * s + puff
                 );
-                mistGrad.addColorStop(0, 'rgba(240, 253, 255, 0.88)');
-                mistGrad.addColorStop(0.55, 'rgba(165, 243, 252, 0.44)');
+                mistGrad.addColorStop(0, 'rgba(240, 253, 255, 0.84)');
+                mistGrad.addColorStop(0.55, 'rgba(165, 243, 252, 0.40)');
                 mistGrad.addColorStop(1, 'rgba(165, 243, 252, 0)');
                 ctx.fillStyle = mistGrad;
                 ctx.beginPath();
-                ctx.ellipse(botPt.x, botPt.y, 34 * s + puff, 16 * s, 0, 0, Math.PI * 2);
+                ctx.ellipse(poolPt.x, poolPt.y, 30 * s + puff, 14 * s, 0, 0, Math.PI * 2);
                 ctx.fill();
-                // Delicate prismatic mist shimmer arc
-                ctx.strokeStyle = 'rgba(253, 224, 71, 0.34)';
-                ctx.lineWidth = 2.0 * s;
+                // Delicate prismatic mist shimmer arc over the plunge basin
+                ctx.strokeStyle = 'rgba(253, 224, 71, 0.30)';
+                ctx.lineWidth = 1.8 * s;
                 ctx.beginPath();
-                ctx.arc(botPt.x, botPt.y - 4 * s, 24 * s, Math.PI * 1.12, Math.PI * 1.88);
+                ctx.arc(poolPt.x, poolPt.y - 3 * s, 21 * s, Math.PI * 1.12, Math.PI * 1.88);
                 ctx.stroke();
                 ctx.restore();
                 return {
-                  minPxX: botPt.x - 42 * s,
+                  minPxX: Math.min(topPt.x - 18 * s, poolPt.x - 36 * s),
                   minPxY: topPt.y - 10 * s,
-                  maxPxX: botPt.x + 42 * s,
-                  maxPxY: botPt.y + 22 * s,
+                  maxPxX: Math.max(topPt.x + 18 * s, poolPt.x + 36 * s),
+                  maxPxY: Math.max(botPt.y, poolPt.y) + 20 * s,
                 };
               },
             });
@@ -2392,14 +2425,206 @@ export class IsometricHybridRenderer {
                 };
               },
             });
-          } else if (
-            t === TileType.RedRockSlope &&
-            (view.canyonRainFill ?? 0) > 0.02 &&
-            ((tx * 3 + ty * 7) & 3) === 0
-          ) {
-            // Animated concentric raindrop ripples shimmering across pooled rainwater in valley basins!
-            const waterZ = world.getCanyonRainWaterLevel(tx, ty, view.canyonRainFill ?? 0);
-            if (waterZ !== null) {
+          } else if (theme === 'canyon' && t === TileType.CanyonAbyss) {
+            // Deep Red Canyon valley floor rocks, jagged boulder crags, rubble slabs, bleached skulls & dry desert scrub!
+            const h = (Math.imul(tx, 73856093) ^ Math.imul(ty, 19349663)) >>> 0;
+            const roll = h % 100;
+            const gZ = world.getTerrainElevation(tx, ty);
+            const rainWaterZ =
+              (view.canyonRainFill ?? 0) > 0.015
+                ? world.getCanyonRainWaterLevel(tx, ty, view.canyonRainFill ?? 0)
+                : null;
+            const pxW = tx + 0.5 + (((h >>> 8) % 9) - 4) * 0.07;
+            const pyW = ty + 0.5 + (((h >>> 12) % 9) - 4) * 0.07;
+
+            if (roll < 34) {
+              const rockVariant = h % 4;
+              const isTallRock = roll < 14;
+              const propBaseZ = gZ;
+              // Low props submerge once rainwater rises over them; tall jagged boulders still poke through!
+              const submergedByRain = rainWaterZ !== null && !isTallRock && rainWaterZ > propBaseZ + 0.65;
+              if (!submergedByRain) {
+                items.push({
+                  depth: pxW + pyW + 0.04,
+                  wx: pxW,
+                  wy: pyW,
+                  wz: propBaseZ + (isTallRock ? 1.0 : 0.35),
+                  draw: () => {
+                    const pt = proj(pxW, pyW, propBaseZ);
+                    const s = tileWPx / 42;
+                    ctx.save();
+                    if (roll < 14) {
+                      // 1. Jagged Red Canyon Rock Spire & Sharp Boulders
+                      const scale = (0.85 + (rockVariant * 0.14)) * s;
+                      ctx.fillStyle = 'rgba(28, 10, 8, 0.58)';
+                      ctx.beginPath();
+                      ctx.ellipse(pt.x, pt.y + 3 * scale, 15 * scale, 6.5 * scale, 0, 0, Math.PI * 2);
+                      ctx.fill();
+
+                      // Back shaded crag
+                      ctx.fillStyle = '#5c1d14';
+                      ctx.beginPath();
+                      ctx.moveTo(pt.x - 13 * scale, pt.y + 2 * scale);
+                      ctx.lineTo(pt.x - 5 * scale, pt.y - 16 * scale);
+                      ctx.lineTo(pt.x + 12 * scale, pt.y + 3 * scale);
+                      ctx.closePath();
+                      ctx.fill();
+
+                      // Sunlit front facet
+                      ctx.fillStyle = rockVariant % 2 === 0 ? '#c2410c' : '#b45309';
+                      ctx.beginPath();
+                      ctx.moveTo(pt.x - 13 * scale, pt.y + 2 * scale);
+                      ctx.lineTo(pt.x - 5 * scale, pt.y - 16 * scale);
+                      ctx.lineTo(pt.x + 1 * scale, pt.y + 3 * scale);
+                      ctx.closePath();
+                      ctx.fill();
+
+                      // Companion sharp side spire
+                      ctx.fillStyle = '#7c2d12';
+                      ctx.beginPath();
+                      ctx.moveTo(pt.x + 2 * scale, pt.y + 4 * scale);
+                      ctx.lineTo(pt.x + 9 * scale, pt.y - 10 * scale);
+                      ctx.lineTo(pt.x + 15 * scale, pt.y + 4 * scale);
+                      ctx.closePath();
+                      ctx.fill();
+                      ctx.fillStyle = '#ea580c';
+                      ctx.beginPath();
+                      ctx.moveTo(pt.x + 2 * scale, pt.y + 4 * scale);
+                      ctx.lineTo(pt.x + 9 * scale, pt.y - 10 * scale);
+                      ctx.lineTo(pt.x + 8 * scale, pt.y + 4 * scale);
+                      ctx.closePath();
+                      ctx.fill();
+
+                      // If rain has pooled in the valley, draw white water foam lapping around the boulder!
+                      if (rainWaterZ !== null && rainWaterZ > propBaseZ + 0.1) {
+                        const wPt = proj(pxW, pyW, rainWaterZ);
+                        ctx.strokeStyle = 'rgba(204, 246, 255, 0.72)';
+                        ctx.lineWidth = 1.4 * s;
+                        ctx.beginPath();
+                        ctx.ellipse(wPt.x, wPt.y, 13 * scale, 5.5 * scale, 0, 0, Math.PI * 2);
+                        ctx.stroke();
+                      }
+                    } else if (roll < 22) {
+                      // 2. Fallen Stratified Sandstone Slabs & Gravel Rubble Pile
+                      ctx.fillStyle = 'rgba(24, 9, 8, 0.5)';
+                      ctx.beginPath();
+                      ctx.ellipse(pt.x, pt.y + 2 * s, 12 * s, 5 * s, 0, 0, Math.PI * 2);
+                      ctx.fill();
+                      ctx.fillStyle = '#9a3412';
+                      ctx.beginPath();
+                      ctx.ellipse(pt.x - 3 * s, pt.y - 1 * s, 7.5 * s, 4 * s, -0.18, 0, Math.PI * 2);
+                      ctx.fill();
+                      ctx.fillStyle = '#d97706';
+                      ctx.beginPath();
+                      ctx.ellipse(pt.x - 4 * s, pt.y - 2.5 * s, 5.5 * s, 2.2 * s, -0.18, 0, Math.PI * 2);
+                      ctx.fill();
+                      ctx.fillStyle = '#7c2d12';
+                      ctx.beginPath();
+                      ctx.ellipse(pt.x + 5.5 * s, pt.y + 1 * s, 4.5 * s, 2.8 * s, 0.2, 0, Math.PI * 2);
+                      ctx.fill();
+                      ctx.fillStyle = '#b45309';
+                      ctx.beginPath();
+                      ctx.arc(pt.x - 9 * s, pt.y + 2.5 * s, 2 * s, 0, Math.PI * 2);
+                      ctx.arc(pt.x + 1 * s, pt.y + 3.5 * s, 1.8 * s, 0, Math.PI * 2);
+                      ctx.fill();
+                    } else if (roll < 28) {
+                      // 3. Dead Gnarled Desert Scrub / Parched Canyon Driftwood & Tumbleweed
+                      ctx.strokeStyle = '#78350f';
+                      ctx.lineWidth = 2.0 * s;
+                      ctx.lineCap = 'round';
+                      ctx.beginPath();
+                      ctx.moveTo(pt.x - 6 * s, pt.y + 2 * s);
+                      ctx.quadraticCurveTo(pt.x - 1 * s, pt.y - 5 * s, pt.x + 7 * s, pt.y - 9 * s);
+                      ctx.moveTo(pt.x - 1 * s, pt.y - 2 * s);
+                      ctx.lineTo(pt.x - 7 * s, pt.y - 9 * s);
+                      ctx.moveTo(pt.x + 2 * s, pt.y - 4 * s);
+                      ctx.lineTo(pt.x + 9 * s, pt.y - 3 * s);
+                      ctx.stroke();
+                      // Dry pale desert twigs
+                      ctx.strokeStyle = '#b45309';
+                      ctx.lineWidth = 1.2 * s;
+                      ctx.beginPath();
+                      ctx.arc(pt.x - 4 * s, pt.y - 4 * s, 4.5 * s, 0.2, Math.PI * 1.5);
+                      ctx.stroke();
+                    } else {
+                      // 4. Sun-Bleached Desert Skull & Rib Bones on Canyon Stones
+                      ctx.fillStyle = '#7c2d12';
+                      ctx.beginPath();
+                      ctx.ellipse(pt.x + 4 * s, pt.y + 2 * s, 5.5 * s, 2.8 * s, 0.1, 0, Math.PI * 2);
+                      ctx.fill();
+                      // Bleached ivory skull cranium & curved horns
+                      ctx.fillStyle = '#f5f0dc';
+                      ctx.beginPath();
+                      ctx.ellipse(pt.x - 2 * s, pt.y - 1 * s, 4.2 * s, 3.0 * s, -0.15, 0, Math.PI * 2);
+                      ctx.fill();
+                      ctx.strokeStyle = '#e7dec4';
+                      ctx.lineWidth = 1.4 * s;
+                      ctx.beginPath();
+                      ctx.moveTo(pt.x - 5 * s, pt.y - 2.5 * s);
+                      ctx.quadraticCurveTo(pt.x - 9 * s, pt.y - 6.5 * s, pt.x - 6 * s, pt.y - 9 * s);
+                      ctx.moveTo(pt.x + 0.5 * s, pt.y - 2.5 * s);
+                      ctx.quadraticCurveTo(pt.x + 4 * s, pt.y - 6.5 * s, pt.x + 2 * s, pt.y - 9 * s);
+                      ctx.stroke();
+                      // Eye sockets
+                      ctx.fillStyle = '#29140e';
+                      ctx.fillRect(pt.x - 4 * s, pt.y - 1.5 * s, 1.4 * s, 1.4 * s);
+                      ctx.fillRect(pt.x - 1 * s, pt.y - 1.5 * s, 1.4 * s, 1.4 * s);
+                      // Scattered bone fragment
+                      ctx.strokeStyle = '#ede5ce';
+                      ctx.lineWidth = 1.6 * s;
+                      ctx.beginPath();
+                      ctx.moveTo(pt.x + 3 * s, pt.y + 1 * s);
+                      ctx.lineTo(pt.x + 9 * s, pt.y - 1 * s);
+                      ctx.stroke();
+                    }
+                    ctx.restore();
+                    return {
+                      minPxX: pt.x - 18 * s,
+                      minPxY: pt.y - 22 * s,
+                      maxPxX: pt.x + 18 * s,
+                      maxPxY: pt.y + 10 * s,
+                    };
+                  },
+                });
+              }
+            } else if (rainWaterZ !== null && roll % 5 === 0) {
+              // Concentric rain ripples across rainwater pooled in the deep canyon gorge (ONLY when raining!)
+              items.push({
+                depth: pxW + pyW + 0.02,
+                wx: pxW,
+                wy: pyW,
+                wz: rainWaterZ + 0.04,
+                draw: () => {
+                  const pt = proj(pxW, pyW, rainWaterZ + 0.04);
+                  const s = tileWPx / 42;
+                  const phase = ((view.elapsedSec * 1.65 + (tx * 0.37 + ty * 0.53)) % 1 + 1) % 1;
+                  const rx = (3.5 + phase * 13) * s;
+                  const ry = rx * 0.46;
+                  const alpha = (1 - phase) * 0.62;
+                  ctx.save();
+                  ctx.strokeStyle = `rgba(186, 244, 255, ${alpha.toFixed(3)})`;
+                  ctx.lineWidth = 1.4 * s;
+                  ctx.beginPath();
+                  ctx.ellipse(pt.x, pt.y, rx, ry, 0, 0, Math.PI * 2);
+                  ctx.stroke();
+                  ctx.restore();
+                  return {
+                    minPxX: pt.x - rx - 2,
+                    minPxY: pt.y - ry - 2,
+                    maxPxX: pt.x + rx + 2,
+                    maxPxY: pt.y + ry + 2,
+                  };
+                },
+              });
+            }
+          } else if (theme === 'canyon' && t === TileType.RedRockSlope) {
+            const gZ = world.getTerrainElevation(tx, ty);
+            const waterZ =
+              (view.canyonRainFill ?? 0) > 0.02
+                ? world.getCanyonRainWaterLevel(tx, ty, view.canyonRainFill ?? 0)
+                : null;
+            if (waterZ !== null && ((tx * 3 + ty * 7) & 3) === 0) {
+              // Animated concentric raindrop ripples shimmering across pooled rainwater in valley basins!
               const pxW = tx + 0.5;
               const pyW = ty + 0.5;
               items.push({
@@ -2427,6 +2652,40 @@ export class IsometricHybridRenderer {
                     minPxY: pt.y - ry - 2,
                     maxPxX: pt.x + rx + 2,
                     maxPxY: pt.y + ry + 2,
+                  };
+                },
+              });
+            } else if (waterZ === null && gZ < 5.4 && (((Math.imul(tx, 37) ^ Math.imul(ty, 73)) >>> 0) % 11 === 0)) {
+              // Scattered sandstone pebbles, small boulders & dry twigs inside dry climbable canyon valleys!
+              const pxW = tx + 0.5;
+              const pyW = ty + 0.5;
+              items.push({
+                depth: pxW + pyW + 0.03,
+                wx: pxW,
+                wy: pyW,
+                wz: gZ + 0.2,
+                draw: () => {
+                  const pt = proj(pxW, pyW, gZ);
+                  const s = tileWPx / 42;
+                  ctx.save();
+                  ctx.fillStyle = '#7c2d12';
+                  ctx.beginPath();
+                  ctx.ellipse(pt.x - 3 * s, pt.y, 5.5 * s, 3.0 * s, -0.15, 0, Math.PI * 2);
+                  ctx.fill();
+                  ctx.fillStyle = '#c2410c';
+                  ctx.beginPath();
+                  ctx.ellipse(pt.x - 4 * s, pt.y - 1.2 * s, 4.0 * s, 1.8 * s, -0.15, 0, Math.PI * 2);
+                  ctx.fill();
+                  ctx.fillStyle = '#9a3412';
+                  ctx.beginPath();
+                  ctx.ellipse(pt.x + 4.5 * s, pt.y + 1.5 * s, 3.2 * s, 2.0 * s, 0.2, 0, Math.PI * 2);
+                  ctx.fill();
+                  ctx.restore();
+                  return {
+                    minPxX: pt.x - 10 * s,
+                    minPxY: pt.y - 6 * s,
+                    maxPxX: pt.x + 10 * s,
+                    maxPxY: pt.y + 6 * s,
                   };
                 },
               });
@@ -2733,14 +2992,24 @@ export class IsometricHybridRenderer {
       });
     }
 
-    // 3. Samurai Player Hero (highest fidelity selective crisp foreground character)
-    if (view.showHero) {
+    // 3. Samurai Player Hero (highest fidelity selective crisp foreground character — replaced by valley death sequence when falling/drowning!)
+    if (view.showHero && !view.valleyDeath) {
       items.push({
         depth: view.playerX + view.playerY,
         wx: view.playerX,
         wy: view.playerY,
         wz: view.playerZ,
         draw: () => this.drawCrispSamuraiHero(ctx, view, proj, tileWPx, heightScalePx),
+      });
+    } else if (view.valleyDeath) {
+      const vd = view.valleyDeath;
+      items.push({
+        depth: vd.x + vd.y + 0.35,
+        wx: vd.x,
+        wy: vd.y,
+        wz: vd.currentZ,
+        skipWallOcclusion: true,
+        draw: () => this.drawValleyDeathEntity25D(ctx, vd, proj, tileWPx, view.elapsedSec),
       });
     }
 
@@ -2768,8 +3037,26 @@ export class IsometricHybridRenderer {
       const item = items[i];
       const bounds = item.draw();
 
-      // Height-Based Wall Occlusion: re-blit any closer taller ASCII wall cells cleanly over this entity
-      if (offCanvas && !item.skipWallOcclusion) {
+      // Exact Elevation-Interpolated Ground & Cliff Occlusion for Waterfalls (prevents bleeding over foreground ground!)
+      if (offCanvas && item.waterfallOcclusion) {
+        this.applyWaterfallTerrainOcclusion(
+          ctx,
+          offCanvas,
+          terminal,
+          canvasW,
+          canvasH,
+          bounds.minPxX,
+          bounds.minPxY,
+          bounds.maxPxX,
+          bounds.maxPxY,
+          item.depth,
+          item.waterfallOcclusion.topPxY,
+          item.waterfallOcclusion.botPxY,
+          item.waterfallOcclusion.topZ,
+          item.waterfallOcclusion.botZ
+        );
+      } else if (offCanvas && !item.skipWallOcclusion) {
+        // Height-Based Wall Occlusion: re-blit any closer taller ASCII wall cells cleanly over this entity
         this.applyWallOcclusionOverRect(
           ctx,
           offCanvas,
@@ -2897,7 +3184,7 @@ export class IsometricHybridRenderer {
     }
 
     // 5.4 Subtle Underwater Submersion Overlay Tint & Rising Breath Bubbles in 2.5D
-    if (view.submerged) {
+    if (view.submerged && !view.valleyDeath) {
       ctx.save();
       const ox = view.oxygenRatio ?? 1;
       ctx.fillStyle = ox <= 0.32 ? 'rgba(14, 96, 128, 0.26)' : 'rgba(14, 116, 144, 0.22)';
@@ -2916,6 +3203,11 @@ export class IsometricHybridRenderer {
         ctx.stroke();
       }
       ctx.restore();
+    }
+
+    // 5.5 Dramatic 2.5D Screen-Space Valley Death Vignette, Impact Flash & Surging Water Waves
+    if (view.valleyDeath) {
+      this.drawValleyDeathScreenOverlay25D(ctx, view.valleyDeath, canvasW, canvasH, view.elapsedSec);
     }
 
     // 6. Crisp 3D ASCII World Burst Particles & Luminous Sacred Monument Interior Glow Motes
@@ -3168,6 +3460,529 @@ export class IsometricHybridRenderer {
         }
       }
     }
+  }
+
+  /**
+   * Exact vertical-elevation terrain occlusion for 2.5D waterfalls (`Waterfall` & `GiantWaterfall`).
+   * At each screen row `r`, interpolates the waterfall's true world height `pixelZ` between `topZ` and `botZ`,
+   * then re-blits any closer foreground terrain cell from `offCanvas` whose depth is nearer AND elevation is higher,
+   * guaranteeing the waterfall NEVER paints over foreground canyon/sanctuary ground tiles!
+   */
+  private applyWaterfallTerrainOcclusion(
+    ctx: CanvasRenderingContext2D,
+    offCanvas: HTMLCanvasElement,
+    terminal: AsciiTerminalBuffer,
+    canvasW: number,
+    canvasH: number,
+    minPxX: number,
+    minPxY: number,
+    maxPxX: number,
+    maxPxY: number,
+    wfDepth: number,
+    topPxY: number,
+    botPxY: number,
+    topZ: number,
+    botZ: number
+  ): void {
+    const cols = terminal.cols;
+    const rows = terminal.rows;
+    const cw = terminal.cellW;
+    const ch = terminal.cellH;
+    const scaleX = canvasW / Math.max(1, cols);
+    const scaleY = canvasH / Math.max(1, rows);
+
+    const c0 = Math.max(0, Math.floor(minPxX / scaleX));
+    const c1 = Math.min(cols - 1, Math.ceil(maxPxX / scaleX));
+    const r0 = Math.max(0, Math.floor(minPxY / scaleY));
+    const r1 = Math.min(rows - 1, Math.ceil(maxPxY / scaleY));
+    const spanY = Math.max(1, botPxY - topPxY);
+
+    ctx.imageSmoothingEnabled = false;
+
+    for (let r = r0; r <= r1; r++) {
+      const rowOff = r * cols;
+      const py = (r + 0.5) * scaleY;
+      const frac = Math.max(0, Math.min(1, (py - topPxY) / spanY));
+      const pixelZ = topZ + frac * (botZ - topZ);
+
+      for (let c = c0; c <= c1; c++) {
+        const idx = rowOff + c;
+        // Any closer foreground ground, cliff rim, or raised wall above this waterfall slice cleanly occludes it!
+        if (this.depthBuf[idx] > wfDepth + 0.08 && this.heightBuf[idx] > pixelZ - 0.35) {
+          ctx.drawImage(
+            offCanvas,
+            c * cw,
+            r * ch,
+            cw,
+            ch,
+            c * scaleX,
+            r * scaleY,
+            scaleX + 0.5,
+            scaleY + 0.5
+          );
+        }
+      }
+    }
+  }
+
+  /**
+   * 2.5D World-Space Valley Death Animation:
+   * - Red Canyon ('canyon-rock-fall'): Tumbling samurai falling into the gorge -> jagged crimson boulders at the valley bottom -> explosive rock impact shatter, dust ring & crumpled samurai!
+   * - Emerald Sanctuary ('sanctuary-wave-drown'): Plunging samurai hit by towering swirling water waves, splash plume, vortex ripples & frantic rising bubbles as the waters pull him under!
+   */
+  private drawValleyDeathEntity25D(
+    ctx: CanvasRenderingContext2D,
+    vd: ValleyDeathAnimState,
+    proj: (wx: number, wy: number, wz: number) => { x: number; y: number },
+    tileWPx: number,
+    tSec: number
+  ): { minPxX: number; minPxY: number; maxPxX: number; maxPxY: number } {
+    const s = tileWPx / 42;
+    const floorPt = proj(vd.x, vd.y, vd.floorZ);
+    const bodyPt = proj(vd.x, vd.y, vd.currentZ);
+
+    ctx.save();
+
+    if (vd.kind === 'canyon-rock-fall') {
+      const fallT = Math.max(0, Math.min(1, vd.age / Math.max(0.05, vd.impactTime)));
+      const impacted = vd.age >= vd.impactTime;
+      const postT = impacted
+        ? Math.max(0, Math.min(1, (vd.age - vd.impactTime) / Math.max(0.08, vd.duration - vd.impactTime)))
+        : 0;
+
+      if (!impacted) {
+        // Growing impact shadow on the canyon rocks below as the samurai approaches
+        ctx.fillStyle = `rgba(12, 4, 4, ${(0.22 + fallT * 0.62).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(floorPt.x, floorPt.y + 1 * s, (5 + fallT * 11) * s, (2.5 + fallT * 5.2) * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Upward rushing vertical wind streaks around falling samurai
+        ctx.strokeStyle = 'rgba(255, 226, 182, 0.78)';
+        ctx.lineWidth = 1.6 * s;
+        ctx.lineCap = 'round';
+        for (let k = -2; k <= 2; k++) {
+          const sx = bodyPt.x + k * 7.5 * s;
+          const sy = bodyPt.y - 10 * s - ((tSec * 140 + k * 23) % 34) * s;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx, sy - (16 + Math.abs(k) * 3) * s);
+          ctx.stroke();
+        }
+
+        // Tumbling samurai silhouette shrinking slightly into the deep valley
+        const spin = vd.age * 9.5;
+        const shrink = 1.0 - fallT * 0.24;
+        ctx.save();
+        ctx.translate(bodyPt.x, bodyPt.y - 12 * s);
+        ctx.rotate(spin);
+        ctx.scale(shrink, shrink);
+        // Flowing crimson haori cape flailing upward
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.moveTo(-6 * s, -6 * s);
+        ctx.lineTo(-14 * s, -22 * s);
+        ctx.lineTo(10 * s, -18 * s);
+        ctx.lineTo(6 * s, -4 * s);
+        ctx.closePath();
+        ctx.fill();
+        // Samurai dark armor torso
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(-5 * s, -8 * s, 10 * s, 14 * s);
+        // Straw/lacquered conical kasa helmet
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.moveTo(-11 * s, -9 * s);
+        ctx.lineTo(0, -17 * s);
+        ctx.lineTo(11 * s, -9 * s);
+        ctx.closePath();
+        ctx.fill();
+        // Flailing katana blade
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 2.2 * s;
+        ctx.beginPath();
+        ctx.moveTo(4 * s, -2 * s);
+        ctx.lineTo(18 * s, -16 * s);
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        // ROCK IMPACT! Synced to exact frame body hits floorZ -> sharp impact boulders, shockwave, shards & fallen samurai
+        const drawRockPeak = (ox: number, oy: number, w: number, h: number, lit: string, dark: string) => {
+          ctx.fillStyle = dark;
+          ctx.beginPath();
+          ctx.moveTo(floorPt.x + ox - w * s, floorPt.y + oy + 4 * s);
+          ctx.lineTo(floorPt.x + ox - w * 0.25 * s, floorPt.y + oy - h * s);
+          ctx.lineTo(floorPt.x + ox + w * s, floorPt.y + oy + 5 * s);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.fillStyle = lit;
+          ctx.beginPath();
+          ctx.moveTo(floorPt.x + ox - w * s, floorPt.y + oy + 4 * s);
+          ctx.lineTo(floorPt.x + ox - w * 0.25 * s, floorPt.y + oy - h * s);
+          ctx.lineTo(floorPt.x + ox + w * 0.1 * s, floorPt.y + oy + 4 * s);
+          ctx.closePath();
+          ctx.fill();
+        };
+        ctx.fillStyle = 'rgba(26, 8, 8, 0.72)';
+        ctx.beginPath();
+        ctx.ellipse(floorPt.x, floorPt.y + 5 * s, 28 * s, 12 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+        drawRockPeak(-12, 2, 11, 15, '#c2410c', '#6c1f16');
+        drawRockPeak(11, 3, 12, 14, '#b45309', '#5c1a14');
+        drawRockPeak(0, 5, 14, 18, '#ea580c', '#7c2d12');
+
+        const ringR = (10 + Math.pow(postT, 0.55) * 48) * s;
+        const ringFade = Math.max(0, 1 - postT * 1.15);
+        if (ringFade > 0.02) {
+          ctx.strokeStyle = `rgba(251, 146, 60, ${(ringFade * 0.95).toFixed(3)})`;
+          ctx.lineWidth = Math.max(1.2, (4.8 - postT * 3.8) * s);
+          ctx.beginPath();
+          ctx.ellipse(floorPt.x, floorPt.y - 2 * s, ringR, ringR * 0.5, 0, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.strokeStyle = `rgba(254, 215, 170, ${(ringFade * 0.72).toFixed(3)})`;
+          ctx.lineWidth = Math.max(1, (2.4 - postT * 1.8) * s);
+          ctx.beginPath();
+          ctx.ellipse(floorPt.x, floorPt.y - 2 * s, ringR * 0.65, ringR * 0.32, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        // Expanding crimson impact pool & dust cloud over the rocks
+        const dustGrad = ctx.createRadialGradient(
+          floorPt.x,
+          floorPt.y - 2 * s,
+          2 * s,
+          floorPt.x,
+          floorPt.y - 2 * s,
+          (22 + postT * 24) * s
+        );
+        dustGrad.addColorStop(0, `rgba(185, 28, 28, ${(0.72 * (1 - postT * 0.25)).toFixed(3)})`);
+        dustGrad.addColorStop(0.55, `rgba(217, 119, 6, ${(0.45 * (1 - postT * 0.5)).toFixed(3)})`);
+        dustGrad.addColorStop(1, 'rgba(124, 45, 18, 0)');
+        ctx.fillStyle = dustGrad;
+        ctx.beginPath();
+        ctx.ellipse(floorPt.x, floorPt.y - 2 * s, (24 + postT * 24) * s, (12 + postT * 11) * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crumpled fallen samurai resting across the jagged boulders + dropped katana & kasa hat
+        ctx.save();
+        ctx.translate(floorPt.x, floorPt.y - 4 * s);
+        ctx.fillStyle = '#991b1b';
+        ctx.beginPath();
+        ctx.ellipse(-2 * s, 1 * s, 11 * s, 5.5 * s, -0.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(-7 * s, -3 * s, 13 * s, 6 * s);
+        // Knocked-off conical hat rolling slightly away
+        const hatShift = Math.min(1, postT * 1.8) * 14 * s;
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.moveTo(6 * s + hatShift, 2 * s);
+        ctx.lineTo(13 * s + hatShift, -5 * s);
+        ctx.lineTo(20 * s + hatShift, 2 * s);
+        ctx.closePath();
+        ctx.fill();
+        // Dropped gleaming katana
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 2 * s;
+        ctx.beginPath();
+        ctx.moveTo(-18 * s, 5 * s);
+        ctx.lineTo(-4 * s, -4 * s);
+        ctx.stroke();
+        ctx.restore();
+
+        // Flying rock shards & crimson sparks bursting outward from the boulders!
+        for (let i = 0; i < 16; i++) {
+          const ang = (i / 16) * Math.PI * 2 + 0.3;
+          const dist = (8 + postT * (38 + (i % 4) * 14)) * s;
+          const arcY = -Math.sin(Math.min(1, postT * 1.6) * Math.PI) * (20 + (i % 3) * 10) * s;
+          const sx = floorPt.x + Math.cos(ang) * dist;
+          const sy = floorPt.y - 4 * s + Math.sin(ang) * dist * 0.48 + arcY;
+          const shardFade = Math.max(0, 1 - postT * 1.1);
+          if (shardFade <= 0.04) continue;
+          ctx.fillStyle = i % 3 === 0 ? `rgba(254, 215, 170, ${shardFade.toFixed(3)})` : `rgba(234, 88, 12, ${shardFade.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 3 * s);
+          ctx.lineTo(sx + 3.5 * s, sy + 2 * s);
+          ctx.lineTo(sx - 3 * s, sy + 2.5 * s);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+
+      ctx.restore();
+      return {
+        minPxX: Math.min(floorPt.x, bodyPt.x) - 64 * s,
+        minPxY: Math.min(floorPt.y, bodyPt.y) - 64 * s,
+        maxPxX: Math.max(floorPt.x, bodyPt.x) + 64 * s,
+        maxPxY: Math.max(floorPt.y, bodyPt.y) + 32 * s,
+      };
+    }
+
+    // ------------------------------------------------------------------
+    // SANCTUARY STRONG WATER WAVES & DROWNING 2.5D ENTITY ANIMATION
+    // ------------------------------------------------------------------
+    const splashT = Math.max(0, Math.min(1, vd.age / Math.max(0.08, vd.impactTime)));
+    const inWater = vd.age >= vd.impactTime;
+    const drownT = inWater
+      ? Math.max(0, Math.min(1, (vd.age - vd.impactTime) / Math.max(0.1, vd.duration - vd.impactTime)))
+      : 0;
+
+    // 1. Swirling deep-valley whirlpool & concentric surging water rings around the plunge point
+    for (let ring = 0; ring < 4; ring++) {
+      const cycle = ((tSec * 2.1 + ring * 0.25) % 1 + 1) % 1;
+      const rx = (12 + cycle * 44) * s;
+      const ry = rx * 0.48;
+      ctx.strokeStyle =
+        ring % 2 === 0
+          ? `rgba(224, 249, 255, ${((1 - cycle) * 0.92).toFixed(3)})`
+          : `rgba(56, 219, 248, ${((1 - cycle) * 0.85).toFixed(3)})`;
+      ctx.lineWidth = (3.4 - cycle * 2.2) * s;
+      ctx.beginPath();
+      ctx.ellipse(floorPt.x, floorPt.y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 2. Plunging or struggling samurai bobbing & sinking beneath strong water waves!
+    if (!inWater) {
+      // Plunging down into the deep gorge water
+      ctx.save();
+      ctx.translate(bodyPt.x, bodyPt.y - 10 * s);
+      ctx.rotate(vd.age * 7.5);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(-5 * s, -8 * s, 10 * s, 14 * s);
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.moveTo(-10 * s, -9 * s);
+      ctx.lineTo(0, -16 * s);
+      ctx.lineTo(10 * s, -9 * s);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    } else {
+      // Huge erupting splash plume right after hitting the water
+      if (drownT < 0.45) {
+        const sp = drownT / 0.45;
+        const plumeH = Math.sin(sp * Math.PI) * 44 * s;
+        for (let k = -3; k <= 3; k++) {
+          const sx = floorPt.x + k * 6.5 * s * (0.6 + sp * 0.8);
+          const sh = plumeH * (1 - Math.abs(k) * 0.16);
+          ctx.strokeStyle = `rgba(224, 249, 255, ${((1 - sp) * 0.94).toFixed(3)})`;
+          ctx.lineWidth = (3.6 - Math.abs(k) * 0.4) * s;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(floorPt.x + k * 2.5 * s, floorPt.y);
+          ctx.quadraticCurveTo(sx, floorPt.y - sh * 1.1, sx + k * 3 * s, floorPt.y - sh * 0.35);
+          ctx.stroke();
+        }
+      }
+
+      // Samurai tossed & dragged underwater as drownT goes 0 -> 1
+      const sinkPx = drownT * 20 * s;
+      const bobX = Math.sin(tSec * 11.5) * 6 * s * (1 - drownT * 0.5);
+      const visibleAlpha = Math.max(0.12, 1 - drownT * 0.95);
+      ctx.save();
+      ctx.globalAlpha = visibleAlpha;
+      ctx.translate(floorPt.x + bobX, floorPt.y - 6 * s + sinkPx);
+      ctx.rotate(Math.sin(tSec * 9.5) * 0.45);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(-5 * s, -7 * s, 10 * s, 11 * s);
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(-7 * s, -5 * s, 14 * s, 4 * s);
+      // Reaching arm breaking above the waves before sinking
+      if (drownT < 0.72) {
+        ctx.strokeStyle = '#fde68a';
+        ctx.lineWidth = 2.6 * s;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(3 * s, -5 * s);
+        ctx.lineTo(7 * s, -15 * s + Math.sin(tSec * 14) * 3 * s);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // 3. Three towering curling strong water-wave crests crashing right over the samurai!
+      for (let w = 0; w < 3; w++) {
+        const waveShift = Math.sin(tSec * (7.2 + w * 1.8) + w * 2.1) * 18 * s;
+        const wy = floorPt.y + (w - 1) * 8 * s;
+        const crestH = (12 + Math.sin(tSec * 8.5 + w) * 5) * s;
+        ctx.fillStyle = w === 1 ? 'rgba(14, 165, 233, 0.78)' : 'rgba(6, 182, 212, 0.68)';
+        ctx.beginPath();
+        ctx.moveTo(floorPt.x - 38 * s + waveShift, wy + 5 * s);
+        ctx.quadraticCurveTo(
+          floorPt.x - 10 * s + waveShift,
+          wy - crestH,
+          floorPt.x + 16 * s + waveShift,
+          wy - crestH * 0.55
+        );
+        ctx.quadraticCurveTo(
+          floorPt.x + 30 * s + waveShift,
+          wy - crestH * 0.15,
+          floorPt.x + 38 * s + waveShift,
+          wy + 6 * s
+        );
+        ctx.closePath();
+        ctx.fill();
+
+        // Roaring white foam lip along each crashing wave crest
+        ctx.strokeStyle = 'rgba(240, 253, 255, 0.94)';
+        ctx.lineWidth = 2.4 * s;
+        ctx.beginPath();
+        ctx.moveTo(floorPt.x - 28 * s + waveShift, wy + 1 * s);
+        ctx.quadraticCurveTo(
+          floorPt.x - 6 * s + waveShift,
+          wy - crestH,
+          floorPt.x + 20 * s + waveShift,
+          wy - crestH * 0.45
+        );
+        ctx.stroke();
+      }
+
+      // 4. Frantic rising air bubbles floating up from beneath the drowning samurai
+      for (let b = 0; b < 9; b++) {
+        const bp = ((tSec * 1.9 + b * 0.13) % 1 + 1) % 1;
+        const bx = floorPt.x + Math.sin(tSec * 6.5 + b * 1.7) * 16 * s;
+        const by = floorPt.y - bp * 38 * s;
+        ctx.strokeStyle = `rgba(224, 249, 255, ${((1 - bp) * 0.92).toFixed(3)})`;
+        ctx.lineWidth = 1.4 * s;
+        ctx.beginPath();
+        ctx.arc(bx, by, (2.2 + (b % 3) * 1.1) * s, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+    void splashT;
+    return {
+      minPxX: Math.min(floorPt.x, bodyPt.x) - 68 * s,
+      minPxY: Math.min(floorPt.y, bodyPt.y) - 64 * s,
+      maxPxX: Math.max(floorPt.x, bodyPt.x) + 68 * s,
+      maxPxY: Math.max(floorPt.y, bodyPt.y) + 34 * s,
+    };
+  }
+
+  /**
+   * 2.5D Screen-Space Valley Death Overlay (crimson rock-impact flash & vignette OR surging turquoise wave drown vignette).
+   */
+  private drawValleyDeathScreenOverlay25D(
+    ctx: CanvasRenderingContext2D,
+    vd: ValleyDeathAnimState,
+    canvasW: number,
+    canvasH: number,
+    tSec: number
+  ): void {
+    ctx.save();
+    if (vd.kind === 'canyon-rock-fall') {
+      const impacted = vd.age >= vd.impactTime;
+      const postT = impacted
+        ? Math.max(0, Math.min(1, (vd.age - vd.impactTime) / Math.max(0.08, vd.duration - vd.impactTime)))
+        : 0;
+
+      // Blinding impact flash when striking the canyon rocks
+      if (impacted && postT < 0.24) {
+        const flashAlpha = (1 - postT / 0.24) * 0.62;
+        ctx.fillStyle = `rgba(255, 218, 175, ${flashAlpha.toFixed(3)})`;
+        ctx.fillRect(0, 0, canvasW, canvasH);
+      }
+
+      // Dramatic crimson death vignette closing in
+      const vigAlpha = impacted ? 0.35 + postT * 0.52 : (vd.age / Math.max(0.1, vd.impactTime)) * 0.24;
+      const grad = ctx.createRadialGradient(
+        canvasW * 0.5,
+        canvasH * 0.52,
+        Math.min(canvasW, canvasH) * 0.16,
+        canvasW * 0.5,
+        canvasH * 0.52,
+        Math.max(canvasW, canvasH) * 0.68
+      );
+      grad.addColorStop(0, 'rgba(127, 29, 29, 0)');
+      grad.addColorStop(1, `rgba(127, 29, 29, ${Math.min(0.88, vigAlpha).toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvasW, canvasH);
+
+      // Clean dramatic center-top banner
+      const label = impacted ? 'SHATTERED ON THE CANYON ROCKS' : 'FALLING INTO THE RED CANYON ABYSS';
+      ctx.font = 'bold 16px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(20, 6, 6, 0.92)';
+      ctx.strokeText(label, canvasW * 0.5, canvasH * 0.22);
+      ctx.fillStyle = impacted ? '#fca5a5' : '#fde68a';
+      ctx.fillText(label, canvasW * 0.5, canvasH * 0.22);
+    } else {
+      // Sanctuary Strong Water Waves & Drowning screen overlay
+      const prog = Math.max(0, Math.min(1, vd.age / Math.max(0.1, vd.duration)));
+      const inWater = vd.age >= vd.impactTime;
+      const drownT = inWater
+        ? Math.max(0, Math.min(1, (vd.age - vd.impactTime) / Math.max(0.1, vd.duration - vd.impactTime)))
+        : 0;
+
+      // Rolling foreground water-wave silhouettes surging along the bottom of the 2.5D viewport!
+      for (let layer = 0; layer < 3; layer++) {
+        const baseH = canvasH * (0.96 - (0.14 + prog * 0.34) + layer * 0.055);
+        ctx.fillStyle =
+          layer === 0
+            ? `rgba(6, 182, 212, ${(0.22 + drownT * 0.22).toFixed(3)})`
+            : layer === 1
+              ? `rgba(14, 116, 144, ${(0.28 + drownT * 0.26).toFixed(3)})`
+              : `rgba(8, 47, 73, ${(0.34 + drownT * 0.32).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(0, canvasH);
+        const step = 32;
+        for (let x = 0; x <= canvasW + step; x += step) {
+          const y =
+            baseH +
+            Math.sin(x * 0.014 - tSec * (6.5 + layer * 2.2) + layer * 1.7) * (16 + layer * 5) +
+            Math.cos(x * 0.028 + tSec * 4.8) * 8;
+          ctx.lineTo(x, y);
+        }
+        ctx.lineTo(canvasW, canvasH);
+        ctx.closePath();
+        ctx.fill();
+
+        // White foaming crest line
+        ctx.strokeStyle = `rgba(224, 249, 255, ${(0.42 + (2 - layer) * 0.16).toFixed(3)})`;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        for (let x = 0; x <= canvasW + step; x += step) {
+          const y =
+            baseH +
+            Math.sin(x * 0.014 - tSec * (6.5 + layer * 2.2) + layer * 1.7) * (16 + layer * 5) +
+            Math.cos(x * 0.028 + tSec * 4.8) * 8;
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+
+      // Crushing deep-turquoise drowning vignette
+      const grad = ctx.createRadialGradient(
+        canvasW * 0.5,
+        canvasH * 0.5,
+        Math.min(canvasW, canvasH) * 0.15,
+        canvasW * 0.5,
+        canvasH * 0.5,
+        Math.max(canvasW, canvasH) * 0.68
+      );
+      grad.addColorStop(0, `rgba(8, 51, 68, ${(drownT * 0.22).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(6, 32, 54, ${(0.28 + drownT * 0.58).toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvasW, canvasH);
+
+      const label =
+        vd.causeName.toLowerCase().includes('wave') || vd.causeName.toLowerCase().includes('gorge')
+          ? 'ENGULFED BY STRONG VALLEY WAVES'
+          : 'DROWNED IN THE DEEP VALLEY WATERS';
+      ctx.font = 'bold 16px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(4, 24, 38, 0.94)';
+      ctx.strokeText(label, canvasW * 0.5, canvasH * 0.22);
+      ctx.fillStyle = '#a5f3fc';
+      ctx.fillText(label, canvasW * 0.5, canvasH * 0.22);
+    }
+    ctx.restore();
   }
 
   private drawPortalBeacon(
@@ -3443,37 +4258,110 @@ export class IsometricHybridRenderer {
     ctx.lineTo(tipX, tipY);
     ctx.stroke();
 
-    // Crisp Sweeping Katana Slash Crescent Ribbon during active attack
-    if (view.slashProgress > 0 && view.slashProgress < 0.96) {
-      const fade = Math.sin(view.slashProgress * Math.PI);
-      ctx.strokeStyle = swordDef.colorHex;
-      ctx.lineWidth = (view.slashComboStep === 3 ? 7 : 5) * s * fade;
-      ctx.globalAlpha = 0.85 * fade;
+    // Crisp Sweeping Katana Slash Crescent Ribbon + Vibrant Elemental Trailing ASCII Characters!
+    const trailProfile = resolveElementalTrailProfile(view.stance, view.equippedSword);
+    if (view.slashProgress > 0 && view.slashProgress < 0.98) {
+      const p = view.slashProgress;
+      const fade = Math.sin(p * Math.PI);
+      const swingDir = view.slashComboStep === 2 ? 1 : -1;
+      const arcSpan = view.slashComboStep === 3 ? 2.25 : 1.85;
+      const arcStart = swingDir > 0 ? bladeAng - arcSpan : bladeAng;
+      const arcEnd = swingDir > 0 ? bladeAng : bladeAng + arcSpan;
+
+      ctx.strokeStyle = trailProfile.primaryHex;
+      ctx.lineWidth = (view.slashComboStep === 3 ? 6.5 : 4.5) * s * fade;
+      ctx.globalAlpha = 0.72 * fade;
       ctx.beginPath();
-      ctx.ellipse(
-        hx,
-        hy - 15 * s,
-        36 * s,
-        19 * s,
-        0,
-        aimScreenAngle - 1.15,
-        aimScreenAngle + 1.15
-      );
+      ctx.ellipse(hx, hy - 15 * s, 36 * s, 19 * s, 0, arcStart, arcEnd);
       ctx.stroke();
 
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2.2 * s * fade;
+      ctx.strokeStyle = trailProfile.hotHex;
+      ctx.lineWidth = 2.0 * s * fade;
+      ctx.globalAlpha = 0.92 * fade;
       ctx.beginPath();
-      ctx.ellipse(
-        hx,
-        hy - 15 * s,
-        33 * s,
-        17 * s,
-        0,
-        aimScreenAngle - 0.9,
-        aimScreenAngle + 0.9
-      );
+      ctx.ellipse(hx, hy - 15 * s, 33 * s, 17 * s, 0, arcStart, arcEnd);
       ctx.stroke();
+
+      // Vibrant multi-ring trailing elemental ASCII characters peeling directly behind the sword blade!
+      const prevFont = ctx.font;
+      const prevAlign = ctx.textAlign;
+      const prevBaseline = ctx.textBaseline;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      const drawAsciiArc = (headAng: number, dir: number, radiusMult: number, seedOffset: number) => {
+        const rings = [
+          { rx: 41 * s * radiusMult, ry: 22 * s * radiusMult, count: 14, tier: 2 as const, fontScale: 10.5 },
+          { rx: 33 * s * radiusMult, ry: 17.5 * s * radiusMult, count: 11, tier: 1 as const, fontScale: 12.0 },
+          { rx: 24 * s * radiusMult, ry: 13 * s * radiusMult, count: 7, tier: 0 as const, fontScale: 10.5 },
+        ];
+        for (let rIdx = 0; rIdx < rings.length; rIdx++) {
+          const ring = rings[rIdx];
+          const fontPx = Math.max(8, Math.round(ring.fontScale * s));
+          ctx.font = `bold ${fontPx}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+          for (let i = 0; i < ring.count; i++) {
+            const frac = i / Math.max(1, ring.count - 1); // 0 = right behind blade tip -> 1 = oldest wake tail
+            const trailAng = headAng - dir * (0.08 + frac * arcSpan * 1.05);
+            const crackle =
+              trailProfile.crackleAmp > 0.4
+                ? Math.sin(i * 6.1 + rIdx * 3.7 + view.elapsedSec * 36) * 4.2 * s * trailProfile.crackleAmp
+                : 0;
+            const driftY = trailProfile.verticalDrift * frac * 11 * s;
+            const gx = hx + Math.cos(trailAng) * (ring.rx + crackle);
+            const gy = hy - 15 * s + Math.sin(trailAng) * (ring.ry + crackle * 0.55) + driftY;
+            const alpha = Math.max(0.14, (1 - frac * 0.78) * Math.min(1, fade * 1.28));
+            const chCode = pickTrailCharCode(
+              trailProfile,
+              frac < 0.28 ? 0 : ring.tier,
+              i + rIdx * 13 + seedOffset,
+              view.elapsedSec
+            );
+            const chStr = String.fromCharCode(chCode);
+            const [cr, cg, cb] = sampleTrailRgb(trailProfile, 1 - frac * 0.85, i + rIdx + seedOffset);
+
+            // Subtle dark contrast backing + luminous elemental character on top
+            ctx.globalAlpha = alpha * 0.75;
+            ctx.fillStyle = `rgb(${Math.round(trailProfile.glowRgb[0] * 0.35)},${Math.round(trailProfile.glowRgb[1] * 0.35)},${Math.round(trailProfile.glowRgb[2] * 0.35)})`;
+            ctx.fillText(chStr, gx + 1, gy + 1);
+
+            ctx.globalAlpha = alpha;
+            ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+            ctx.fillText(chStr, gx, gy);
+          }
+        }
+      };
+
+      drawAsciiArc(bladeAng, swingDir, 1.0, view.slashComboStep * 17);
+      // Combo Hit 3 (Twin Iaijutsu Finisher) & Mythic Blade emit a second counter-sweeping elemental ASCII echo!
+      if (view.slashComboStep === 3 || view.equippedSword === 'mythic') {
+        drawAsciiArc(aimScreenAngle - swingOffset * 0.85, -swingDir, 1.12, 71);
+      }
+
+      ctx.font = prevFont;
+      ctx.textAlign = prevAlign;
+      ctx.textBaseline = prevBaseline;
+      ctx.globalAlpha = 1;
+    }
+
+    // 360° Cyclone Slash Swirling Elemental ASCII Halo in 2.5D
+    if (view.cycloneFlash && view.cycloneFlash > 0.04) {
+      const cf = view.cycloneFlash;
+      const spin = (1 - cf) * Math.PI * 3.5;
+      const fontPx = Math.max(9, Math.round(12 * s));
+      ctx.font = `bold ${fontPx}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (let i = 0; i < 24; i++) {
+        const ang = (i / 24) * Math.PI * 2 + spin;
+        const rad = (26 + (1 - cf) * 24 + (i % 2) * 7) * s;
+        const gx = hx + Math.cos(ang) * rad;
+        const gy = hy - 14 * s + Math.sin(ang) * rad * 0.52 + trailProfile.verticalDrift * (1 - cf) * 6 * s;
+        const chStr = String.fromCharCode(pickTrailCharCode(trailProfile, (i % 3) as 0 | 1 | 2, i * 5, view.elapsedSec));
+        const [cr, cg, cb] = sampleTrailRgb(trailProfile, 0.35 + cf * 0.65, i);
+        ctx.globalAlpha = Math.min(1, cf * 1.2);
+        ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+        ctx.fillText(chStr, gx, gy);
+      }
       ctx.globalAlpha = 1;
     }
 
@@ -3499,12 +4387,13 @@ export class IsometricHybridRenderer {
 
     ctx.restore();
 
-    const pad = Math.max(36 * s, heightScalePx * 1.1);
+    const trailActive = view.slashProgress > 0 || view.cycloneFlash > 0.04;
+    const pad = Math.max((trailActive ? 58 : 36) * s, heightScalePx * (trailActive ? 1.35 : 1.1));
     return {
       minPxX: hx - pad,
-      minPxY: hy - 46 * s,
+      minPxY: hy - (trailActive ? 54 : 46) * s,
       maxPxX: hx + pad,
-      maxPxY: groundPt.y + 16 * s,
+      maxPxY: groundPt.y + (trailActive ? 24 : 16) * s,
     };
   }
 

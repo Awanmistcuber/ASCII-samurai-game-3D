@@ -183,17 +183,26 @@ export default function App() {
     engineRef.current?.setOverlayPaused(overlayActive);
   }, [hud.phase, controlsGuideMode, bestiaryOpen, bestiaryDirectFromPlay]);
 
+  // Keep Title Screen "Continue" and Pause save slots synced with latest on-device autosaves
+  useEffect(() => {
+    refreshSlots();
+  }, [hud.phase, refreshSlots]);
+
   const latestSave = saveSlots
     .filter((s) => s.exists)
     .sort((a, b) => b.savedAt - a.savedAt)[0] ?? null;
 
-  const handleStartNew = useCallback((seed?: number) => {
-    setTitleSettingsOpen(false);
-    setBestiaryOpen(false);
-    setBestiaryDirectFromPlay(false);
-    engineRef.current?.startNewGame(seed);
-    setControlsGuideMode('launch');
-  }, []);
+  const handleStartNew = useCallback(
+    (seed?: number, realmId?: RealmId) => {
+      setTitleSettingsOpen(false);
+      setBestiaryOpen(false);
+      setBestiaryDirectFromPlay(false);
+      engineRef.current?.startNewGame(seed, realmId);
+      refreshSlots();
+      setControlsGuideMode('launch');
+    },
+    [refreshSlots]
+  );
 
   const handleStartAlpine = useCallback(() => {
     setTitleSettingsOpen(false);
@@ -308,6 +317,11 @@ export default function App() {
 
   const handleToggleMute = useCallback(() => {
     engineRef.current?.toggleMute();
+    if (engineRef.current) setSettings({ ...engineRef.current.settings });
+  }, []);
+
+  const handleCycleSoundscape = useCallback(() => {
+    engineRef.current?.cycleSoundscape();
     if (engineRef.current) setSettings({ ...engineRef.current.settings });
   }, []);
 
@@ -517,6 +531,7 @@ export default function App() {
           onTogglePause={handleTogglePause}
           onInteract={handleTouchInteract}
           onToggleTouchControls={handleToggleTouchControls}
+          onCycleSoundscape={handleCycleSoundscape}
         />
       )}
 
@@ -665,7 +680,7 @@ export default function App() {
       {hud.phase === 'gameover' && hud.outcome && (
         <GameOverModal
           outcome={hud.outcome}
-          onPlayAgain={() => handleStartNew()}
+          onPlayAgain={() => handleStartNew(undefined, hud.realmId)}
           onReturnToTitle={handleReturnToTitle}
           onRespawnAtCheckpoint={handleRespawnAtCheckpoint}
         />

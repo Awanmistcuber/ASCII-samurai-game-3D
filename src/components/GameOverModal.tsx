@@ -301,13 +301,13 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           </div>
         </section>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5">
           {!outcome.victory && outcome.canRespawnAtCheckpoint && onRespawnAtCheckpoint && (
             <button
               type="button"
               data-respawn-checkpoint="true"
               onClick={onRespawnAtCheckpoint}
-              className="flex-1 min-w-[180px] px-5 py-2.5 bg-[#ea580c] hover:bg-[#f97316] text-[#fff8ef] font-semibold text-sm rounded-sm cursor-pointer whitespace-nowrap"
+              className="min-[360px]:col-span-2 w-full min-h-[44px] min-w-0 px-5 py-2.5 bg-[#ea580c] hover:bg-[#f97316] text-[#fff8ef] font-semibold text-sm leading-snug text-center rounded-sm cursor-pointer whitespace-normal break-words"
             >
               Respawn{outcome.activeCheckpointName ? ` · ${outcome.activeCheckpointName}` : ' at Checkpoint'}
             </button>
@@ -316,14 +316,14 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             type="button"
             data-start="true"
             onClick={onPlayAgain}
-            className="flex-1 px-5 py-2.5 bg-[#c84b44] hover:bg-[#dc5850] text-[#fff8ef] font-semibold text-sm rounded-sm cursor-pointer whitespace-nowrap"
+            className="w-full min-h-[44px] min-w-0 px-4 py-2.5 bg-[#c84b44] hover:bg-[#dc5850] border border-transparent text-[#fff8ef] font-semibold text-sm text-center rounded-sm cursor-pointer whitespace-nowrap"
           >
             Play Again
           </button>
           <button
             type="button"
             onClick={onReturnToTitle}
-            className="px-4 py-2.5 bg-[#1b171d] hover:bg-[#27222a] border border-[#453a34] text-[#dbd0be] font-medium text-sm rounded-sm cursor-pointer whitespace-nowrap"
+            className="w-full min-h-[44px] min-w-0 px-4 py-2.5 bg-[#1b171d] hover:bg-[#27222a] border border-[#453a34] text-[#dbd0be] font-medium text-sm text-center rounded-sm cursor-pointer whitespace-nowrap"
           >
             Title Screen
           </button>

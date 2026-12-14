@@ -1459,9 +1459,9 @@ export class ProceduralWorld {
     // Bridges stay high and dry above the canyon
     if (this.isCanyonBridgeAt(ix, iy)) return null;
 
-    // Deep lethal gorge river swells visibly during monsoon rain (still far below rim)
+    // Deep lethal gorge fills gradually ONLY when rain falls (completely dry when rainFill === 0)
     if (this.isCanyonGorgeChannel(ix, iy)) {
-      return CANYON_ABYSS_Z + 0.5 + fill * 4.2;
+      return CANYON_ABYSS_Z + fill * 4.5;
     }
 
     // Explorable curved valleys gradually fill up to HALF their depth (50%) with shimmering rainwater

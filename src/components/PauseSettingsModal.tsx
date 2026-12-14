@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { JAPANESE_SOUNDSCAPES, SOUNDSCAPE_ORDER } from '../engine/soundtrack';
 import {
   FontScale,
   GameSettings,
@@ -394,6 +395,46 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
                   {settings.muted ? 'MUTED' : `${Math.round(settings.volume * 100)}%`}
                 </span>
               </button>
+            </div>
+
+            {/* Meditative Japanese Koto & Shakuhachi Ambient Soundscapes */}
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="block text-xs font-semibold text-[#cfc2ae]">
+                  Koto &amp; Shakuhachi Soundscape
+                </span>
+                <span className="text-[10px] font-terminal text-[#9c8e7b]">
+                  Cycle live with [O]
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {SOUNDSCAPE_ORDER.map((sid) => {
+                  const sc = JAPANESE_SOUNDSCAPES[sid];
+                  const active = settings.soundscape === sid;
+                  return (
+                    <button
+                      key={sid}
+                      type="button"
+                      onClick={() => onUpdateSettings({ soundscape: sid })}
+                      className={`px-3 py-2 text-left border cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#261f23] border-[#d6b26f] text-[#fff6ea]'
+                          : 'bg-[#18151b] border-[#312a27] text-[#b4a796] hover:text-[#ece4d6]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-xs font-semibold truncate">{sc.label}</span>
+                        <span className="text-[10px] font-terminal text-[#e5c896] shrink-0">
+                          {sc.japaneseName}
+                        </span>
+                      </div>
+                      <div className="text-[10px] font-terminal text-[#8f8270] truncate mt-0.5">
+                        {sc.scaleName}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Virtual Touch Gamepad Mode */}

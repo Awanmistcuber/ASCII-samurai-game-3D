@@ -59,6 +59,13 @@ import {
   stepCrocodileBehavior,
 } from './crocodiles';
 import { AsciiTerminalBuffer, sanitizeAsciiCode } from './terminalBuffer';
+import {
+  ELEMENTAL_TRAIL_PROFILES,
+  buildWorldSlashTrailGlyphs,
+  pickTrailCharCode,
+  resolveElementalTrailProfile,
+  sampleTrailRgb,
+} from './swordTrails';
 import { DynamicLightingEngine, getAmbientLight } from './lighting';
 import {
   ENEMY_SPECS,
@@ -73,11 +80,19 @@ import {
   stepEnemyBehavior,
 } from './combat';
 import {
+  JAPANESE_SOUNDSCAPES,
+  SOUNDSCAPE_ORDER,
+  getNextSoundscapeId,
+  resolveJapaneseSoundscape,
+} from './soundtrack';
+import {
   KeyValueStore,
   loadCompendiumProgress,
+  loadDeviceProfile,
   loadFromSlot,
   loadSettings,
   saveCompendiumProgress,
+  saveDeviceProfile,
   parseSaveImport,
   saveSettings,
   saveToSlot,
@@ -2641,6 +2656,497 @@ test('Structured waterfalls have cliff walls, headwaters & outflow rivers, Secre
     `Expected 0 dark charcoal ridge slab cells above horizon (found ${darkCharcoalRidgeCells})`
   );
 });
+
+test('Elemental trailing ASCII characters render vibrantly behind sword swings across stances, forged blades, 3D view, and world-space arcs', () => {
+  // 1. All 6 elemental profiles resolve properly from stance & equipped sword
+  assert.equal(resolveElementalTrailProfile('kaze', 'iron').kind, 'wind');
+  assert.equal(resolveElementalTrailProfile('hi', 'iron').kind, 'flame');
+  assert.equal(resolveElementalTrailProfile('rai', 'iron').kind, 'thunder');
+  assert.equal(resolveElementalTrailProfile('kaze', 'flame').kind, 'flame');
+  assert.equal(resolveElementalTrailProfile('hi', 'ice').kind, 'ice');
+  assert.equal(resolveElementalTrailProfile('kaze', 'surya').kind, 'surya');
+  assert.equal(resolveElementalTrailProfile('rai', 'mythic').kind, 'mythic');
+
+  // 2. Every profile produces strictly printable non-space ASCII glyphs & vibrant RGB gradients
+  for (const profile of Object.values(ELEMENTAL_TRAIL_PROFILES)) {
+    for (const tier of [0, 1, 2] as const) {
+      for (let i = 0; i < 8; i++) {
+        const ch = pickTrailCharCode(profile, tier, i, 2.4 + i * 0.13);
+        assert.ok(ch >= 33 && ch <= 126, `${profile.kind} tier ${tier} must produce printable non-space ASCII (got ${ch})`);
+      }
+    }
+    const [hr, hg, hb] = sampleTrailRgb(profile, 1.0, 0);
+    const [lr, lg, lb] = sampleTrailRgb(profile, 0.25, 1);
+    assert.ok(Math.max(hr, hg, hb) >= 220, `${profile.kind} hot edge must be luminous`);
+    assert.ok(Math.max(lr, lg, lb) >= 160, `${profile.kind} trailing wake must stay vibrant`);
+  }
+
+  // 3. World-space lingering slash trail glyphs sweep along the combat arc with element-matched physics
+  const windArc = buildWorldSlashTrailGlyphs(128, 128, 0, 0, 3.7, 0.9, 1, 'kaze', 'iron', 3.5);
+  const flameFinisher = buildWorldSlashTrailGlyphs(128, 128, 0, 0, 4.5, 1.12, 3, 'hi', 'flame', 3.5);
+  assert.ok(windArc.length >= 10, `Combo hit 1 should spawn >= 10 world trail glyphs (got ${windArc.length})`);
+  assert.ok(flameFinisher.length >= 15, `Combo hit 3 finisher should spawn >= 15 world trail glyphs (got ${flameFinisher.length})`);
+  for (const g of [...windArc, ...flameFinisher]) {
+    assert.ok(g.charCode >= 33 && g.charCode <= 126, 'World trail glyph must be printable ASCII');
+    assert.ok(g.life >= 0.24, 'World trail glyph must linger visibly after the swing');
+  }
+  assert.ok(flameFinisher[0].vz > 0.5, 'Flame trail glyphs should rise upward like embers');
+
+  // 4. First-person 3D renderer paints vibrant elemental trailing ASCII cells during active sword swings
+  const world = new ProceduralWorld(20260417, 'sakura-edo');
+  const renderer = new WolfensteinAsciiRenderer();
+  const emptyU8 = new Uint8Array(0);
+  const emptyF32 = new Float32Array(0);
+
+  const renderFrame = (slashProgress: number, slashComboStep: number, stance: 'kaze' | 'hi' | 'rai') => {
+    const term = new AsciiTerminalBuffer();
+    renderer.render(
+      term,
+      world,
+      {
+        camX: world.spawnX,
+        camY: world.spawnY,
+        camAngle: 0,
+        headBobOffset: 0,
+        timeOfDay: 0.48,
+        elapsedSec: 4.2,
+        stance,
+        slashProgress,
+        slashComboStep,
+        skillFlash: 0,
+        burstFlash: 0,
+        playerHitFlash: 0,
+        showKatana: true,
+        lightingFast: false,
+        inWater: false,
+        crocLeapOverlayProgress: 0,
+        weather: 'clear',
+        weatherIntensity: 0,
+        lightningFlash: 0,
+        season: 'spring',
+        snowBuildup: 0,
+        sakuraProximity: 0,
+        equippedSword: 'iron',
+        shieldActive: false,
+        shieldBlockFlash: 0,
+        portalWarpFlash: 0,
+        hitSparkTimer: 0,
+        parryActive: false,
+        parryFlash: 0,
+        riposteReady: false,
+        cycloneFlash: 0,
+        plungeFlash: 0,
+        verticalLiftOffset: 0,
+        playerElevationZ: 0,
+        unlockedRealms: ['sakura-edo'],
+        secretCaveUnlocked: false,
+      },
+      [],
+      [],
+      [],
+      emptyU8,
+      emptyF32,
+      emptyF32,
+      emptyF32,
+      emptyF32,
+      emptyU8,
+      emptyU8,
+      emptyU8,
+      emptyU8,
+      0,
+      [],
+      emptyF32
+    );
+    return term;
+  };
+
+  const idleTerm = renderFrame(0, 0, 'hi');
+  const idleBack = (idleTerm as unknown as { back: { chars: Uint16Array; fgR: Uint8Array; fgG: Uint8Array; fgB: Uint8Array } }).back;
+
+  for (const stance of ['kaze', 'hi', 'rai'] as const) {
+    const swingTerm = renderFrame(0.48, 3, stance);
+    const swingBack = (swingTerm as unknown as {
+      back: { chars: Uint16Array; fgR: Uint8Array; fgG: Uint8Array; fgB: Uint8Array; bold: Uint8Array };
+    }).back;
+    let vibrantTrailCells = 0;
+    for (let i = 0; i < swingBack.chars.length; i++) {
+      if (swingBack.chars[i] !== idleBack.chars[i] && swingBack.chars[i] >= 33 && swingBack.bold[i] === 1) {
+        const maxCh = Math.max(swingBack.fgR[i], swingBack.fgG[i], swingBack.fgB[i]);
+        if (maxCh >= 200) vibrantTrailCells++;
+      }
+    }
+    assert.ok(
+      vibrantTrailCells >= 120,
+      `${stance} 3D sword swing must paint substantial vibrant trailing ASCII characters (got ${vibrantTrailCells})`
+    );
+  }
+});
+
+test('traditional Japanese koto & shakuhachi soundscapes resolve cleanly across realms and persist in settings', () => {
+  assert.ok(SOUNDSCAPE_ORDER.includes('auto'));
+  assert.ok(SOUNDSCAPE_ORDER.includes('kyoto-zen'));
+  assert.ok(SOUNDSCAPE_ORDER.includes('bamboo-mist'));
+  assert.ok(SOUNDSCAPE_ORDER.includes('crimson-shrine'));
+  assert.ok(SOUNDSCAPE_ORDER.includes('mountain-stream'));
+  assert.ok(SOUNDSCAPE_ORDER.includes('off'));
+
+  // Auto mode selects fitting traditional scales for different realms
+  assert.equal(resolveJapaneseSoundscape('auto', 'emerald-sanctuary', 0), 'mountain-stream');
+  assert.equal(resolveJapaneseSoundscape('auto', 'red-canyon', 0), 'crimson-shrine');
+  assert.equal(resolveJapaneseSoundscape('auto', 'himavat-peaks', 0), 'bamboo-mist');
+  assert.equal(resolveJapaneseSoundscape('auto', 'sakura-edo', 0), 'kyoto-zen');
+  assert.equal(resolveJapaneseSoundscape('off', 'sakura-edo', 0), null);
+
+  // Explicit presets override auto cleanly & cycling visits all options
+  assert.equal(resolveJapaneseSoundscape('bamboo-mist', 'red-canyon', 0), 'bamboo-mist');
+  let cur = SOUNDSCAPE_ORDER[0];
+  const visited = new Set<string>([cur]);
+  for (let i = 0; i < SOUNDSCAPE_ORDER.length; i++) {
+    cur = getNextSoundscapeId(cur);
+    visited.add(cur);
+  }
+  assert.equal(visited.size, SOUNDSCAPE_ORDER.length);
+  for (const id of SOUNDSCAPE_ORDER) {
+    assert.ok(JAPANESE_SOUNDSCAPES[id].japaneseName.length > 0);
+  }
+
+  // Persists in localStorage settings
+  const map = new Map<string, string>();
+  const store: KeyValueStore = {
+    getItem: (k) => map.get(k) ?? null,
+    setItem: (k, v) => map.set(k, v),
+    removeItem: (k) => map.delete(k),
+  };
+  const base = loadSettings(store);
+  assert.equal(base.soundscape, 'auto');
+  saveSettings({ ...base, soundscape: 'mountain-stream' }, store);
+  assert.equal(loadSettings(store).soundscape, 'mountain-stream');
+});
+
+test('on-device profile persistence retains unlocked realms, secret cave, swords, shield, quests, and best score', () => {
+  const map = new Map<string, string>();
+  const store: KeyValueStore = {
+    getItem: (k) => map.get(k) ?? null,
+    setItem: (k, v) => map.set(k, v),
+    removeItem: (k) => map.delete(k),
+  };
+
+  saveDeviceProfile(
+    {
+      unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon', 'swarna-mandir'],
+      completedRealms: ['sakura-edo'],
+      unlockedSwords: ['iron', 'surya'],
+      equippedSword: 'surya',
+      shieldUnlocked: true,
+      shieldActive: true,
+      completedQuests: ['quest-surya-blade'],
+      bestScore: 14250,
+      birdFollowSec: 135,
+      secretCaveUnlocked: true,
+      lastRealmId: 'emerald-sanctuary',
+    },
+    store
+  );
+
+  // Merging a subsequent partial save never deletes previously unlocked realms, swords, or secret cave!
+  saveDeviceProfile(
+    {
+      bestScore: 4200,
+      unlockedSwords: ['iron'],
+      lastRealmId: 'red-canyon',
+    },
+    store
+  );
+
+  const restored = loadDeviceProfile(store);
+  assert.ok(restored.unlockedRealms.includes('swarna-mandir'));
+  assert.ok(restored.unlockedRealms.includes('emerald-sanctuary'));
+  assert.ok(restored.completedRealms.includes('sakura-edo'));
+  assert.ok(restored.unlockedSwords.includes('surya'));
+  assert.equal(restored.shieldUnlocked, true);
+  assert.ok(restored.completedQuests.includes('quest-surya-blade'));
+  assert.equal(restored.bestScore, 14250);
+  assert.equal(restored.secretCaveUnlocked, true);
+  assert.equal(restored.lastRealmId, 'red-canyon');
+});
+
+test('3D renderer animates both Red Canyon rock-impact fall death and Sanctuary strong-wave drowning death', () => {
+  const canyonWorld = new ProceduralWorld(20260417, 'red-canyon');
+  const sanctuaryWorld = new ProceduralWorld(20260417, 'emerald-sanctuary');
+  const renderer = new WolfensteinAsciiRenderer();
+  const emptyU8 = new Uint8Array(0);
+  const emptyF32 = new Float32Array(0);
+
+  const renderWithDeath = (
+    world: ProceduralWorld,
+    valleyDeath: {
+      kind: 'canyon-rock-fall' | 'sanctuary-wave-drown';
+      age: number;
+      duration: number;
+      impactTime: number;
+      impacted: boolean;
+      x: number;
+      y: number;
+      startZ: number;
+      currentZ: number;
+      floorZ: number;
+      causeName: string;
+      causeDetail: string;
+    }
+  ) => {
+    const term = new AsciiTerminalBuffer();
+    renderer.render(
+      term,
+      world,
+      {
+        camX: world.spawnX,
+        camY: world.spawnY,
+        camAngle: 0,
+        headBobOffset: 0,
+        timeOfDay: 0.55,
+        elapsedSec: 5.5,
+        stance: 'kaze',
+        slashProgress: 0,
+        slashComboStep: 0,
+        skillFlash: 0,
+        burstFlash: 0,
+        playerHitFlash: 0,
+        showKatana: true,
+        lightingFast: false,
+        inWater: false,
+        weather: 'clear',
+        weatherIntensity: 0,
+        lightningFlash: 0,
+        season: 'summer',
+        snowBuildup: 0,
+        playerElevationZ: valleyDeath.currentZ,
+        valleyDeath,
+      },
+      [],
+      [],
+      [],
+      emptyU8,
+      emptyF32,
+      emptyF32,
+      emptyF32,
+      emptyF32,
+      emptyU8,
+      emptyU8,
+      emptyU8,
+      emptyU8,
+      0,
+      [],
+      emptyF32
+    );
+    return term;
+  };
+
+  // 1. Red Canyon rock impact phase paints jagged red rocks & shatter banner
+  const canyonImpactTerm = renderWithDeath(canyonWorld, {
+    kind: 'canyon-rock-fall',
+    age: 1.15,
+    duration: 1.95,
+    impactTime: 0.88,
+    impacted: true,
+    x: canyonWorld.spawnX,
+    y: canyonWorld.spawnY,
+    startZ: CANYON_RIM_Z,
+    currentZ: CANYON_ABYSS_Z,
+    floorZ: CANYON_ABYSS_Z,
+    causeName: 'Red Canyon Abyss Rocks',
+    causeDetail: 'Struck jagged rocks below',
+  });
+  const canyonText = Array.from(canyonImpactTerm.back.chars, (c) => String.fromCharCode(c)).join('');
+  assert.ok(
+    canyonText.includes('SHATTERED ON THE CANYON ROCKS'),
+    'Red Canyon fall rock impact should render dramatic 3D impact overlay'
+  );
+
+  // 2. Sanctuary strong water waves drowning phase paints surging wave glyphs & banner
+  const sanctuaryWaveTerm = renderWithDeath(sanctuaryWorld, {
+    kind: 'sanctuary-wave-drown',
+    age: 1.2,
+    duration: 2.15,
+    impactTime: 0.52,
+    impacted: true,
+    x: sanctuaryWorld.spawnX,
+    y: sanctuaryWorld.spawnY,
+    startZ: CANYON_RIM_Z,
+    currentZ: CANYON_ABYSS_Z + 3.0,
+    floorZ: CANYON_ABYSS_Z + 3.8,
+    causeName: 'Sanctuary Gorge Waves',
+    causeDetail: 'Swept under by violent water waves',
+  });
+  const sanctuaryText = Array.from(sanctuaryWaveTerm.back.chars, (c) => String.fromCharCode(c)).join('');
+  assert.ok(
+    sanctuaryText.includes('ENGULFED BY STRONG VALLEY WAVES'),
+    'Sanctuary wave drowning should render dramatic 3D surging waves overlay'
+  );
+  let waveCharCount = 0;
+  for (let i = 0; i < sanctuaryWaveTerm.back.chars.length; i++) {
+    const ch = sanctuaryWaveTerm.back.chars[i];
+    if (ch === 126 || ch === 61) waveCharCount++; // '~' or '='
+  }
+  assert.ok(waveCharCount >= 400, `Sanctuary wave drown should fill viewport with turbulent wave glyphs (got ${waveCharCount})`);
+});
+
+test('Red Canyon deep valleys stay completely dry with rocks unless raining, and rainwater rises smoothly during rain', () => {
+  const canyonWorld = new ProceduralWorld(20260417, 'red-canyon');
+  let abyssX = -1;
+  let abyssY = -1;
+  for (let r = 2; r < 30 && abyssX < 0; r++) {
+    for (let dy = -r; dy <= r && abyssX < 0; dy++) {
+      for (let dx = -r; dx <= r && abyssX < 0; dx++) {
+        const tx = Math.floor(canyonWorld.spawnX) + dx;
+        const ty = Math.floor(canyonWorld.spawnY) + dy;
+        if (canyonWorld.getTile(tx, ty) === TileType.CanyonAbyss) {
+          abyssX = tx;
+          abyssY = ty;
+        }
+      }
+    }
+  }
+  assert.ok(abyssX >= 0, 'Red Canyon must contain deep CanyonAbyss gorge tiles near spawn');
+
+  assert.equal(
+    canyonWorld.getCanyonRainWaterLevel(abyssX, abyssY, 0),
+    null,
+    'Deep canyon gorge must be 100% dry when not raining'
+  );
+  const rLow = canyonWorld.getCanyonRainWaterLevel(abyssX, abyssY, 0.1);
+  const rMid = canyonWorld.getCanyonRainWaterLevel(abyssX, abyssY, 0.5);
+  const rHigh = canyonWorld.getCanyonRainWaterLevel(abyssX, abyssY, 1.0);
+  assert.ok(rLow !== null && rMid !== null && rHigh !== null, 'Deep gorge must fill when raining');
+  assert.ok(
+    rLow > CANYON_ABYSS_Z && rLow < rMid && rMid < rHigh && rHigh < CANYON_RIM_Z,
+    'Deep gorge rainwater must rise smoothly from floor without reaching rim'
+  );
+
+  const renderer = new WolfensteinAsciiRenderer();
+  const term = new AsciiTerminalBuffer();
+  term.resizeForViewport(960, 540, 'large');
+  const emptyU8 = new Uint8Array(0);
+  const emptyF32 = new Float32Array(0);
+  renderer.render(
+    term,
+    canyonWorld,
+    {
+      camX: abyssX + 0.5,
+      camY: abyssY + 0.5,
+      camAngle: 0,
+      headBobOffset: 0,
+      timeOfDay: 0.55,
+      elapsedSec: 3.0,
+      stance: 'kaze',
+      slashProgress: 0,
+      slashComboStep: 0,
+      skillFlash: 0,
+      burstFlash: 0,
+      playerHitFlash: 0,
+      showKatana: false,
+      lightingFast: false,
+      inWater: false,
+      weather: 'clear',
+      weatherIntensity: 0,
+      lightningFlash: 0,
+      season: 'summer',
+      snowBuildup: 0,
+      canyonRainFill: 0,
+      playerElevationZ: CANYON_ABYSS_Z + 4.0,
+    },
+    [],
+    [],
+    [],
+    emptyU8,
+    emptyF32,
+    emptyF32,
+    emptyF32,
+    emptyF32,
+    emptyU8,
+    emptyU8,
+    emptyU8,
+    emptyU8,
+    0,
+    [],
+    emptyF32
+  );
+
+  let warmRockCells = 0;
+  let blueWaterCells = 0;
+  const startRow = Math.floor(term.rows * 0.70);
+  for (let r = startRow; r < term.rows; r++) {
+    for (let c = 0; c < term.cols; c++) {
+      const idx = r * term.cols + c;
+      const ch = term.back.chars[idx];
+      const fgR = term.back.fgR[idx];
+      const fgB = term.back.fgB[idx];
+      const bgR = term.back.bgR[idx];
+      const bgG = term.back.bgG[idx];
+      const bgB = term.back.bgB[idx];
+      if (fgR > fgB + 25 && fgR > 60) warmRockCells++;
+      if ((ch === 126 || ch === 61 || ch === 45) && bgB > bgR + 20 && bgG > bgR + 15) blueWaterCells++;
+    }
+  }
+  assert.ok(warmRockCells > 120, `Dry Red Canyon gorge must show warm rocky canyon floor (got ${warmRockCells})`);
+  assert.equal(blueWaterCells, 0, `Dry Red Canyon gorge must have zero water cells when not raining (got ${blueWaterCells})`);
+
+  // Now enable rain (canyonRainFill = 0.85) and verify rainwater visibly fills the deep canyon valley!
+  renderer.render(
+    term,
+    canyonWorld,
+    {
+      camX: abyssX + 0.5,
+      camY: abyssY + 0.5,
+      camAngle: 0,
+      headBobOffset: 0,
+      timeOfDay: 0.55,
+      elapsedSec: 3.0,
+      stance: 'kaze',
+      slashProgress: 0,
+      slashComboStep: 0,
+      skillFlash: 0,
+      burstFlash: 0,
+      playerHitFlash: 0,
+      showKatana: false,
+      lightingFast: false,
+      inWater: false,
+      weather: 'rain',
+      weatherIntensity: 0.9,
+      lightningFlash: 0,
+      season: 'summer',
+      snowBuildup: 0,
+      canyonRainFill: 0.85,
+      playerElevationZ: CANYON_ABYSS_Z + 4.5,
+    },
+    [],
+    [],
+    [],
+    emptyU8,
+    emptyF32,
+    emptyF32,
+    emptyF32,
+    emptyF32,
+    emptyU8,
+    emptyU8,
+    emptyU8,
+    emptyU8,
+    0,
+    [],
+    emptyF32
+  );
+  let rainWaterCells = 0;
+  for (let r = startRow; r < term.rows; r++) {
+    for (let c = 0; c < term.cols; c++) {
+      const idx = r * term.cols + c;
+      const bgR = term.back.bgR[idx];
+      const bgG = term.back.bgG[idx];
+      const bgB = term.back.bgB[idx];
+      if (bgB > bgR + 18 && bgG > bgR + 14) rainWaterCells++;
+    }
+  }
+  assert.ok(rainWaterCells > 80, `Raining Red Canyon gorge must visibly pool rainwater (got ${rainWaterCells})`);
+});
+
 
 
 

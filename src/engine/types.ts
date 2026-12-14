@@ -218,6 +218,7 @@ export interface GameSettings {
   weatherEffects: boolean;
   fontScale: FontScale;
   touchControls: TouchControlsMode;
+  soundscape: import('./soundtrack').JapaneseSoundscapeId;
   muted: boolean;
   volume: number;
 }
@@ -230,6 +231,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   weatherEffects: true,
   fontScale: 'standard',
   touchControls: 'auto',
+  soundscape: 'auto',
   muted: false,
   volume: 0.55,
 };
@@ -573,6 +575,27 @@ export interface HudSnapshot {
   birdFollowingActive: boolean;
   secretCaveUnlocked: boolean;
   secretRealmUnlocked: boolean;
+  soundscape?: import('./soundtrack').JapaneseSoundscapeId;
+  soundscapeLabel?: string;
+}
+
+export type ValleyDeathKind = 'canyon-rock-fall' | 'sanctuary-wave-drown';
+
+export interface ValleyDeathAnimState {
+  kind: ValleyDeathKind;
+  age: number;
+  duration: number;
+  impactTime: number;
+  impacted: boolean;
+  startZ: number;
+  floorZ: number;
+  currentZ: number;
+  initialVz?: number;
+  gravity?: number;
+  x: number;
+  y: number;
+  causeName: string;
+  causeDetail: string;
 }
 
 export interface WaterRipple {

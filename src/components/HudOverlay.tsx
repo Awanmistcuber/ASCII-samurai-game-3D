@@ -24,6 +24,7 @@ interface HudOverlayProps {
   onTogglePause: () => void;
   onInteract: () => void;
   onToggleTouchControls: () => void;
+  onCycleSoundscape?: () => void;
 }
 
 const STANCE_ORDER: ElementType[] = ['kaze', 'hi', 'rai'];
@@ -48,6 +49,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onTogglePause,
   onInteract,
   onToggleTouchControls,
+  onCycleSoundscape,
 }) => {
   const activeSword = SWORDS[hud.equippedSword];
   const activeRealm = REALMS[hud.realmId];
@@ -403,6 +405,30 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   <path d="M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z" />
                 </svg>
               </button>
+
+              {onCycleSoundscape && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  aria-label={`Cycle Japanese Soundscape (${hud.soundscapeLabel ?? 'Auto'})`}
+                  title={`Koto & Shakuhachi: ${hud.soundscapeLabel ?? 'Realm Auto'} [O]`}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onCycleSoundscape();
+                  }}
+                  className="w-10 h-10 lg:w-9 lg:h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#d6b26f] cursor-pointer"
+                  style={{
+                    backgroundColor: 'rgba(13, 11, 15, 0.86)',
+                    color: hud.soundscape === 'off' ? '#8c7f70' : '#f5d27a',
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.9">
+                    <path d="M9 18V5l12-2v13" strokeLinecap="round" strokeLinejoin="round" />
+                    <circle cx="6" cy="18" r="3" />
+                    <circle cx="18" cy="16" r="3" />
+                  </svg>
+                </button>
+              )}
 
               <button
                 type="button"

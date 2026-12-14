@@ -14,6 +14,12 @@ import {
   sampleMonumentWallTexture,
 } from './monuments';
 import { PortalPoint, REALMS, RealmId, RealmVisualTheme, RelicAltarPoint, SWORDS, SwordId } from './realms';
+import {
+  ElementalTrailProfile,
+  pickTrailCharCode,
+  resolveElementalTrailProfile,
+  sampleTrailRgb,
+} from './swordTrails';
 import { AsciiTerminalBuffer } from './terminalBuffer';
 import {
   ElementType,
@@ -22,6 +28,7 @@ import {
   Projectile,
   STANCES,
   TileType,
+  ValleyDeathAnimState,
   WaterRipple,
   WildlifeEntity,
 } from './types';
@@ -246,6 +253,7 @@ export interface FirstPersonViewState {
   oxygenRatio?: number;
   unlockedRealms?: readonly RealmId[];
   secretCaveUnlocked?: boolean;
+  valleyDeath?: ValleyDeathAnimState | null;
 }
 
 /**
@@ -309,7 +317,34 @@ export class WolfensteinAsciiRenderer {
 
     const waterDip = view.inWater ? 0.042 : 0;
     const jumpLift = view.verticalLiftOffset ?? 0;
-    const horizon = Math.floor(rows * (0.48 + waterDip + jumpLift) + view.headBobOffset * rows);
+    let deathPitchShift = 0;
+    if (view.valleyDeath) {
+      const vd = view.valleyDeath;
+      if (vd.kind === 'canyon-rock-fall') {
+        const dropSpan = Math.max(0.5, vd.startZ - vd.floorZ);
+        const fallProgress = Math.max(0, Math.min(1, (vd.startZ - vd.currentZ) / dropSpan));
+        // Pitch camera smoothly downward in exact sync with currentZ falling into the deep rocky gorge
+        deathPitchShift = -0.28 * Math.pow(fallProgress, 1.15);
+        if (vd.age >= vd.impactTime) {
+          const post = Math.min(1, (vd.age - vd.impactTime) / Math.max(0.1, vd.duration - vd.impactTime));
+          const jolt = Math.exp(-post * 6.5) * Math.sin(post * 48) * 0.14;
+          deathPitchShift = -0.26 + jolt;
+        }
+      } else {
+        // Sanctuary deep valley violent water waves tossing & dragging the camera underwater
+        const waveT = Math.min(1, vd.age / Math.max(0.1, vd.duration));
+        deathPitchShift =
+          Math.sin(vd.age * 11.5) * 0.095 * (1 - waveT * 0.35) +
+          waveT * 0.16;
+      }
+    }
+    const horizon = Math.max(
+      4,
+      Math.min(
+        rows - 4,
+        Math.floor(rows * (0.48 + waterDip + jumpLift + deathPitchShift) + view.headBobOffset * rows)
+      )
+    );
     const weather: WeatherType = view.weather ?? 'clear';
     const weatherIntensity = view.weatherIntensity ?? 0;
     const lightningFlash = view.lightningFlash ?? 0;
@@ -969,8 +1004,12 @@ export class WolfensteinAsciiRenderer {
           const nextElev =
             nextTile !== null ? (world.getTerrainElevationIfLoaded(mapX, mapY) ?? prevElev) : prevElev;
 
-          // Rainwater pooling surface altitude inside valley gaps (never up to the rim!)
+          // Rainwater pooling surface altitude inside valley gaps & gorges (strictly dry unless raining!)
           const isCanyonAbyssPlat = isCanyon3D && prevTile === TileType.CanyonAbyss;
+          const abyssRainWaterZ =
+            isCanyonAbyssPlat && canyonRainFill > 0.015
+              ? world.getCanyonRainWaterLevel(prevMapX, prevMapY, canyonRainFill)
+              : null;
           const rainWaterZ =
             isValley3D && canyonRainFill > 0.015 && !isCanyonAbyssPlat && prevTile !== TileType.Water
               ? world.getCanyonRainWaterLevel(prevMapX, prevMapY, canyonRainFill)
@@ -979,7 +1018,12 @@ export class WolfensteinAsciiRenderer {
           // instead of skipping it! Only paint top-down water surface when camera eye is above water.
           const isCanyonRainPool = !cameraUnderwater && rainWaterZ !== null && rainWaterZ < alpineEyeZ - 0.04;
           const isSubmergedFloor = cameraUnderwater && (rainWaterZ !== null || (effectiveWaterCeilingZ !== null && prevElev < effectiveWaterCeilingZ));
-          const surfaceElev = isCanyonRainPool && rainWaterZ !== null ? Math.max(prevElev, rainWaterZ) : prevElev;
+          const surfaceElev =
+            abyssRainWaterZ !== null
+              ? Math.max(prevElev, abyssRainWaterZ)
+              : isCanyonRainPool && rainWaterZ !== null
+                ? Math.max(prevElev, rainWaterZ)
+                : prevElev;
 
           // 1) Paint horizontal snow/water/sandstone/sanctuary-meadow/rain-pool plateau surface across [prevDist..currDist]
           if (surfaceElev < alpineEyeZ - 0.02 && topDrawnRow > 0) {
@@ -1037,28 +1081,67 @@ export class WolfensteinAsciiRenderer {
                 let bold = 0;
 
                 if (isCanyonAbyssPlat) {
-                  // Ultra-deep canyon gorge floor far below with shimmering Grand Canyon emerald-turquoise river!
-                  const ripple = Math.sin(wxF * 3.8 + tSec * (3.2 + canyonRainFill * 2.4) + Math.cos(wyF * 2.9));
-                  const riverWidth = 0.72 + canyonRainFill * 0.24;
-                  const centerRiver = Math.abs(Math.sin((wxF + wyF) * 0.25)) < riverWidth;
-                  if (centerRiver) {
-                    const foam = canyonRainFill > 0.25 && ripple > 0.62;
-                    ch = foam ? 42 : ripple > 0.36 ? 126 : ripple < -0.36 ? 61 : 45;
-                    fr = foam ? 215 : ripple > 0.36 ? 118 : 42;
-                    fg = foam ? 248 : ripple > 0.36 ? 242 : 196;
-                    fb = foam ? 255 : ripple > 0.36 ? 226 : 182;
-                    br = 12 + canyonRainFill * 14;
-                    bg = 52 + canyonRainFill * 32;
-                    bb = 62 + canyonRainFill * 38;
+                  // Deep Red Canyon gorge floor: 100% DRY cracked sandstone bedrock & boulders by default;
+                  // shimmering rainwater pools in the bottom ONLY when raining (canyonRainFill > 0.015)!
+                  const cellHash = (Math.imul(wxI, 374761393) ^ Math.imul(wyI, 668265263)) >>> 0;
+                  const subHash = ((Math.floor(fx * 4) * 17 + Math.floor(fy * 4) * 31 + cellHash) >>> 0) % 19;
+                  const hasRainInGorge = canyonRainFill > 0.015;
+                  const ripple = hasRainInGorge
+                    ? Math.sin(wxF * 3.8 + tSec * (3.2 + canyonRainFill * 2.4) + Math.cos(wyF * 2.9))
+                    : 0;
+                  const rainPoolSpan = hasRainInGorge ? Math.min(0.95, 0.24 + canyonRainFill * 0.72) : 0;
+                  const inRainPool = hasRainInGorge && Math.abs(Math.sin((wxF + wyF) * 0.25)) < rainPoolSpan;
+
+                  if (inRainPool) {
+                    const foam = canyonRainFill > 0.18 && ripple > 0.58;
+                    ch = foam ? 42 : ripple > 0.34 ? 126 : ripple < -0.34 ? 61 : 45; // '*' '~' '=' '-'
+                    fr = foam ? 215 : ripple > 0.34 ? 118 : 54;
+                    fg = foam ? 248 : ripple > 0.34 ? 236 : 188;
+                    fb = foam ? 255 : ripple > 0.34 ? 232 : 204;
+                    br = 14 + canyonRainFill * 14;
+                    bg = 56 + canyonRainFill * 32;
+                    bb = 72 + canyonRainFill * 38;
                     bold = ripple > 0.44 ? 1 : 0;
+                  } else if (subHash === 0 || subHash === 1) {
+                    // Jagged red canyon boulder outcrop on the dry valley floor
+                    ch = subHash === 0 ? 94 : 35; // '^' '#'
+                    fr = 214;
+                    fg = 104;
+                    fb = 62;
+                    br = 74;
+                    bg = 28;
+                    bb = 20;
+                    bold = 1;
+                  } else if (subHash === 2) {
+                    // Sun-bleached canyon pebble / bone fragment
+                    ch = 111; // 'o'
+                    fr = 224;
+                    fg = 198;
+                    fb = 166;
+                    br = 54;
+                    bg = 22;
+                    bb = 18;
+                    bold = 0;
+                  } else if (subHash === 3 || subHash === 4) {
+                    // Cracked dry terracotta canyon bed & rubble
+                    ch = subHash === 3 ? 61 : 44; // '=' ','
+                    fr = 168;
+                    fg = 76;
+                    fb = 48;
+                    br = 56;
+                    bg = 22;
+                    bb = 16;
+                    bold = 0;
                   } else {
-                    ch = 58;
-                    fr = 76;
-                    fg = 32;
-                    fb = 26;
-                    br = 22;
-                    bg = 10;
-                    bb = 10;
+                    // Shadowed deep ochre-rust canyon floor stone
+                    ch = (subHash & 1) === 0 ? 58 : 46; // ':' '.'
+                    fr = 128;
+                    fg = 58;
+                    fb = 38;
+                    br = 42;
+                    bg = 18;
+                    bb = 14;
+                    bold = 0;
                   }
                 } else if (isCanyonRainPool) {
                   // Clean depth-shaded canyon rainwater surface with shoreline foam, smooth caustics & player entry ripples!
@@ -2661,7 +2744,11 @@ export class WolfensteinAsciiRenderer {
     for (let ty = minTileY; ty <= maxTileY; ty++) {
       for (let tx = minTileX; tx <= maxTileX; tx++) {
         const tile = isHeightfield3D ? world.getTileIfLoaded(tx, ty) : world.getTile(tx, ty);
-        if (tile === null || !is3DPropTile(tile)) continue;
+        const isCanyonFloorDebris =
+          isCanyon3D &&
+          tile === TileType.CanyonAbyss &&
+          (((Math.imul(tx, 73856093) ^ Math.imul(ty, 19349663)) >>> 0) % 100) < 28;
+        if (tile === null || (!is3DPropTile(tile) && !isCanyonFloorDebris)) continue;
         const ox = tx + 0.5;
         const oy = ty + 0.5;
         const dx = ox - view.camX;
@@ -3148,7 +3235,7 @@ export class WolfensteinAsciiRenderer {
       this.drawWadingWaterRim(terminal, cols, rows, tSec);
     }
 
-    if (view.showKatana) {
+    if (view.showKatana && !view.valleyDeath) {
       this.drawFirstPersonEffectsAndKatana(terminal, view, cols, rows, tSec);
     }
 
@@ -3162,6 +3249,10 @@ export class WolfensteinAsciiRenderer {
 
     if (view.crocLeapOverlayProgress && view.crocLeapOverlayProgress > 0) {
       this.drawCrocodileLeapOverlay(terminal, view.crocLeapOverlayProgress, cols, rows, tSec);
+    }
+
+    if (view.valleyDeath) {
+      this.drawValleyDeathOverlay(terminal, view.valleyDeath, cols, rows, tSec);
     }
   }
 
@@ -3262,6 +3353,22 @@ export class WolfensteinAsciiRenderer {
     } else if (tile === TileType.SecretCave) {
       heightScale = 2.15;
       widthScale = 1.85;
+    } else if (tile === TileType.CanyonAbyss) {
+      // 3D deep canyon floor rocks, jagged boulder crags, gnarled dry scrub & bleached desert bones!
+      const kind = variant % 4;
+      if (kind === 0) {
+        heightScale = 1.55;
+        widthScale = 1.32;
+      } else if (kind === 1) {
+        heightScale = 0.82;
+        widthScale = 1.38;
+      } else if (kind === 2) {
+        heightScale = 0.95;
+        widthScale = 1.12;
+      } else {
+        heightScale = 0.56;
+        widthScale = 0.92;
+      }
     }
 
     const sprH = Math.max(3, Math.floor(baseH * heightScale));
@@ -3621,6 +3728,73 @@ export class WolfensteinAsciiRenderer {
               ch = u < 0.5 ? 92 : 47;
               fr = 152; fg = 214; fb = 84;
               br = 42; bg = 76; bb = 24;
+            }
+          }
+        } else if (tile === TileType.CanyonAbyss) {
+          // 3D Deep Red Canyon Valley Floor Props: Jagged Crags, Sandstone Slabs, Dry Scrub & Bleached Skulls!
+          const kind = variant % 4;
+          if (kind === 0) {
+            // Jagged Red Canyon Rock Spire & Twin Sharp Boulders
+            const mainPeak = Math.abs(u - 0.45) < (v - 0.08) * 0.52 && v > 0.10;
+            const sidePeak = Math.abs(u - 0.72) < (v - 0.34) * 0.45 && v > 0.36;
+            if (mainPeak || sidePeak) {
+              hit = true;
+              const isLit = mainPeak ? u < 0.48 : u < 0.72;
+              const isCrest = (mainPeak && v < 0.24) || (sidePeak && v < 0.46);
+              ch = isCrest ? 94 : isLit ? 35 : 47; // '^' '#' '/'
+              fr = isLit ? 226 : 138;
+              fg = isLit ? 108 : 54;
+              fb = isLit ? 64 : 38;
+              br = isLit ? 96 : 52;
+              bg = isLit ? 38 : 20;
+              bb = isLit ? 24 : 16;
+              bold = isCrest ? 1 : 0;
+            }
+          } else if (kind === 1) {
+            // Stratified Fallen Sandstone Slab & Rubble Rocks
+            const slab = v > 0.44 && Math.abs(u - 0.5) < 0.42 - Math.abs(v - 0.74) * 0.35;
+            const pebble =
+              v > 0.78 &&
+              (Math.hypot(u - 0.18, (v - 0.86) * 1.4) < 0.14 ||
+                Math.hypot(u - 0.84, (v - 0.88) * 1.4) < 0.12);
+            if (slab || pebble) {
+              hit = true;
+              const band = Math.floor(v * 8) % 2 === 0;
+              ch = pebble ? 111 : band ? 61 : 35; // 'o' '=' '#'
+              fr = band ? 234 : 186;
+              fg = band ? 132 : 82;
+              fb = band ? 76 : 48;
+              br = 84; bg = 34; bb = 22;
+              bold = band && v < 0.56 ? 1 : 0;
+            }
+          } else if (kind === 2) {
+            // Parched Gnarled Dead Desert Scrub / Canyon Driftwood
+            const trunk = Math.abs(u - 0.5 + (1 - v) * 0.12) < 0.055 && v > 0.44;
+            const leftBranch = v > 0.20 && v < 0.62 && Math.abs((u - 0.44) + (0.62 - v) * 0.72) < 0.05;
+            const rightBranch = v > 0.16 && v < 0.58 && Math.abs((u - 0.52) - (0.58 - v) * 0.68) < 0.05;
+            if (trunk || leftBranch || rightBranch) {
+              hit = true;
+              ch = leftBranch ? 92 : rightBranch ? 47 : 89; // '\' '/' 'Y'
+              fr = 178; fg = 114; fb = 64;
+              br = 54; bg = 28; bb = 18;
+            }
+          } else {
+            // Sun-Bleached Desert Skull & Rib Bones
+            const cranium = Math.hypot((u - 0.5) * 2.2, (v - 0.66) * 2.4) < 0.42;
+            const leftHorn = v > 0.24 && v < 0.58 && Math.abs((u - 0.34) + (0.58 - v) * 0.55) < 0.06;
+            const rightHorn = v > 0.24 && v < 0.58 && Math.abs((u - 0.66) - (0.58 - v) * 0.55) < 0.06;
+            const eye = cranium && v > 0.58 && v < 0.72 && (Math.abs(u - 0.42) < 0.05 || Math.abs(u - 0.58) < 0.05);
+            if (eye) {
+              hit = true;
+              ch = 111;
+              fr = 38; fg = 18; fb = 14;
+              br = 22; bg = 10; bb = 8;
+            } else if (cranium || leftHorn || rightHorn) {
+              hit = true;
+              ch = cranium ? 79 : leftHorn ? 40 : 41; // 'O' '(' ')'
+              fr = 244; fg = 236; fb = 212;
+              br = 96; bg = 82; bb = 68;
+              bold = cranium ? 1 : 0;
             }
           }
         } else if (tile === TileType.WildflowerMeadow) {
@@ -4812,7 +4986,8 @@ export class WolfensteinAsciiRenderer {
   }
 
   /**
-   * Helper: paints a thick tapered micro-ASCII samurai slash crescent ribbon with glowing aura & weapon-specific sparks.
+   * Helper: paints a thick tapered micro-ASCII samurai slash crescent ribbon with a vibrant
+   * multi-layered elemental trailing ASCII character wake & weapon/stance-specific drift!
    */
   private drawSlashRibbon(
     terminal: AsciiTerminalBuffer,
@@ -4830,16 +5005,19 @@ export class WolfensteinAsciiRenderer {
     coreRgb: [number, number, number],
     glowRgb: [number, number, number],
     effectKind: 'steel' | 'flame' | 'ice' | 'mythic' | 'surya',
-    tSec: number
+    tSec: number,
+    trailProfile: ElementalTrailProfile
   ): void {
-    const head = Math.min(1.0, progress * 1.65);
-    const tail = Math.max(0.0, progress * 1.48 - 0.62);
-    if (head <= tail + 0.02) return;
+    const head = Math.min(1.0, progress * 1.68);
+    const coreTail = Math.max(0.0, progress * 1.48 - 0.56);
+    // Extended trailing wake of drifting elemental ASCII characters lingering behind the slash!
+    const wakeTail = Math.max(0.0, progress * 1.18 - 0.90);
+    if (head <= wakeTail + 0.02) return;
 
-    const samples = 58;
+    const samples = 64;
     for (let i = 0; i < samples; i++) {
       const f = i / (samples - 1);
-      if (f > head || f < tail) continue;
+      if (f > head || f < wakeTail) continue;
 
       const inv = 1 - f;
       const px = inv * inv * x0 + 2 * inv * f * ctrlX + f * f * x1;
@@ -4851,25 +5029,59 @@ export class WolfensteinAsciiRenderer {
       const nx = -ty / tLen;
       const ny = tx / tLen;
 
-      const localFrac = (f - tail) / Math.max(0.05, head - tail);
-      const taper = Math.sin(localFrac * Math.PI) * (0.65 + 0.35 * localFrac);
+      // 1) Extended trailing elemental ASCII character plume behind the core ribbon
+      if (f < coreTail) {
+        const wakeFrac = (f - wakeTail) / Math.max(0.05, coreTail - wakeTail); // 0 = faint tip -> 1 = near core
+        const wakeAge = 1 - wakeFrac;
+        const plumeCount = wakeFrac > 0.45 ? 3 : 2;
+        for (let k = 0; k < plumeCount; k++) {
+          const seed = i * 7 + k * 13;
+          const lateral =
+            ((k - (plumeCount - 1) * 0.5) * (maxHalfThick * 1.05 + wakeAge * 3.8)) +
+            Math.sin(seed * 1.7 + tSec * 24) * (1.2 + trailProfile.crackleAmp * 2.2);
+          const crackleJitter =
+            trailProfile.crackleAmp > 0.5
+              ? Math.sin(seed * 5.3 + tSec * 42) * trailProfile.crackleAmp * 2.4
+              : 0;
+          const driftY = trailProfile.verticalDrift * wakeAge * 4.4;
+          const col = Math.round(px + nx * (lateral + crackleJitter) * 1.25 - (tx / tLen) * wakeAge * 2.5);
+          const row = Math.round(py + ny * (lateral + crackleJitter) * 0.72 + driftY);
+          if (col < 0 || row < 0 || col >= cols || row >= rows) continue;
+
+          const tier: 0 | 1 | 2 = wakeFrac > 0.72 ? 1 : 2;
+          const ch = pickTrailCharCode(trailProfile, tier, seed, tSec);
+          const [tr, tg, tb] = sampleTrailRgb(trailProfile, 0.2 + wakeFrac * 0.65, seed);
+          const idx = row * cols + col;
+          const bgBlend = 0.16 + wakeFrac * 0.28;
+          const br = Math.round(terminal.back.bgR[idx] * (1 - bgBlend) + trailProfile.glowRgb[0] * bgBlend);
+          const bg = Math.round(terminal.back.bgG[idx] * (1 - bgBlend) + trailProfile.glowRgb[1] * bgBlend);
+          const bb = Math.round(terminal.back.bgB[idx] * (1 - bgBlend) + trailProfile.glowRgb[2] * bgBlend);
+          terminal.setCell(col, row, ch, tr, tg, tb, br, bg, bb, wakeFrac > 0.42 ? 1 : 0);
+        }
+        continue;
+      }
+
+      // 2) Main blazing crescent slash ribbon with elemental ASCII body & trailing wake rim
+      const localFrac = (f - coreTail) / Math.max(0.05, head - coreTail);
+      const taper = Math.sin(localFrac * Math.PI) * (0.68 + 0.32 * localFrac);
       const halfThick = Math.max(1, Math.round(maxHalfThick * taper));
 
-      const leadChar = Math.abs(tx) > Math.abs(ty) * 1.6 ? 61 : tx * ty < 0 ? 47 : 92;
-      const bodyChar =
-        effectKind === 'flame'
-          ? 94
-          : effectKind === 'ice'
-            ? 42
-            : effectKind === 'surya'
-              ? 64
-              : effectKind === 'mythic'
-                ? 43
-                : 35;
+      const leadChar =
+        trailProfile.kind === 'thunder' && (i % 3 === 0)
+          ? 90 // 'Z'
+          : Math.abs(tx) > Math.abs(ty) * 1.6
+            ? 61
+            : tx * ty < 0
+              ? 47
+              : 92;
 
       for (let d = -halfThick; d <= halfThick; d++) {
-        const col = Math.round(px + nx * d * 1.15);
-        const row = Math.round(py + ny * d * 0.72);
+        const crackleShift =
+          trailProfile.crackleAmp > 0.5 && Math.abs(d) >= halfThick - 1
+            ? Math.sin(i * 4.7 + d * 3.1 + tSec * 38) * trailProfile.crackleAmp * 1.4
+            : 0;
+        const col = Math.round(px + nx * (d + crackleShift) * 1.15);
+        const row = Math.round(py + ny * (d + crackleShift) * 0.72);
         if (col < 0 || row < 0 || col >= cols || row >= rows) continue;
 
         const absD = Math.abs(d);
@@ -4881,63 +5093,77 @@ export class WolfensteinAsciiRenderer {
             col,
             row,
             leadChar,
-            255,
-            253,
-            245,
-            Math.round(edgeRgb[0] * 0.78),
-            Math.round(edgeRgb[1] * 0.78),
-            Math.round(edgeRgb[2] * 0.78),
+            trailProfile.hotRgb[0],
+            trailProfile.hotRgb[1],
+            trailProfile.hotRgb[2],
+            Math.round(edgeRgb[0] * 0.72),
+            Math.round(edgeRgb[1] * 0.72),
+            Math.round(edgeRgb[2] * 0.72),
             1
           );
         } else if (isMidBody) {
+          const bodyChar = pickTrailCharCode(trailProfile, 1, i + d * 5, tSec);
+          const [mr, mg, mb] = sampleTrailRgb(trailProfile, 0.52 + localFrac * 0.42, i + d);
           terminal.setCell(
             col,
             row,
             bodyChar,
-            coreRgb[0],
-            coreRgb[1],
-            coreRgb[2],
-            Math.round(glowRgb[0] * 0.58),
-            Math.round(glowRgb[1] * 0.58),
-            Math.round(glowRgb[2] * 0.58),
+            Math.round(mr * 0.65 + coreRgb[0] * 0.35),
+            Math.round(mg * 0.65 + coreRgb[1] * 0.35),
+            Math.round(mb * 0.65 + coreRgb[2] * 0.35),
+            Math.round(glowRgb[0] * 0.56),
+            Math.round(glowRgb[1] * 0.56),
+            Math.round(glowRgb[2] * 0.56),
             1
           );
         } else {
-          // Outer shimmering elemental trail
-          const sparkle = ((i + d + Math.floor(tSec * 24)) & 1) === 0;
+          // Outer vibrant trailing elemental ASCII rim
+          const rimChar = pickTrailCharCode(trailProfile, 2, i * 2 + d, tSec);
+          const [rr, rg, rb] = sampleTrailRgb(trailProfile, 0.25 + localFrac * 0.45, i + d);
+          const idx = row * cols + col;
           terminal.setCell(
             col,
             row,
-            sparkle ? 42 : 126, // '*' '~'
-            glowRgb[0],
-            glowRgb[1],
-            glowRgb[2],
-            Math.round(glowRgb[0] * 0.25),
-            Math.round(glowRgb[1] * 0.25),
-            Math.round(glowRgb[2] * 0.25),
-            0
+            rimChar,
+            rr,
+            rg,
+            rb,
+            Math.round(terminal.back.bgR[idx] * 0.62 + trailProfile.glowRgb[0] * 0.38),
+            Math.round(terminal.back.bgG[idx] * 0.62 + trailProfile.glowRgb[1] * 0.38),
+            Math.round(terminal.back.bgB[idx] * 0.62 + trailProfile.glowRgb[2] * 0.38),
+            1
           );
         }
       }
 
-      // Emit fiery / icy / mythic trailing sparks off the slash edge
-      if (i % 4 === 0 && localFrac > 0.25) {
-        const jitter = Math.sin(i * 17.3 + tSec * 28) * (maxHalfThick + 2.5);
-        const sc = Math.round(px + nx * jitter * 1.3);
-        const sr = Math.round(py + ny * jitter * 0.85 - (effectKind === 'flame' ? 1.5 : 0));
+      // 3) Emit vibrant elemental trailing ASCII sparks peeling off behind the cutting edge
+      if (i % 2 === 0 && localFrac > 0.16) {
+        const sparkSide = (i & 2) === 0 ? 1 : -1;
+        const jitter =
+          sparkSide * (maxHalfThick + 1.4 + Math.abs(Math.sin(i * 17.3 + tSec * 28)) * 3.8);
+        const sc = Math.round(px + nx * jitter * 1.28 - (tx / tLen) * 1.4);
+        const sr = Math.round(
+          py + ny * jitter * 0.82 + trailProfile.verticalDrift * 1.45
+        );
         if (sc >= 0 && sr >= 0 && sc < cols && sr < rows) {
-          const sparkChar = effectKind === 'flame' ? 94 : effectKind === 'ice' ? 42 : 43;
+          const sparkChar = pickTrailCharCode(
+            trailProfile,
+            localFrac > 0.65 ? 0 : 2,
+            i * 3 + (effectKind === 'flame' ? 1 : 0),
+            tSec
+          );
+          const [srR, srG, srB] = sampleTrailRgb(trailProfile, 0.45 + localFrac * 0.55, i);
           const idx = sr * cols + sc;
           terminal.setCell(
             sc,
             sr,
             sparkChar,
-            edgeRgb[0],
-            edgeRgb[1],
-            edgeRgb[2],
-            terminal.back.bgR[idx],
-            terminal.back.bgG[idx],
-            terminal.back.bgB[idx],
+            srR,
+            srG,
+            srB,
+            Math.round(terminal.back.bgR[idx] * 0.72 + trailProfile.glowRgb[0] * 0.28),
+            Math.round(terminal.back.bgG[idx] * 0.72 + trailProfile.glowRgb[1] * 0.28),
+            Math.round(terminal.back.bgB[idx] * 0.72 + trailProfile.glowRgb[2] * 0.28),
             1
           );
         }
@@ -4958,6 +5184,7 @@ export class WolfensteinAsciiRenderer {
     const stCfg = STANCES[view.stance];
     const swordId: SwordId = view.equippedSword ?? 'iron';
     const sword = SWORDS[swordId];
+    const trailProfile = resolveElementalTrailProfile(view.stance, swordId);
 
     // Blend weapon elemental colors with stance colors (special swords dominate visually!)
     const useSwordPalette = swordId !== 'iron';
@@ -5018,7 +5245,8 @@ export class WolfensteinAsciiRenderer {
           coreRgb,
           glowRgb,
           sword.effectKind,
-          tSec
+          tSec,
+          trailProfile
         );
       }
     }
@@ -5075,7 +5303,8 @@ export class WolfensteinAsciiRenderer {
           coreRgb,
           glowRgb,
           sword.effectKind,
-          tSec
+          tSec,
+          trailProfile
         );
       } else if (step === 2) {
         // Hit 2: GYAKUGESA — lightning-fast low-left to high-right rising backhand uppercut!
@@ -5095,7 +5324,8 @@ export class WolfensteinAsciiRenderer {
           coreRgb,
           glowRgb,
           sword.effectKind,
-          tSec
+          tSec,
+          trailProfile
         );
       } else {
         // Hit 3: IAIJUTSU TWIN X-CROSS FINISHER — massive double intersecting crescents + center burst!
@@ -5115,7 +5345,8 @@ export class WolfensteinAsciiRenderer {
           coreRgb,
           glowRgb,
           sword.effectKind,
-          tSec
+          tSec,
+          trailProfile
         );
         this.drawSlashRibbon(
           terminal,
@@ -5133,7 +5364,8 @@ export class WolfensteinAsciiRenderer {
           swordId === 'mythic' ? [192, 132, 252] : coreRgb,
           glowRgb,
           sword.effectKind,
-          tSec
+          tSec,
+          trailProfile
         );
 
         // Expanding star-burst shockwave ring at X-intersection center
@@ -5145,16 +5377,18 @@ export class WolfensteinAsciiRenderer {
           const bc = Math.round(cx + Math.cos(ang) * burstR);
           const br = Math.round(cy + Math.sin(ang) * burstR * 0.55);
           if (bc >= 0 && br >= 0 && bc < cols && br < rows) {
+            const bChar = pickTrailCharCode(trailProfile, aIdx % 2 === 0 ? 0 : 1, aIdx, tSec);
+            const [brR, brG, brB] = sampleTrailRgb(trailProfile, 0.72, aIdx);
             terminal.setCell(
               bc,
               br,
-              aIdx % 2 === 0 ? 42 : 43,
-              255,
-              248,
-              225,
-              glowRgb[0] * 0.5,
-              glowRgb[1] * 0.5,
-              glowRgb[2] * 0.5,
+              bChar,
+              brR,
+              brG,
+              brB,
+              Math.round(glowRgb[0] * 0.5),
+              Math.round(glowRgb[1] * 0.5),
+              Math.round(glowRgb[2] * 0.5),
               1
             );
           }
@@ -5179,7 +5413,8 @@ export class WolfensteinAsciiRenderer {
           [192, 132, 252],
           [245, 196, 68],
           'mythic',
-          tSec
+          tSec,
+          trailProfile
         );
       }
     }
@@ -5262,6 +5497,63 @@ export class WolfensteinAsciiRenderer {
     const hiltX = Math.floor(cols * 0.79) + bobX + swingShiftX;
     const hiltY = Math.floor(rows * 0.87) + bobY + swingShiftY;
     const bladeLen = Math.floor(rows * (swordId === 'mythic' || swordId === 'surya' ? 0.50 : 0.46));
+
+    // 4a. Vibrant Elemental ASCII Ghost-Blade Afterimages trailing directly behind the swinging katana!
+    if (!view.parryActive && view.slashProgress > 0.04 && view.slashProgress <= 1) {
+      const step = view.slashComboStep || 1;
+      for (let g = 3; g >= 1; g--) {
+        const gp = view.slashProgress - g * 0.072;
+        if (gp <= 0.01) continue;
+        const gSnap = Math.sin(Math.min(1, gp * 1.15) * Math.PI);
+        let gShiftX = 0;
+        let gShiftY = 0;
+        let gTilt = -0.62;
+        if (step === 1) {
+          gShiftX = Math.round((0.12 - gp * 0.56) * cols * gSnap);
+          gShiftY = Math.round((-0.12 + gp * 0.24) * rows * gSnap);
+          gTilt = -0.62 - gSnap * 0.72;
+        } else if (step === 2) {
+          gShiftX = Math.round((-0.44 + gp * 0.52) * cols * gSnap);
+          gShiftY = Math.round((0.14 - gp * 0.24) * rows * gSnap);
+          gTilt = -0.22 + gSnap * 0.75;
+        } else {
+          gShiftX = Math.round(-cols * 0.30 * gSnap);
+          gShiftY = Math.round(-rows * 0.08 * gSnap);
+          gTilt = -0.95 * gSnap - 0.35;
+        }
+        const gHiltX = Math.floor(cols * 0.79) + bobX + gShiftX;
+        const gHiltY = Math.floor(rows * 0.87) + bobY + gShiftY;
+        const fade = 1 - g * 0.26;
+        const tier: 0 | 1 | 2 = g === 1 ? 0 : g === 2 ? 1 : 2;
+        const stride = g === 3 ? 2 : 1;
+
+        for (let s = 3; s < bladeLen; s += stride) {
+          const f = s / Math.max(1, bladeLen);
+          const curve = f * f * 5.2;
+          const crackle =
+            trailProfile.crackleAmp > 0.5 ? Math.round(Math.sin(s * 0.9 + g * 3 + tSec * 36) * trailProfile.crackleAmp) : 0;
+          const col = Math.round(gHiltX + s * gTilt - curve) + crackle;
+          const row = Math.round(gHiltY - s + trailProfile.verticalDrift * g * 0.95);
+          if (col < 0 || row < 0 || col >= cols || row >= rows) continue;
+          const ch = pickTrailCharCode(trailProfile, tier, s + g * 11, tSec);
+          const [gr, gg, gb] = sampleTrailRgb(trailProfile, fade * (0.45 + f * 0.55), s + g);
+          const idx = row * cols + col;
+          const bgK = 0.22 * fade;
+          terminal.setCell(
+            col,
+            row,
+            ch,
+            gr,
+            gg,
+            gb,
+            Math.round(terminal.back.bgR[idx] * (1 - bgK) + trailProfile.glowRgb[0] * bgK),
+            Math.round(terminal.back.bgG[idx] * (1 - bgK) + trailProfile.glowRgb[1] * bgK),
+            Math.round(terminal.back.bgB[idx] * (1 - bgK) + trailProfile.glowRgb[2] * bgK),
+            g <= 2 ? 1 : 0
+          );
+        }
+      }
+    }
 
     // Draw gleaming curved katana blade with Iron / Flame / Ice / Surya / Mythic forge styling
     for (let s = 0; s < bladeLen; s++) {
@@ -5927,6 +6219,342 @@ export class WolfensteinAsciiRenderer {
       for (let d = 0; d < Math.min(3, spineDepth); d++) {
         terminal.setCell(c, d, d === Math.min(3, spineDepth) - 1 ? 118 : 124, 217, 249, 157, 48, 66, 22, 1);
         terminal.setCell(c, rows - 1 - d, d === Math.min(3, spineDepth) - 1 ? 94 : 124, 217, 249, 157, 48, 66, 22, 1);
+      }
+    }
+  }
+
+  /**
+   * Dramatic First-Person 3D Valley Death Animations:
+   * 1) Red Canyon ('canyon-rock-fall'): plunging freefall wind streaks + jagged canyon boulders rushing up -> violent stone impact shatter & crimson fracture!
+   * 2) Emerald Blossom Sanctuary ('sanctuary-wave-drown'): plunge spray + violent surging water waves rolling across the screen, churning foam, rising bubbles & abyssal drowning undertow!
+   */
+  private drawValleyDeathOverlay(
+    terminal: AsciiTerminalBuffer,
+    vd: ValleyDeathAnimState,
+    cols: number,
+    rows: number,
+    tSec: number
+  ): void {
+    const cx = Math.floor(cols * 0.5);
+    const cy = Math.floor(rows * 0.5);
+    const totalProg = Math.max(0, Math.min(1, vd.age / Math.max(0.05, vd.duration)));
+
+    if (vd.kind === 'canyon-rock-fall') {
+      const fallT = Math.max(0, Math.min(1, vd.age / Math.max(0.05, vd.impactTime)));
+      const impacted = vd.age >= vd.impactTime;
+      const postT = impacted
+        ? Math.max(0, Math.min(1, (vd.age - vd.impactTime) / Math.max(0.08, vd.duration - vd.impactTime)))
+        : 0;
+
+      // 1. Rapid upward-rushing wind speed streaks along the viewport perimeter during freefall
+      if (!impacted || postT < 0.25) {
+        const streakStrength = impacted ? 1 - postT * 4 : Math.min(1, 0.28 + fallT * 0.9);
+        const streakCount = Math.floor(28 * streakStrength);
+        for (let i = 0; i < streakCount; i++) {
+          const seed = ((i + 19) * 2654435761) >>> 0;
+          const leftSide = (i & 1) === 0;
+          const edgeBand = leftSide
+            ? Math.floor((seed % 26) * 0.01 * cols)
+            : cols - 1 - Math.floor((seed % 26) * 0.01 * cols);
+          const speed = 34 + (seed % 26);
+          const headRow = rows - 1 - (Math.floor(tSec * speed + (seed % rows)) % Math.max(1, rows));
+          const len = 3 + Math.floor(fallT * 5);
+          for (let s = 0; s < len; s++) {
+            const rr = headRow + s;
+            if (rr < 0 || rr >= rows || edgeBand < 0 || edgeBand >= cols) continue;
+            const ch = s === 0 ? 124 : s < len - 1 ? 58 : 46; // '|' ':' '.'
+            const fade = 1 - s / len;
+            terminal.setCell(
+              edgeBand,
+              rr,
+              ch,
+              Math.round(255 * fade),
+              Math.round((196 - fallT * 52) * fade),
+              Math.round((152 - fallT * 64) * fade),
+              56,
+              22,
+              18,
+              s === 0 ? 1 : 0
+            );
+          }
+        }
+      }
+
+      // 2. Synced Impact Rocks: during freefall the real 3D canyon floor & 3D rocks rush up naturally;
+      //    only in the final 22% before collision do foreground impact crags loom into the lens to meet the exact impact frame!
+      const closeRockT = impacted ? 1.0 : Math.max(0, (fallT - 0.78) / 0.22);
+      if (closeRockT > 0.01) {
+        const rockRise = impacted ? 0.56 + Math.min(0.14, postT * 0.16) : closeRockT * closeRockT * 0.54;
+        const baseRockTop = Math.floor(rows * (1 - rockRise));
+        for (let col = 0; col < cols; col++) {
+          const nx = (col - cx) / Math.max(1, cols * 0.5);
+          // Sculpted jagged spire peaks across the canyon bottom
+          const jag =
+            Math.abs(Math.sin(col * 0.19 + 0.6)) * 5.2 +
+            Math.abs(Math.cos(col * 0.41 - 1.2)) * 3.4 +
+            (1 - Math.min(1, Math.abs(nx))) * 3.5;
+          const peakRow = Math.max(2, Math.floor(baseRockTop - jag * (0.4 + rockRise * 1.15)));
+          for (let row = peakRow; row < rows; row++) {
+            const depthR = (row - peakRow) / Math.max(1, rows - peakRow);
+            const isCrest = row <= peakRow + 1;
+            const isFacet = ((col + row * 2) & 3) === 0;
+            const ch = isCrest ? (col % 2 === 0 ? 94 : 47) : isFacet ? 35 : depthR > 0.55 ? 64 : 37; // '^' '/' '#' '@' '%'
+            const flashBoost = impacted && postT < 0.28 ? (1 - postT / 0.28) * 110 : 0;
+            const fr = Math.min(255, Math.round((isCrest ? 248 : 196 - depthR * 64) + flashBoost));
+            const fg = Math.min(255, Math.round((isCrest ? 132 : 84 - depthR * 38) + flashBoost * 0.45));
+            const fb = Math.min(255, Math.round((isCrest ? 86 : 58 - depthR * 26) + flashBoost * 0.3));
+            const br = Math.round(88 - depthR * 44 + (impacted ? 22 : 0));
+            const bg = Math.round(32 - depthR * 18);
+            const bb = Math.round(24 - depthR * 12);
+            terminal.setCell(col, row, ch, fr, fg, fb, br, bg, bb, isCrest ? 1 : 0);
+          }
+        }
+      }
+
+      // 3. Impact Shatter Shockwave, Flying Rock Shards & Cracked Crimson Death Flash!
+      if (impacted) {
+        // Initial blinding warm stone-impact flash
+        if (postT < 0.18) {
+          const flashK = 1 - postT / 0.18;
+          for (let r = 0; r < rows; r += 2) {
+            for (let c = (r & 2) ? 1 : 0; c < cols; c += 2) {
+              const idx = r * cols + c;
+              terminal.setCell(
+                c,
+                r,
+                terminal.back.chars[idx] || 42,
+                Math.min(255, terminal.back.fgR[idx] + flashK * 190),
+                Math.min(255, terminal.back.fgG[idx] + flashK * 120),
+                Math.min(255, terminal.back.fgB[idx] + flashK * 80),
+                Math.min(255, terminal.back.bgR[idx] + flashK * 175),
+                Math.min(255, terminal.back.bgG[idx] + flashK * 62),
+                Math.min(255, terminal.back.bgB[idx] + flashK * 42),
+                1
+              );
+            }
+          }
+        }
+
+        // Radial shattered rock & crimson impact fracture cracks radiating from center-bottom
+        const impactY = Math.floor(rows * 0.62);
+        const rays = 14;
+        const maxLen = Math.hypot(cols * 0.55, rows * 0.6) * Math.min(1, 0.25 + postT * 1.45);
+        for (let i = 0; i < rays; i++) {
+          const ang = (i / rays) * Math.PI * 2 + 0.17;
+          const dx = Math.cos(ang);
+          const dy = Math.sin(ang) * 0.56;
+          const steps = Math.floor(maxLen * (0.55 + ((i * 37) % 10) * 0.045));
+          for (let s = 2; s < steps; s += 2) {
+            const jitter = Math.sin(s * 0.7 + i * 2.1) * 0.8;
+            const c = Math.round(cx + dx * s + jitter);
+            const r = Math.round(impactY + dy * s);
+            if (c < 0 || c >= cols || r < 0 || r >= rows) continue;
+            const frac = s / Math.max(1, steps);
+            const ch = frac < 0.35 ? 42 : Math.abs(dx) > Math.abs(dy) ? 45 : dx * dy > 0 ? 92 : 47; // '*' '-' '\' '/'
+            terminal.setCell(
+              c,
+              r,
+              ch,
+              255,
+              Math.round(218 - frac * 145),
+              Math.round(146 - frac * 115),
+              Math.round(126 * (1 - frac * 0.55)),
+              18,
+              18,
+              1
+            );
+          }
+        }
+
+        // Flying shattered sandstone rock debris & dust plumes
+        for (let i = 0; i < 34; i++) {
+          const seed = ((i + 71) * 1597334677) >>> 0;
+          const ang = ((seed % 628) / 100);
+          const spd = 12 + (seed % 26);
+          const dist = postT * spd;
+          const dc = Math.round(cx + Math.cos(ang) * dist * 1.45);
+          const dr = Math.round(impactY + Math.sin(ang) * dist * 0.72 + postT * postT * 12);
+          if (dc < 0 || dc >= cols || dr < 0 || dr >= rows) continue;
+          const ch = (seed & 3) === 0 ? 35 : (seed & 3) === 1 ? 42 : (seed & 3) === 2 ? 94 : 111; // '#' '*' '^' 'o'
+          terminal.setCell(dc, dr, ch, 252, 168, 108, 72, 24, 18, 1);
+        }
+
+        // Darkening blood-crimson death vignette closing in before GameOverModal
+        const vig = Math.min(0.88, postT * 0.92);
+        for (let r = 0; r < rows; r++) {
+          const ny = (r - cy) / Math.max(1, cy);
+          for (let c = 0; c < cols; c++) {
+            const nx = (c - cx) / Math.max(1, cx);
+            const dist = Math.hypot(nx, ny);
+            if (dist < 1.05 - vig * 0.65) continue;
+            const idx = r * cols + c;
+            const k = Math.min(1, (dist - (1.05 - vig * 0.65)) * 1.65) * vig;
+            terminal.setCell(
+              c,
+              r,
+              terminal.back.chars[idx],
+              terminal.back.fgR[idx] * (1 - k * 0.75) + 190 * k * 0.45,
+              terminal.back.fgG[idx] * (1 - k * 0.88),
+              terminal.back.fgB[idx] * (1 - k * 0.88),
+              terminal.back.bgR[idx] * (1 - k * 0.7) + 92 * k * 0.5,
+              terminal.back.bgG[idx] * (1 - k * 0.9),
+              terminal.back.bgB[idx] * (1 - k * 0.9),
+              terminal.back.bold[idx]
+            );
+          }
+        }
+      }
+
+      // Dramatic impact banner
+      const label = impacted ? 'SHATTERED ON THE CANYON ROCKS' : 'FALLING INTO THE RED CANYON ABYSS';
+      const labelRow = Math.max(2, Math.floor(rows * 0.22));
+      const startCol = Math.max(1, Math.floor((cols - label.length) * 0.5));
+      for (let i = 0; i < label.length; i++) {
+        const c = startCol + i;
+        if (c >= 0 && c < cols) {
+          terminal.setCell(
+            c,
+            labelRow,
+            label.charCodeAt(i),
+            255,
+            impacted ? 120 : 226,
+            impacted ? 110 : 148,
+            48,
+            10,
+            10,
+            1
+          );
+        }
+      }
+      return;
+    }
+
+    // ------------------------------------------------------------------
+    // SANCTUARY STRONG WATER WAVES & DROWNING ANIMATION ('sanctuary-wave-drown')
+    // ------------------------------------------------------------------
+    const splashT = Math.max(0, Math.min(1, vd.age / Math.max(0.08, vd.impactTime)));
+    const submergedT = vd.age >= vd.impactTime
+      ? Math.max(0, Math.min(1, (vd.age - vd.impactTime) / Math.max(0.1, vd.duration - vd.impactTime)))
+      : 0;
+
+    // 1. Multi-layer violent surging gorge water waves rolling rapidly across the 3D viewport!
+    // Wave height rises steadily from bottom until engulfing the entire viewport!
+    const fillLevel = vd.age < vd.impactTime
+      ? 0.28 + splashT * 0.44
+      : Math.min(1.06, 0.72 + submergedT * 0.36);
+
+    for (let col = 0; col < cols; col++) {
+      const waveA = Math.sin(col * 0.14 - tSec * 10.5) * 3.8;
+      const waveB = Math.cos(col * 0.27 + tSec * 7.8) * 2.4;
+      const waveC = Math.sin(col * 0.08 - tSec * 14.2 + 1.4) * 2.8;
+      const crestRow = Math.floor(rows * (1 - fillLevel) + waveA + waveB + waveC);
+
+      for (let row = Math.max(0, crestRow); row < rows; row++) {
+        const depthBelowCrest = row - crestRow;
+        const depthFrac = Math.min(1, depthBelowCrest / Math.max(1, rows * 0.65));
+        const isFoamCrest = depthBelowCrest <= 2;
+        const swirl = Math.sin(col * 0.22 - tSec * 12.0 + row * 0.55) + Math.cos(col * 0.11 + row * 0.32 + tSec * 8.4);
+
+        let ch = 126; // '~'
+        if (isFoamCrest) {
+          ch = swirl > 0.4 ? 94 : 126; // '^' '~'
+        } else if (swirl > 0.85) {
+          ch = 126; // '~' roaring whitecap surge inside the current
+        } else if (swirl > 0.1) {
+          ch = 61; // '=' strong lateral current
+        } else {
+          ch = 45; // '-' deep undertow
+        }
+
+        // Darken into crushing deep emerald-indigo abyss as drowning completes
+        const abyssDark = 1 - submergedT * 0.58;
+        const fr = isFoamCrest
+          ? Math.round(235 * (0.7 + abyssDark * 0.3))
+          : swirl > 0.85
+            ? Math.round(186 * abyssDark)
+            : Math.round((46 + (1 - depthFrac) * 68) * abyssDark);
+        const fg = isFoamCrest
+          ? Math.round(252 * (0.72 + abyssDark * 0.28))
+          : swirl > 0.85
+            ? Math.round(244 * abyssDark)
+            : Math.round((152 + (1 - depthFrac) * 86) * abyssDark);
+        const fb = isFoamCrest
+          ? 255
+          : swirl > 0.85
+            ? Math.round(252 * abyssDark)
+            : Math.round((184 + (1 - depthFrac) * 66) * abyssDark);
+
+        const br = Math.round((isFoamCrest ? 34 : 10 + (1 - depthFrac) * 14) * abyssDark);
+        const bg = Math.round((isFoamCrest ? 128 : 54 + (1 - depthFrac) * 62) * abyssDark);
+        const bb = Math.round((isFoamCrest ? 156 : 82 + (1 - depthFrac) * 74) * abyssDark);
+
+        terminal.setCell(col, row, ch, fr, fg, fb, br, bg, bb, isFoamCrest || swirl > 0.85 ? 1 : 0);
+      }
+    }
+
+    // 2. Violent white plunge spray & churning vortex foam streaks flying above the wave crest
+    const sprayCount = Math.floor(38 * (1 - submergedT * 0.45));
+    for (let i = 0; i < sprayCount; i++) {
+      const seed = ((i + 53) * 2654435761) >>> 0;
+      const c = Math.floor(((seed % cols) + tSec * (24 + (seed % 18))) % Math.max(1, cols));
+      const r = Math.floor(
+        rows * (1 - fillLevel) + Math.sin(tSec * 9.5 + i * 1.3) * 5 - (seed % 7)
+      );
+      if (c < 0 || c >= cols || r < 0 || r >= rows) continue;
+      const ch = (seed & 1) === 0 ? 42 : 46; // '*' '.'
+      terminal.setCell(c, r, ch, 232, 252, 255, 16, 86, 114, 1);
+    }
+
+    // 3. Frantic rising underwater air bubbles escaping as lungs fail
+    const bubbleCount = 34;
+    for (let i = 0; i < bubbleCount; i++) {
+      const seed = ((i + 101) * 1597334677) >>> 0;
+      const baseC = (seed % Math.max(1, cols));
+      const c = Math.max(0, Math.min(cols - 1, Math.round(baseC + Math.sin(tSec * 6.4 + i * 1.9) * 3.2)));
+      const speed = 13 + (seed % 15);
+      const r = rows - 1 - (Math.floor(tSec * speed + (seed % rows)) % Math.max(1, rows));
+      if (r < 0 || r >= rows) continue;
+      const big = (seed & 3) === 0;
+      terminal.setCell(c, r, big ? 79 : 111, 224, 252, 255, 8, 56, 84, big ? 1 : 0);
+    }
+
+    // 4. Crushing deep-water vignette closing inward as the samurai drowns
+    if (totalProg > 0.35) {
+      const vig = Math.min(0.92, (totalProg - 0.35) / 0.65);
+      for (let r = 0; r < rows; r++) {
+        const ny = (r - cy) / Math.max(1, cy);
+        for (let c = 0; c < cols; c++) {
+          const nx = (c - cx) / Math.max(1, cx);
+          const dist = Math.hypot(nx, ny);
+          if (dist < 1.0 - vig * 0.72) continue;
+          const idx = r * cols + c;
+          const k = Math.min(1, (dist - (1.0 - vig * 0.72)) * 1.55) * vig;
+          terminal.setCell(
+            c,
+            r,
+            terminal.back.chars[idx],
+            terminal.back.fgR[idx] * (1 - k * 0.82),
+            terminal.back.fgG[idx] * (1 - k * 0.78),
+            terminal.back.fgB[idx] * (1 - k * 0.72),
+            terminal.back.bgR[idx] * (1 - k * 0.85) + 4 * k,
+            terminal.back.bgG[idx] * (1 - k * 0.82) + 22 * k,
+            terminal.back.bgB[idx] * (1 - k * 0.78) + 38 * k,
+            terminal.back.bold[idx]
+          );
+        }
+      }
+    }
+
+    const waveLabel =
+      vd.causeName.toLowerCase().includes('wave') || vd.causeName.toLowerCase().includes('gorge')
+        ? 'ENGULFED BY STRONG VALLEY WAVES'
+        : 'DROWNED IN THE DEEP VALLEY WATERS';
+    const labelRow = Math.max(2, Math.floor(rows * 0.22));
+    const startCol = Math.max(1, Math.floor((cols - waveLabel.length) * 0.5));
+    for (let i = 0; i < waveLabel.length; i++) {
+      const c = startCol + i;
+      if (c >= 0 && c < cols) {
+        terminal.setCell(c, labelRow, waveLabel.charCodeAt(i), 186, 246, 255, 8, 42, 66, 1);
       }
     }
   }

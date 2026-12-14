@@ -68,7 +68,7 @@ function getMinimapTileColor(tile: TileType): string {
     case TileType.Waterfall:
       return '#38bdf8';
     case TileType.CanyonAbyss:
-      return '#0f3b44';
+      return '#471d16';
     case TileType.RedRockSlope:
       return '#c85a32';
     case TileType.RedHoodoo:

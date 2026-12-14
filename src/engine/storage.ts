@@ -13,6 +13,7 @@ import {
   SWORD_ORDER,
   SwordId,
 } from './realms';
+import { JapaneseSoundscapeId, SOUNDSCAPE_ORDER } from './soundtrack';
 import {
   BIOME_NAMES,
   BiomeId,
@@ -26,7 +27,156 @@ export const SAVE_VERSION = 1;
 const SETTINGS_KEY = 'kaze_no_ken_settings_v1';
 const BEST_SCORE_KEY = 'kaze_no_ken_best_score_v1';
 const COMPENDIUM_KEY = 'kaze_no_ken_compendium_v1';
+const PROFILE_KEY = 'kaze_no_ken_profile_v1';
 const SLOT_PREFIX = 'kaze_no_ken_save_slot_';
+
+/**
+ * Persistent on-device player profile stored in localStorage so unlocks, realms,
+ * swords, shield, hidden quests, secret cave discovery, and best score are never lost.
+ */
+export interface SamuraiDeviceProfile {
+  version: number;
+  savedAt: number;
+  unlockedRealms: RealmId[];
+  completedRealms: RealmId[];
+  realmStats: Partial<Record<RealmId, { shrinesPurified: number; kills: number; questClaimed: boolean }>>;
+  unlockedSwords: SwordId[];
+  equippedSword: SwordId;
+  shieldUnlocked: boolean;
+  shieldActive: boolean;
+  completedQuests: HiddenQuestId[];
+  bestScore: number;
+  birdFollowSec: number;
+  secretCaveUnlocked: boolean;
+  lastRealmId: RealmId;
+}
+
+export function createInitialDeviceProfile(): SamuraiDeviceProfile {
+  return {
+    version: SAVE_VERSION,
+    savedAt: Date.now(),
+    unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon'],
+    completedRealms: [],
+    realmStats: {},
+    unlockedSwords: ['iron'],
+    equippedSword: 'iron',
+    shieldUnlocked: false,
+    shieldActive: false,
+    completedQuests: [],
+    bestScore: 0,
+    birdFollowSec: 0,
+    secretCaveUnlocked: false,
+    lastRealmId: 'sakura-edo',
+  };
+}
+
+export function mergeDeviceProfile(
+  base: SamuraiDeviceProfile,
+  incoming: Partial<SamuraiDeviceProfile>
+): SamuraiDeviceProfile {
+  const unlockedRealms = Array.from(
+    new Set<RealmId>([
+      'sakura-edo',
+      'himavat-peaks',
+      'red-canyon',
+      ...base.unlockedRealms,
+      ...(incoming.unlockedRealms ?? []),
+    ])
+  ).filter((r): r is RealmId => ALL_REALM_IDS.includes(r));
+
+  const completedRealms = Array.from(
+    new Set<RealmId>([...base.completedRealms, ...(incoming.completedRealms ?? [])])
+  ).filter((r): r is RealmId => ALL_REALM_IDS.includes(r));
+
+  const realmStats: SamuraiDeviceProfile['realmStats'] = {};
+  for (const rId of ALL_REALM_IDS) {
+    const a = base.realmStats[rId];
+    const b = incoming.realmStats?.[rId];
+    if (a || b) {
+      realmStats[rId] = {
+        shrinesPurified: Math.max(a?.shrinesPurified ?? 0, b?.shrinesPurified ?? 0),
+        kills: Math.max(a?.kills ?? 0, b?.kills ?? 0),
+        questClaimed: Boolean(a?.questClaimed || b?.questClaimed),
+      };
+    }
+  }
+
+  const unlockedSwords = Array.from(
+    new Set<SwordId>(['iron', ...base.unlockedSwords, ...(incoming.unlockedSwords ?? [])])
+  ).filter((s): s is SwordId => SWORD_ORDER.includes(s));
+
+  const validQuestIds = HIDDEN_QUESTS.map((q) => q.id);
+  const completedQuests = Array.from(
+    new Set<HiddenQuestId>([...base.completedQuests, ...(incoming.completedQuests ?? [])])
+  ).filter((q): q is HiddenQuestId => validQuestIds.includes(q));
+
+  const secretCaveUnlocked = Boolean(base.secretCaveUnlocked || incoming.secretCaveUnlocked);
+  if (secretCaveUnlocked && !unlockedRealms.includes('emerald-sanctuary')) {
+    unlockedRealms.push('emerald-sanctuary');
+  }
+
+  const rawEq = incoming.equippedSword ?? base.equippedSword;
+  const equippedSword: SwordId = unlockedSwords.includes(rawEq) ? rawEq : 'iron';
+  const shieldUnlocked = Boolean(base.shieldUnlocked || incoming.shieldUnlocked);
+  const shieldActive = Boolean(
+    shieldUnlocked && (incoming.shieldActive !== undefined ? incoming.shieldActive : base.shieldActive)
+  );
+  const rawLastRealm = incoming.lastRealmId ?? base.lastRealmId;
+  const lastRealmId: RealmId = ALL_REALM_IDS.includes(rawLastRealm) ? rawLastRealm : 'sakura-edo';
+
+  return {
+    version: SAVE_VERSION,
+    savedAt: Math.max(base.savedAt, incoming.savedAt ?? Date.now()),
+    unlockedRealms,
+    completedRealms,
+    realmStats,
+    unlockedSwords,
+    equippedSword,
+    shieldUnlocked,
+    shieldActive,
+    completedQuests,
+    bestScore: Math.max(base.bestScore, Math.floor(incoming.bestScore ?? 0)),
+    birdFollowSec: Math.max(base.birdFollowSec, incoming.birdFollowSec ?? 0),
+    secretCaveUnlocked,
+    lastRealmId,
+  };
+}
+
+export function loadDeviceProfile(
+  store: KeyValueStore | null = getDefaultStore()
+): SamuraiDeviceProfile {
+  const base = createInitialDeviceProfile();
+  if (!store) return base;
+  try {
+    const raw = store.getItem(PROFILE_KEY);
+    if (!raw) {
+      return { ...base, bestScore: loadBestScore(store) };
+    }
+    const parsed = JSON.parse(raw) as Partial<SamuraiDeviceProfile>;
+    const merged = mergeDeviceProfile(base, parsed);
+    return { ...merged, bestScore: Math.max(merged.bestScore, loadBestScore(store)) };
+  } catch {
+    return { ...base, bestScore: loadBestScore(store) };
+  }
+}
+
+export function saveDeviceProfile(
+  profile: Partial<SamuraiDeviceProfile>,
+  store: KeyValueStore | null = getDefaultStore()
+): SamuraiDeviceProfile {
+  const merged = mergeDeviceProfile(loadDeviceProfile(store), {
+    ...profile,
+    savedAt: Date.now(),
+  });
+  if (!store) return merged;
+  try {
+    store.setItem(PROFILE_KEY, JSON.stringify(merged));
+    saveBestScore(merged.bestScore, store);
+  } catch {
+    // Ignore storage quota errors
+  }
+  return merged;
+}
 
 export interface KeyValueStore {
   getItem(key: string): string | null;
@@ -266,6 +416,10 @@ export function loadSettings(store: KeyValueStore | null = getDefaultStore()): G
         typeof parsed.volume === 'number' && Number.isFinite(parsed.volume)
           ? Math.max(0, Math.min(1, parsed.volume))
           : DEFAULT_SETTINGS.volume,
+      soundscape:
+        parsed.soundscape && SOUNDSCAPE_ORDER.includes(parsed.soundscape as JapaneseSoundscapeId)
+          ? (parsed.soundscape as JapaneseSoundscapeId)
+          : DEFAULT_SETTINGS.soundscape,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

@@ -87,13 +87,22 @@ import {
   stepWeatherState,
 } from './weather';
 import {
+  JAPANESE_SOUNDSCAPES,
+  JapaneseSoundscapeId,
+  JapaneseSoundtrackGenerator,
+  getNextSoundscapeId,
+  resolveJapaneseSoundscape,
+} from './soundtrack';
+import {
   SAVE_VERSION,
   loadBestScore,
   loadCompendiumProgress,
+  loadDeviceProfile,
   loadFromSlot,
   loadSettings,
   saveBestScore,
   saveCompendiumProgress,
+  saveDeviceProfile,
   saveSettings,
   saveToSlot,
 } from './storage';
@@ -115,9 +124,17 @@ import {
   STANCES,
   SaveGameData,
   TileType,
+  ValleyDeathAnimState,
+  ValleyDeathKind,
   WaterRipple,
   WildlifeEntity,
 } from './types';
+import {
+  buildWorldSlashTrailGlyphs,
+  pickTrailCharCode,
+  resolveElementalTrailProfile,
+  sampleTrailRgb,
+} from './swordTrails';
 import { createCanyonWildlife, createSanctuaryWildlife, stepCanyonWildlife } from './wildlife';
 import {
   CANYON_ABYSS_Z,
@@ -146,6 +163,7 @@ export class SamuraiGameEngine {
   private readonly battleDecals = new BattleDecalSystem();
   private readonly audio = new SamuraiAudioSynth();
   private readonly ambientAudio = new DynamicAmbientAudioManager();
+  private readonly soundtrack = new JapaneseSoundtrackGenerator();
 
   private viewMode: CameraViewMode = 'first-person';
   private viewTransitionFlash = 0;
@@ -193,6 +211,8 @@ export class SamuraiGameEngine {
   private cameraTrauma = 0;
   private defeatDelayTimer = 0;
   private pendingDefeat = false;
+  private valleyDeath: ValleyDeathAnimState | null = null;
+  private autosaveTimer = 0;
 
   // Shared world-space samurai state (used seamlessly by both 1P Raycast and 2.5D Isometric modes)
   private playerX = 128.5;
@@ -344,13 +364,17 @@ export class SamuraiGameEngine {
   private readonly boundMouseUp: () => void;
   private readonly boundPointerMove: (e: PointerEvent) => void;
   private readonly boundPointerUp: (e: PointerEvent) => void;
+  private readonly boundPagePersist: () => void;
 
   constructor(onHudUpdate: (snapshot: HudSnapshot) => void) {
     this.onHudUpdate = onHudUpdate;
     this.settings = loadSettings();
-    this.bestScore = loadBestScore();
+    const deviceProfile = loadDeviceProfile();
+    this.bestScore = Math.max(loadBestScore(), deviceProfile.bestScore);
+    this.applyDeviceProfileToSession(deviceProfile);
     this.audio.configure(this.settings.muted, this.settings.volume);
     this.ambientAudio.configure(this.settings.muted, this.settings.volume);
+    this.soundtrack.configure(this.settings.muted, this.settings.volume, this.settings.soundscape);
 
     const initialSeed = 20260417;
     this.world = new ProceduralWorld(initialSeed);
@@ -380,7 +404,13 @@ export class SamuraiGameEngine {
     this.boundKeyUp = this.handleKeyUp.bind(this);
     this.boundBlur = this.clearAllInputs.bind(this);
     this.boundVisibility = () => {
-      if (document.hidden) this.clearAllInputs();
+      if (document.hidden) {
+        this.clearAllInputs();
+        this.persistDeviceProgress(this.phase === 'playing' || this.phase === 'paused');
+      }
+    };
+    this.boundPagePersist = () => {
+      this.persistDeviceProgress(this.phase === 'playing' || this.phase === 'paused');
     };
     this.boundMouseMove = this.handleMouseMove.bind(this);
     this.boundMouseUp = () => {
@@ -388,6 +418,66 @@ export class SamuraiGameEngine {
     };
     this.boundPointerMove = this.handleTouchLookMove.bind(this);
     this.boundPointerUp = this.handleTouchLookEnd.bind(this);
+  }
+
+  private applyDeviceProfileToSession(profile = loadDeviceProfile()): void {
+    this.armory = {
+      unlockedSwords: [...profile.unlockedSwords],
+      equippedSword: profile.equippedSword,
+      shieldUnlocked: profile.shieldUnlocked,
+      shieldActive: profile.shieldActive,
+      completedQuests: [...profile.completedQuests],
+    };
+    this.campaign = {
+      unlockedRealms: [...profile.unlockedRealms],
+      completedRealms: [...profile.completedRealms],
+      realmStats: Object.fromEntries(
+        Object.entries(profile.realmStats).map(([k, v]) => [k, { ...v }])
+      ),
+    };
+    this.bestScore = Math.max(this.bestScore, profile.bestScore);
+    this.birdFollowSec = Math.max(this.birdFollowSec, profile.birdFollowSec);
+    this.secretCaveUnlocked = Boolean(
+      this.secretCaveUnlocked ||
+        profile.secretCaveUnlocked ||
+        this.campaign.unlockedRealms.includes('emerald-sanctuary')
+    );
+    this.birdMilestone30Shown = this.birdFollowSec >= 30;
+    this.birdMilestone90Shown = this.birdFollowSec >= 90;
+  }
+
+  private persistDeviceProgress(includeAutosave = false): void {
+    if (this.score > this.bestScore) {
+      this.bestScore = this.score;
+      saveBestScore(this.bestScore);
+    }
+    saveDeviceProfile({
+      unlockedRealms: [...this.campaign.unlockedRealms],
+      completedRealms: [...this.campaign.completedRealms],
+      realmStats: Object.fromEntries(
+        Object.entries(this.campaign.realmStats).map(([k, v]) => [k, { ...v }])
+      ),
+      unlockedSwords: [...this.armory.unlockedSwords],
+      equippedSword: this.armory.equippedSword,
+      shieldUnlocked: this.armory.shieldUnlocked,
+      shieldActive: this.armory.shieldActive,
+      completedQuests: [...this.armory.completedQuests],
+      bestScore: Math.max(this.bestScore, this.score),
+      birdFollowSec: this.birdFollowSec,
+      secretCaveUnlocked: this.secretCaveUnlocked,
+      lastRealmId: this.world?.realmId ?? 'sakura-edo',
+    });
+    saveCompendiumProgress(this.compendium);
+    if (includeAutosave && this.world && !this.valleyDeath && this.playerHp > 0) {
+      this.saveGameToSlot(0);
+    }
+  }
+
+  private unlockAllAudio(): void {
+    this.audio.unlock();
+    const ctx = this.audio.getContext();
+    this.ambientAudio.unlock(ctx);
+    this.soundtrack.unlock(ctx);
   }
 
   public mount(hostEl: HTMLElement): void {
@@ -411,7 +501,7 @@ export class SamuraiGameEngine {
     this.resizeObserver.observe(hostEl);
 
     canvas.addEventListener('pointerdown', (e) => {
-      this.ambientAudio.unlock(this.audio.getContext());
+      this.unlockAllAudio();
       if (
         this.phase !== 'playing' ||
         this.worldMapOpen ||
@@ -486,6 +576,8 @@ export class SamuraiGameEngine {
     window.addEventListener('pointermove', this.boundPointerMove);
     window.addEventListener('pointerup', this.boundPointerUp);
     window.addEventListener('pointercancel', this.boundPointerUp);
+    window.addEventListener('pagehide', this.boundPagePersist);
+    window.addEventListener('beforeunload', this.boundPagePersist);
     document.addEventListener('visibilitychange', this.boundVisibility);
 
     const params = new URLSearchParams(window.location.search);
@@ -701,7 +793,10 @@ export class SamuraiGameEngine {
     window.removeEventListener('pointermove', this.boundPointerMove);
     window.removeEventListener('pointerup', this.boundPointerUp);
     window.removeEventListener('pointercancel', this.boundPointerUp);
+    window.removeEventListener('pagehide', this.boundPagePersist);
+    window.removeEventListener('beforeunload', this.boundPagePersist);
     document.removeEventListener('visibilitychange', this.boundVisibility);
+    this.persistDeviceProgress(this.phase === 'playing' || this.phase === 'paused');
     if (document.pointerLockElement === this.canvas) {
       document.exitPointerLock?.();
     }
@@ -709,6 +804,7 @@ export class SamuraiGameEngine {
       this.hostEl.innerHTML = '';
     }
     this.ambientAudio.dispose();
+    this.soundtrack.dispose();
     this.canvas = null;
     this.ctx = null;
   }
@@ -842,26 +938,26 @@ export class SamuraiGameEngine {
   }
 
   public triggerAttack(): void {
-    this.ambientAudio.unlock(this.audio.getContext());
-    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
+    this.unlockAllAudio();
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked || this.valleyDeath) return;
     this.attackBufferTimer = 0.16;
   }
 
   public triggerSkill(): void {
-    this.ambientAudio.unlock(this.audio.getContext());
-    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
+    this.unlockAllAudio();
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked || this.valleyDeath) return;
     this.skillBufferTimer = 0.16;
   }
 
   public triggerBurst(): void {
-    this.ambientAudio.unlock(this.audio.getContext());
-    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
+    this.unlockAllAudio();
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked || this.valleyDeath) return;
     this.tryElementalBurst();
   }
 
   public triggerDashOrJump(): void {
-    this.ambientAudio.unlock(this.audio.getContext());
-    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
+    this.unlockAllAudio();
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked || this.valleyDeath) return;
     if (this.viewMode === 'isometric' || this.isHeightfieldRealm()) {
       const groundZNow = this.getGroundElevationAt(this.playerX, this.playerY);
       if (this.playerZ <= groundZNow + 0.14 && this.plungeAirTimer <= 0) {
@@ -878,14 +974,14 @@ export class SamuraiGameEngine {
   }
 
   public triggerDash(): void {
-    this.ambientAudio.unlock(this.audio.getContext());
-    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
+    this.unlockAllAudio();
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked || this.valleyDeath) return;
     this.dashBufferTimer = 0.14;
   }
 
   public triggerInteract(): void {
-    this.ambientAudio.unlock(this.audio.getContext());
-    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked) return;
+    this.unlockAllAudio();
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked || this.valleyDeath) return;
     this.tryInteract();
   }
 
@@ -894,6 +990,7 @@ export class SamuraiGameEngine {
     document.body.dataset.state = next;
     if (next === 'playing') {
       this.ambientAudio.setDuckScale(1.0);
+      this.soundtrack.setDuckScale(1.0);
       this.clearAllInputs();
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
@@ -901,9 +998,13 @@ export class SamuraiGameEngine {
       this.canvas?.focus();
     } else {
       this.ambientAudio.setDuckScale(next === 'title' ? 0.48 : 0.24);
+      this.soundtrack.setDuckScale(next === 'title' ? 0.56 : 0.28);
       this.worldMapOpen = false;
       this.armoryOpen = false;
       this.clearAllInputs();
+      if (next === 'paused' || next === 'gameover') {
+        this.persistDeviceProgress(next === 'paused');
+      }
       if (document.pointerLockElement) {
         document.exitPointerLock?.();
       }
@@ -918,21 +1019,31 @@ export class SamuraiGameEngine {
     this.weatherState = createWeatherState(REALMS[realmId].defaultWeather);
     const isAlpine = REALMS[realmId].visualTheme === 'alpine';
     const isCanyon = REALMS[realmId].visualTheme === 'canyon';
+    const isSanctuary = REALMS[realmId].visualTheme === 'sanctuary';
+    const isValley = isCanyon || isSanctuary;
     this.seasonState = createSeasonState(
       REALMS[realmId].visualTheme === 'frost' || isAlpine ? 'winter' : isCanyon ? 'summer' : 'spring',
       90,
-      isAlpine ? 0.94 : isCanyon ? 0 : undefined
+      isAlpine ? 0.94 : isValley ? 0 : undefined
     );
     if (isAlpine) {
       this.weatherState.intensity = 0.94;
-    } else if (isCanyon) {
+    } else if (isValley) {
       this.weatherState.current = 'clear';
       this.weatherState.intensity = 0;
     }
+    // Hydrate durable on-device progress (unlocked realms, swords, shield, hidden quests, secret cave) so restarts never erase progress!
+    const deviceProfile = loadDeviceProfile();
     this.armory = createInitialArmory();
     this.campaign = createInitialCampaign();
+    this.birdFollowSec = 0;
+    this.secretCaveUnlocked = false;
+    this.applyDeviceProfileToSession(deviceProfile);
     if (!this.campaign.unlockedRealms.includes(realmId)) {
       this.campaign.unlockedRealms.push(realmId);
+    }
+    for (const qid of this.armory.completedQuests) {
+      this.world.markRelicClaimed(qid);
     }
     this.armoryOpen = false;
     this.shieldBlockFlash = 0;
@@ -949,13 +1060,13 @@ export class SamuraiGameEngine {
     this.plungeAirTimer = 0;
     this.plungeFlash = 0;
 
-    this.playerX = isCanyon ? this.world.spawnX + 0.5 : this.world.spawnX - 2.0;
+    this.playerX = isValley ? this.world.spawnX + 0.5 : this.world.spawnX - 2.0;
     this.playerY = this.world.spawnY + 0.5;
     this.playerZ = this.getGroundElevationAt(this.playerX, this.playerY);
     this.playerVz = 0;
-    this.isoCamZ = isCanyon ? this.playerZ : this.playerZ * 0.45;
+    this.isoCamZ = isValley ? this.playerZ : this.playerZ * 0.45;
     const firstShrine = this.world.shrines[0];
-    this.playerAngle = isCanyon
+    this.playerAngle = isValley
       ? 0.0
       : firstShrine
         ? Math.atan2(firstShrine.y - this.playerY, firstShrine.x - this.playerX)
@@ -987,6 +1098,8 @@ export class SamuraiGameEngine {
     this.cameraTrauma = 0;
     this.pendingDefeat = false;
     this.defeatDelayTimer = 0;
+    this.valleyDeath = null;
+    this.autosaveTimer = 0;
     this.outcome = null;
     this.lastDamageSource = null;
 
@@ -1005,23 +1118,23 @@ export class SamuraiGameEngine {
       ? createCanyonWildlife(
           (x, y) => this.world.getTerrainElevationIfLoaded(Math.floor(x), Math.floor(y)) ?? CANYON_RIM_Z
         )
-      : [];
-    this.activeCheckpoint = isCanyon
+      : isSanctuary
+        ? createSanctuaryWildlife(
+            (x, y) => this.world.getTerrainElevationIfLoaded(Math.floor(x), Math.floor(y)) ?? CANYON_RIM_Z
+          )
+        : [];
+    this.activeCheckpoint = isValley
       ? {
           x: this.playerX,
           y: this.playerY,
           z: this.playerZ,
           angle: 0.0,
-          name: 'Rim Overlook',
+          name: isSanctuary ? 'Blossom Rim Overlook' : 'Rim Overlook',
         }
       : null;
     this.canyonAbyssFallTimer = 0;
     this.canyonRainFill = 0;
-    this.birdFollowSec = 0;
     this.birdFollowingActive = false;
-    this.secretCaveUnlocked = false;
-    this.birdMilestone30Shown = false;
-    this.birdMilestone90Shown = false;
     this.playerOxygen = this.playerMaxOxygen;
     this.isPlayerSubmerged = false;
     this.submergedWaterZ = null;
@@ -1038,6 +1151,7 @@ export class SamuraiGameEngine {
     this.seedTitleAmbientPetals();
     this.terminal.invalidateAll();
     this.setPhase('playing');
+    this.persistDeviceProgress(true);
   }
 
   public loadGameData(data: SaveGameData): void {
@@ -1208,11 +1322,16 @@ export class SamuraiGameEngine {
     this.pendingDefeat = false;
     this.outcome = null;
     this.lastDamageSource = null;
+    this.pendingDefeat = false;
+    this.defeatDelayTimer = 0;
+    this.valleyDeath = null;
+    this.autosaveTimer = 0;
     this.clearPools();
     this.enemies = [];
     this.spawnInitialEncounters();
     this.terminal.invalidateAll();
     this.setPhase('playing');
+    this.persistDeviceProgress(false);
   }
 
   public exportSaveData(): SaveGameData {
@@ -1326,6 +1445,7 @@ export class SamuraiGameEngine {
     saveSettings(this.settings);
     this.audio.configure(this.settings.muted, this.settings.volume);
     this.ambientAudio.configure(this.settings.muted, this.settings.volume);
+    this.soundtrack.configure(this.settings.muted, this.settings.volume, this.settings.soundscape);
     this.terminal.setConfig(this.settings.theme, this.settings.scanlines);
     if (fontChanged) {
       this.handleResize();
@@ -1333,6 +1453,23 @@ export class SamuraiGameEngine {
       this.terminal.invalidateAll();
     }
     this.emitHud();
+  }
+
+  public setSoundscape(id: JapaneseSoundscapeId): void {
+    this.unlockAllAudio();
+    this.updateSettings({ soundscape: id });
+    const def = JAPANESE_SOUNDSCAPES[id];
+    this.reactionBanner = {
+      text: `SOUNDSCAPE · ${def.label.toUpperCase()} (${def.japaneseName})`,
+      color: '#fde68a',
+      timer: 2.0,
+    };
+    this.emitHud();
+  }
+
+  public cycleSoundscape(): void {
+    const next = getNextSoundscapeId(this.settings.soundscape);
+    this.setSoundscape(next);
   }
 
   public toggleMute(): void {
@@ -1438,8 +1575,13 @@ export class SamuraiGameEngine {
     this.playerTrailHp = this.playerMaxHp;
     this.playerStamina = this.playerMaxStamina;
     this.canyonAbyssFallTimer = 0;
+    this.playerOxygen = this.playerMaxOxygen;
+    this.isPlayerSubmerged = false;
+    this.submergedWaterZ = null;
+    this.lowOxygenWarned = false;
     this.pendingDefeat = false;
     this.defeatDelayTimer = 0;
+    this.valleyDeath = null;
     this.outcome = null;
     this.lastDamageSource = null;
     this.invulnTimer = 1.2;
@@ -1696,6 +1838,7 @@ export class SamuraiGameEngine {
       : null;
     this.canyonAbyssFallTimer = 0;
     this.canyonRainFill = 0;
+    this.valleyDeath = null;
     this.playerOxygen = this.playerMaxOxygen;
     this.isPlayerSubmerged = false;
     this.submergedWaterZ = null;
@@ -1721,6 +1864,7 @@ export class SamuraiGameEngine {
       timer: 2.6,
     };
     this.terminal.invalidateAll();
+    this.persistDeviceProgress(true);
     this.emitHud();
   }
 
@@ -1788,11 +1932,13 @@ export class SamuraiGameEngine {
     );
     saveCompendiumProgress(this.compendium);
     this.checkRealmProgression();
-    this.saveGameToSlot(0);
+    this.persistDeviceProgress(true);
     this.emitHud();
   }
 
   public returnToTitle(): void {
+    this.valleyDeath = null;
+    this.persistDeviceProgress(false);
     this.setPhase('title');
     this.seedTitleAmbientPetals();
   }
@@ -1925,7 +2071,7 @@ export class SamuraiGameEngine {
       return;
     }
 
-    this.ambientAudio.unlock(this.audio.getContext());
+    this.unlockAllAudio();
     const code = e.code;
 
     if (this.phase === 'title') {
@@ -1943,7 +2089,8 @@ export class SamuraiGameEngine {
     if (this.phase === 'gameover') {
       if (code === 'Enter' || code === 'Space') {
         e.preventDefault();
-        this.startNewGame();
+        // Play Again stays on the exact map the player was currently playing on!
+        this.startNewGame(undefined, this.world.realmId);
       }
       return;
     }
@@ -2034,6 +2181,11 @@ export class SamuraiGameEngine {
       this.toggleShield();
       return;
     }
+    if (code === 'KeyO') {
+      e.preventDefault();
+      this.cycleSoundscape();
+      return;
+    }
 
     if (
       code === 'ArrowUp' ||
@@ -2117,6 +2269,7 @@ export class SamuraiGameEngine {
       false,
       0
     );
+    this.soundtrack.update(dt, this.world.realmId, 0);
   }
 
   private stepGame(dt: number): void {
@@ -2200,6 +2353,13 @@ export class SamuraiGameEngine {
       return;
     }
 
+    if (this.valleyDeath) {
+      this.stepValleyDeath(dt);
+      const { biome } = this.world.getBiomeAndVariant(this.playerX, this.playerY);
+      this.soundtrack.update(dt, this.world.realmId, biome);
+      return;
+    }
+
     if (this.pendingDefeat) {
       this.defeatDelayTimer -= dt;
       if (this.defeatDelayTimer <= 0) {
@@ -2210,6 +2370,11 @@ export class SamuraiGameEngine {
     }
 
     this.playTime += dt;
+    this.autosaveTimer += dt;
+    if (this.autosaveTimer >= 12.0) {
+      this.autosaveTimer = 0;
+      this.persistDeviceProgress(true);
+    }
     this.timeOfDay = (this.timeOfDay + dt / 240) % 1;
     stepWeatherState(
       this.weatherState,
@@ -2391,7 +2556,7 @@ export class SamuraiGameEngine {
                 color: '#34d399',
                 timer: 4.5,
               };
-              this.saveGameToSlot(0);
+              this.persistDeviceProgress(true);
               this.emitHud();
             }
           }
@@ -2420,6 +2585,185 @@ export class SamuraiGameEngine {
       this.settings.weatherEffects ? this.seasonState.snowBuildup : 0,
       this.isSanctuaryRealm()
     );
+    this.soundtrack.update(dt, this.world.realmId, biome);
+  }
+
+  /**
+   * Starts a cinematic animated valley death sequence (2.5D & 3D):
+   * - 'canyon-rock-fall': Freefall down the Red Canyon gorge -> shattering impact against jagged bottom rocks.
+   * - 'sanctuary-wave-drown': Plunge & drowning in violent surging water waves in the Emerald Blossom Sanctuary gorge.
+   */
+  public triggerValleyDeath(
+    kind: ValleyDeathKind,
+    x: number,
+    y: number,
+    startZ: number,
+    floorZ: number,
+    causeName: string,
+    causeDetail: string,
+    initialVz = 0
+  ): void {
+    if (this.valleyDeath || this.phase !== 'playing') return;
+    const dropDist = Math.max(0, startZ - floorZ);
+    const isFalling = dropDist > 0.35;
+    const gravity = 22.0;
+    const v0 = isFalling ? Math.max(2.6, Math.abs(initialVz)) : 0;
+    // Compute exact analytic time when z(t) = startZ - v0*t - 0.5*g*t^2 reaches floorZ -> 100% synced fall & impact!
+    const impactTime = isFalling
+      ? Math.max(0.32, Math.min(1.15, (-v0 + Math.sqrt(v0 * v0 + 2 * gravity * dropDist)) / gravity))
+      : 0.04;
+    const postImpactHold = kind === 'canyon-rock-fall' ? 1.05 : 1.55;
+    const duration = impactTime + postImpactHold;
+
+    this.valleyDeath = {
+      kind,
+      age: 0,
+      duration,
+      impactTime,
+      impacted: false,
+      x,
+      y,
+      startZ,
+      currentZ: startZ,
+      floorZ,
+      initialVz: -v0,
+      gravity,
+      causeName,
+      causeDetail,
+    };
+    this.playerX = x;
+    this.playerY = y;
+    this.playerZ = startZ;
+    this.playerVz = -v0;
+    this.canyonAbyssFallTimer = 0;
+    this.lastDamageSource = {
+      kind: 'hazard',
+      name: causeName,
+      detail: causeDetail,
+    };
+    this.clearAllInputs();
+    if (isFalling) {
+      this.audio.playCanyonFallWhoosh();
+    } else if (kind === 'sanctuary-wave-drown') {
+      this.audio.playWaveCrashDrown();
+    }
+    this.emitHud();
+  }
+
+  private stepValleyDeath(dt: number): void {
+    const vd = this.valleyDeath;
+    if (!vd) return;
+    vd.age += dt;
+
+    if (vd.age < vd.impactTime) {
+      const g = vd.gravity ?? 22.0;
+      const v0 = Math.abs(vd.initialVz ?? 0);
+      const t = vd.age;
+      // Exact continuous kinematic trajectory inheriting pre-fall velocity so there is ZERO stutter or double fall
+      const nextZ =
+        vd.initialVz !== undefined
+          ? Math.max(vd.floorZ, vd.startZ - v0 * t - 0.5 * g * t * t)
+          : vd.startZ + (vd.floorZ - vd.startZ) * Math.pow(Math.max(0, Math.min(1, t / Math.max(0.05, vd.impactTime))), 2);
+      vd.currentZ = nextZ;
+      this.playerZ = nextZ;
+      this.isoCamZ += (nextZ - this.isoCamZ) * Math.min(1, dt * 14);
+
+      // Subtle vertical wind streaks while plummeting
+      if (Math.random() < 0.55) {
+        this.spawnParticle(
+          vd.x + (Math.random() - 0.5) * 1.4,
+          vd.y + (Math.random() - 0.5) * 1.4,
+          0,
+          0,
+          0.38,
+          124, // '|'
+          255,
+          vd.kind === 'canyon-rock-fall' ? 214 : 246,
+          vd.kind === 'canyon-rock-fall' ? 172 : 255,
+          vd.currentZ + 0.5,
+          6.5,
+          0,
+          0.98
+        );
+      }
+    } else if (!vd.impacted) {
+      vd.impacted = true;
+      vd.currentZ = vd.floorZ;
+      this.playerZ = vd.floorZ;
+      this.isoCamZ = vd.floorZ;
+      this.playerHp = 0;
+      this.playerTrailHp = 0;
+      this.cameraTrauma = 1.0;
+      this.emitHud();
+
+      if (vd.kind === 'canyon-rock-fall') {
+        this.audio.playRockImpact();
+        this.playerHitFlash = 1.0;
+        // Explosive jagged red sandstone shards & crimson impact dust!
+        for (let i = 0; i < 36; i++) {
+          const ang = (i / 36) * Math.PI * 2 + Math.random() * 0.25;
+          const spd = 2.2 + Math.random() * 5.2;
+          const isSpark = i % 3 === 0;
+          this.spawnParticle(
+            vd.x,
+            vd.y,
+            Math.cos(ang) * spd,
+            Math.sin(ang) * spd,
+            0.55 + Math.random() * 0.55,
+            isSpark ? 42 : i % 2 === 0 ? 35 : 94, // '*' '#' '^'
+            isSpark ? 255 : 226,
+            isSpark ? 186 : 92,
+            isSpark ? 114 : 52,
+            vd.floorZ + 0.35,
+            2.4 + Math.random() * 4.4,
+            11.5,
+            0.94
+          );
+        }
+      } else {
+        this.audio.playWaveCrashDrown();
+        // Massive plunge water ripple & roaring turquoise spray burst!
+        this.spawnWaterRipple(vd.x, vd.y, vd.floorZ + 0.12, true);
+        for (let i = 0; i < 32; i++) {
+          const ang = (i / 32) * Math.PI * 2 + Math.random() * 0.2;
+          const spd = 1.8 + Math.random() * 4.5;
+          this.spawnParticle(
+            vd.x,
+            vd.y,
+            Math.cos(ang) * spd,
+            Math.sin(ang) * spd,
+            0.6 + Math.random() * 0.5,
+            i % 2 === 0 ? 126 : 111, // '~' 'o'
+            214,
+            248,
+            255,
+            vd.floorZ + 0.3,
+            3.2 + Math.random() * 4.2,
+            9.5,
+            0.92
+          );
+        }
+      }
+    } else if (vd.kind === 'sanctuary-wave-drown') {
+      // Continuous surging waves, ripples & frantic bubbles while being pulled under
+      const drownT = Math.min(1, (vd.age - vd.impactTime) / Math.max(0.1, vd.duration - vd.impactTime));
+      vd.currentZ = vd.floorZ - drownT * 1.4;
+      this.playerZ = vd.currentZ;
+      this.isoCamZ += (vd.floorZ - this.isoCamZ) * Math.min(1, dt * 5);
+      if (Math.random() < 0.22) {
+        this.spawnWaterRipple(
+          vd.x + (Math.random() - 0.5) * 1.2,
+          vd.y + (Math.random() - 0.5) * 1.2,
+          vd.floorZ + 0.1,
+          true
+        );
+      }
+    }
+
+    if (vd.age >= vd.duration) {
+      this.valleyDeath = null;
+      this.finalizeOutcome(false);
+    }
   }
 
   private getActiveChunkRadius(): number {
@@ -2818,15 +3162,15 @@ export class SamuraiGameEngine {
         };
       }
       if (this.playerOxygen <= 0) {
-        this.playerHp = 0;
-        this.playerTrailHp = 0;
-        this.lastDamageSource = {
-          kind: 'hazard',
-          name: 'Canyon Floodwaters',
-          detail: 'Drowned after staying submerged too long in a flooded valley',
-        };
-        this.audio.playDefeatSting();
-        this.finalizeOutcome(false);
+        this.triggerValleyDeath(
+          'sanctuary-wave-drown',
+          this.playerX,
+          this.playerY,
+          this.playerZ,
+          postWaterZ - 0.6,
+          this.isSanctuaryRealm() ? 'Sanctuary Deep Waters' : 'Canyon Floodwaters',
+          'Drowned after staying submerged too long in the deep valley waters'
+        );
         return;
       }
     } else {
@@ -2899,27 +3243,44 @@ export class SamuraiGameEngine {
       }
     }
 
-    // Red Canyon Lethal Deep Abyss Fall Check (Bridges are NOT abyss, so crossing bridges is 100% safe!)
+    // Red Canyon Lethal Deep Abyss Fall Check -> Single Seamless Freefall & Jagged Rock Impact Death!
     if (this.isCanyonRealm()) {
       const overAbyss = this.world.isCanyonAbyssAt(this.playerX, this.playerY);
-      if (overAbyss && this.playerZ < CANYON_RIM_Z - 1.25) {
-        this.canyonAbyssFallTimer += dt;
-        this.playerVz = Math.min(this.playerVz, -5.0) - 18.0 * dt;
-        if (this.playerZ <= CANYON_RIM_Z - 4.8 || this.canyonAbyssFallTimer >= 0.48) {
-          this.playerHp = 0;
-          this.playerTrailHp = 0;
-          this.canyonAbyssFallTimer = 0;
-          this.lastDamageSource = {
-            kind: 'hazard',
-            name: 'Red Canyon Abyss',
-            detail: 'Plunged into the bottomless crimson gorge',
-          };
-          this.audio.playPlayerHurt();
-          this.finalizeOutcome(false);
-          return;
-        }
+      if (overAbyss && this.playerZ < CANYON_RIM_Z - 0.18 && this.playerVz <= 0.1) {
+        this.triggerValleyDeath(
+          'canyon-rock-fall',
+          this.playerX,
+          this.playerY,
+          this.playerZ,
+          CANYON_ABYSS_Z,
+          'Red Canyon Abyss Rocks',
+          'Plunged down the sheer crimson gorge and struck the jagged rocks below',
+          this.playerVz
+        );
+        return;
       } else if (!overAbyss) {
         this.canyonAbyssFallTimer = 0;
+      }
+    }
+
+    // Emerald Blossom Sanctuary (Red Canyon Cave Map) Deep Gorge Water Fall -> Single Seamless Plunge & Strong Waves Drowning!
+    if (this.isSanctuaryRealm()) {
+      const ix = Math.floor(this.playerX);
+      const iy = Math.floor(this.playerY);
+      const overDeepGorgeWater =
+        this.world.isCanyonGorgeChannel(ix, iy) && !this.world.isCanyonBridgeAt(ix, iy);
+      if (overDeepGorgeWater && this.playerZ < CANYON_RIM_Z - 0.22 && this.playerVz <= 0.1) {
+        this.triggerValleyDeath(
+          'sanctuary-wave-drown',
+          this.playerX,
+          this.playerY,
+          this.playerZ,
+          CANYON_ABYSS_Z + 3.8,
+          'Sanctuary Gorge Waves',
+          'Swept under by violent water waves in the deep sanctuary valley',
+          this.playerVz
+        );
+        return;
       }
     }
 
@@ -2939,8 +3300,15 @@ export class SamuraiGameEngine {
   private canPlayerStepOnto(wx: number, wy: number): boolean {
     if (!this.world.isPlayerTraversable(wx, wy)) return false;
     if (!this.isHeightfieldRealm()) return true;
-    // Allow stepping off cliff edges into the Red Canyon lethal abyss!
+    // Allow stepping off cliff edges into the Red Canyon lethal abyss OR Sanctuary deep turbulent gorge waters!
     if (this.isCanyonRealm() && this.world.isCanyonAbyssAt(wx, wy)) return true;
+    if (
+      this.isSanctuaryRealm() &&
+      this.world.isCanyonGorgeChannel(Math.floor(wx), Math.floor(wy)) &&
+      !this.world.isCanyonBridgeAt(Math.floor(wx), Math.floor(wy))
+    ) {
+      return true;
+    }
     const nextGroundZ = this.getGroundElevationAt(wx, wy);
     if (this.viewMode === 'first-person' || this.isValleyRealm()) {
       // Climbable ledges (+0.60 / +0.62) require Jump (Space); show crisp HUD prompt when bumping a jumpable step!
@@ -3122,6 +3490,39 @@ export class SamuraiGameEngine {
       applyElem,
       this.comboStep === 3 || sword.id === 'mythic' || sword.id === 'surya' || wasRiposte
     );
+
+    // Emit vibrant lingering world-space elemental ASCII characters trailing behind the sword arc!
+    const trailGlyphs = buildWorldSlashTrailGlyphs(
+      this.playerX,
+      this.playerY,
+      this.playerZ,
+      this.playerAngle,
+      reach,
+      halfCone,
+      this.comboStep,
+      this.stance,
+      this.armory.equippedSword,
+      this.elapsedSec
+    );
+    for (let i = 0; i < trailGlyphs.length; i++) {
+      const g = trailGlyphs[i];
+      this.spawnParticle(
+        g.x,
+        g.y,
+        g.vx,
+        g.vy,
+        g.life,
+        g.charCode,
+        g.r,
+        g.g,
+        g.b,
+        g.z,
+        g.vz,
+        0,
+        3.4,
+        true
+      );
+    }
   }
 
   public triggerPerfectParry(): void {
@@ -3137,6 +3538,7 @@ export class SamuraiGameEngine {
     if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen) return;
     if (this.cycloneCooldown > 0 || this.playerStamina < 28) return;
     const sword = SWORDS[this.armory.equippedSword];
+    const trailProfile = resolveElementalTrailProfile(this.stance, this.armory.equippedSword);
     this.playerStamina -= 28;
     this.cycloneCooldown = 3.5;
     this.cycloneFlash = 1.0;
@@ -3146,19 +3548,26 @@ export class SamuraiGameEngine {
 
     const dmg = computeFightingSkillDamage('cyclone', this.stance, this.playerAttackPower, sword.damageMult);
     this.hitEnemiesInRadius(this.playerX, this.playerY, 5.6 + sword.reachBonus, dmg, this.stance, true, 6.2);
-    this.reactionBanner = { text: '360° CYCLONE SLASH!', color: sword.colorHex, timer: 1.35 };
-    for (let i = 0; i < 20; i++) {
-      const a = (i / 20) * Math.PI * 2;
+    this.reactionBanner = { text: '360° CYCLONE SLASH!', color: trailProfile.primaryHex, timer: 1.35 };
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const ch = pickTrailCharCode(trailProfile, (i % 3) as 0 | 1 | 2, i * 3, this.elapsedSec);
+      const [cr, cg, cb] = sampleTrailRgb(trailProfile, 0.35 + (i % 4) * 0.2, i);
       this.spawnParticle(
         this.playerX + Math.cos(a) * 1.8,
         this.playerY + Math.sin(a) * 1.8,
-        Math.cos(a) * 7.5,
-        Math.sin(a) * 7.5,
-        0.42,
-        42,
-        sword.coreRgb[0],
-        sword.coreRgb[1],
-        sword.coreRgb[2]
+        Math.cos(a) * 6.8 - Math.sin(a) * 2.4,
+        Math.sin(a) * 6.8 + Math.cos(a) * 2.4,
+        0.46,
+        ch,
+        cr,
+        cg,
+        cb,
+        this.playerZ + 0.68,
+        -trailProfile.verticalDrift * 0.9,
+        0,
+        2.8,
+        true
       );
     }
     this.emitHud();
@@ -4834,6 +5243,7 @@ export class SamuraiGameEngine {
         oxygenRatio: this.playerOxygen / this.playerMaxOxygen,
         secretCaveUnlocked: this.secretCaveUnlocked,
         sakuraProximity,
+        valleyDeath: this.valleyDeath,
         viewTransitionFlash: this.viewTransitionFlash,
       };
 
@@ -4925,7 +5335,7 @@ export class SamuraiGameEngine {
           cycloneFlash: this.cycloneFlash,
           plungeFlash: this.plungeFlash,
           verticalLiftOffset: this.isHeightfieldRealm() ? plungeLift : Math.max(plungeLift, zLift) + climbLift,
-          playerElevationZ: this.playerZ,
+          playerElevationZ: this.valleyDeath ? this.valleyDeath.currentZ : this.playerZ,
           canyonRainFill: this.isValleyRealm() ? this.canyonRainFill : 0,
           waterRipples: this.waterRipples,
           cactusSpikeFlash: this.cactusSpikeFlash,
@@ -4934,6 +5344,7 @@ export class SamuraiGameEngine {
           oxygenRatio: this.playerOxygen / this.playerMaxOxygen,
           secretCaveUnlocked: this.secretCaveUnlocked,
           unlockedRealms: this.campaign.unlockedRealms,
+          valleyDeath: this.valleyDeath,
         },
         this.visibleLightsScratch,
         this.phase === 'title' ? [] : this.enemies,
@@ -5168,6 +5579,16 @@ export class SamuraiGameEngine {
       birdFollowingActive: this.birdFollowingActive,
       secretCaveUnlocked: this.secretCaveUnlocked,
       secretRealmUnlocked: this.campaign.unlockedRealms.includes('emerald-sanctuary'),
+      soundscape: this.settings.soundscape,
+      soundscapeLabel: (() => {
+        if (this.settings.soundscape === 'off') return 'Nature Only';
+        const resolved = resolveJapaneseSoundscape(
+          this.settings.soundscape,
+          this.world.realmId,
+          biome
+        );
+        return resolved ? JAPANESE_SOUNDSCAPES[resolved].label : 'Nature Only';
+      })(),
     };
   }
 
