@@ -85,6 +85,7 @@ export interface IsometricViewParams {
   oxygenRatio?: number;
   sakuraProximity?: number;
   secretCaveUnlocked?: boolean;
+  portalsOpen?: boolean;
   valleyDeath?: ValleyDeathAnimState | null;
   viewTransitionFlash: number;
 }
@@ -547,6 +548,14 @@ export class IsometricHybridRenderer {
         let sideR = basePalette.sideRgb[0];
         let sideG = basePalette.sideRgb[1];
         let sideB = basePalette.sideRgb[2];
+        if (tile === TileType.Portal && view.portalsOpen === false) {
+          topR = 64;
+          topG = 60;
+          topB = 72;
+          sideR = 38;
+          sideG = 34;
+          sideB = 44;
+        }
 
         const isMonTile =
           tile === TileType.MonumentWall ||
@@ -1463,12 +1472,14 @@ export class IsometricHybridRenderer {
           ? (x: number, y: number) => world.getTerrainElevation(x, y)
           : undefined;
 
-    // Draw crisp glowing ground beacons for visible Portals, Relic Altars & Shrines
-    for (const p of world.portals) {
-      if (Math.hypot(p.x - view.camX, p.y - view.camY) > 17) continue;
-      const gZ = getTileElevationInfo(TileType.Portal, p.x, p.y, getTile, getBaseElev).groundZ;
-      const pt = proj(p.x + 0.5, p.y + 0.5, gZ + 0.35);
-      this.drawPortalBeacon(ctx, pt.x, pt.y, p.colorRgb, REALMS[p.targetRealm].name, view.elapsedSec);
+    // Draw crisp glowing ground beacons for active Portals & Relic Altars
+    if (view.portalsOpen !== false) {
+      for (const p of world.portals) {
+        if (Math.hypot(p.x - view.camX, p.y - view.camY) > 17) continue;
+        const gZ = getTileElevationInfo(TileType.Portal, p.x, p.y, getTile, getBaseElev).groundZ;
+        const pt = proj(p.x + 0.5, p.y + 0.5, gZ + 0.35);
+        this.drawPortalBeacon(ctx, pt.x, pt.y, p.colorRgb, REALMS[p.targetRealm].name, view.elapsedSec);
+      }
     }
     for (const r of world.relicAltars) {
       if (r.claimed || Math.hypot(r.x - view.camX, r.y - view.camY) > 17) continue;

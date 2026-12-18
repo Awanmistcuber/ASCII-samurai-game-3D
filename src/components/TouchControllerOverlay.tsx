@@ -5,6 +5,8 @@ import { ElementType, HudSnapshot, STANCES } from '../engine/types';
 interface TouchControllerOverlayProps {
   hud: HudSnapshot;
   isCompactLandscape: boolean;
+  artsDrawerOpen: boolean;
+  onToggleArtsDrawer: () => void;
   onMoveVector: (x: number, y: number) => void;
   onTurnRate: (rate: number) => void;
   onAttack: () => void;
@@ -27,6 +29,8 @@ const DEADZONE = 0.12;
 export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
   hud,
   isCompactLandscape,
+  artsDrawerOpen,
+  onToggleArtsDrawer,
   onMoveVector,
   onTurnRate,
   onAttack,
@@ -208,6 +212,8 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
   const orbSize = isCompactLandscape ? 46 : 54;
   const miniArtSize = isCompactLandscape ? 40 : 44;
 
+  const hasMultipleSwords = hud.unlockedSwords.length > 1;
+
   return (
     <div
       data-testid="touch-controller-overlay"
@@ -329,78 +335,96 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
           </button>
         )}
 
+        {/* Compact Stance/Sword/Ward Strip + ARTS Drawer Toggle */}
         <div className="flex items-center gap-1 pointer-events-auto touch-none">
-          {STANCE_ORDER.map((id) => {
-            const cfg = STANCES[id];
-            const active = hud.stance === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-label={`Switch to ${cfg.japaneseName} ${cfg.name} stance`}
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  onSelectStance(id);
-                }}
-                className="min-h-[36px] sm:min-h-[40px] px-2 sm:px-2.5 border font-terminal text-[10px] sm:text-[11px] font-bold active:scale-95 transition-transform whitespace-nowrap"
-                style={{
-                  backgroundColor: active ? 'rgba(30, 25, 34, 0.94)' : 'rgba(13, 11, 15, 0.72)',
-                  borderColor: active ? cfg.colorHex : '#3a312c',
-                  color: active ? cfg.colorHex : '#b8aa96',
-                }}
-              >
-                {cfg.japaneseName}
-              </button>
-            );
-          })}
+          {artsDrawerOpen && (
+            <>
+              {STANCE_ORDER.map((id) => {
+                const cfg = STANCES[id];
+                const active = hud.stance === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-label={`Switch to ${cfg.japaneseName} ${cfg.name} stance`}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      onSelectStance(id);
+                    }}
+                    className="min-h-[36px] sm:min-h-[40px] px-2 sm:px-2.5 border font-terminal text-[10px] sm:text-[11px] font-bold active:scale-95 transition-transform whitespace-nowrap"
+                    style={{
+                      backgroundColor: active ? 'rgba(30, 25, 34, 0.94)' : 'rgba(13, 11, 15, 0.72)',
+                      borderColor: active ? cfg.colorHex : '#3a312c',
+                      color: active ? cfg.colorHex : '#b8aa96',
+                    }}
+                  >
+                    {cfg.japaneseName}
+                  </button>
+                );
+              })}
+
+              {hasMultipleSwords && (
+                <button
+                  type="button"
+                  aria-label="Cycle Forged Katana Blade"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    onCycleSword();
+                  }}
+                  className="min-h-[36px] sm:min-h-[40px] px-2 border font-terminal text-[10px] font-semibold active:scale-95 transition-transform whitespace-nowrap"
+                  style={{
+                    backgroundColor: 'rgba(15, 13, 18, 0.80)',
+                    borderColor: activeSword.colorHex,
+                    color: activeSword.colorHex,
+                  }}
+                >
+                  {activeSword.name.split(' ')[0]}
+                </button>
+              )}
+
+              {hud.shieldUnlocked && (
+                <button
+                  type="button"
+                  aria-label="Toggle Ward Shield"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    onToggleShield();
+                  }}
+                  className="min-h-[36px] sm:min-h-[40px] px-2 border font-terminal text-[10px] font-semibold active:scale-95 transition-transform whitespace-nowrap"
+                  style={{
+                    backgroundColor: hud.shieldActive ? 'rgba(38, 30, 18, 0.92)' : 'rgba(13, 11, 15, 0.75)',
+                    borderColor: hud.shieldActive ? '#e5c896' : '#52463c',
+                    color: hud.shieldActive ? '#f5d27a' : '#9c8e7b',
+                  }}
+                >
+                  WARD
+                </button>
+              )}
+            </>
+          )}
 
           <button
             type="button"
-            aria-label="Cycle Forged Katana Blade"
+            data-testid="touch-arts-drawer-toggle"
+            aria-expanded={artsDrawerOpen}
+            aria-label={artsDrawerOpen ? 'Hide Extra Samurai Arts' : 'Show Extra Samurai Arts'}
             onPointerDown={(e) => {
               e.stopPropagation();
               e.preventDefault();
-              onCycleSword();
+              onToggleArtsDrawer();
             }}
-            className="min-h-[36px] sm:min-h-[40px] px-2 border font-terminal text-[10px] font-semibold active:scale-95 transition-transform whitespace-nowrap"
+            className="min-h-[36px] sm:min-h-[40px] px-2.5 border font-terminal text-[10px] font-bold active:scale-95 transition-transform whitespace-nowrap flex items-center gap-1"
             style={{
-              backgroundColor: 'rgba(15, 13, 18, 0.80)',
-              borderColor: activeSword.colorHex,
-              color: activeSword.colorHex,
+              backgroundColor: artsDrawerOpen ? 'rgba(34, 28, 38, 0.92)' : 'rgba(13, 11, 15, 0.78)',
+              borderColor: artsDrawerOpen ? activeCfg.colorHex : burstReady ? '#e5c896' : '#4a3d34',
+              color: artsDrawerOpen ? activeCfg.colorHex : '#f3e7d3',
             }}
           >
-            {activeSword.name.split(' ')[0]}
-          </button>
-
-          <button
-            type="button"
-            aria-label={hud.shieldUnlocked ? 'Toggle Ward Shield' : 'Ward Shield Locked'}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              onToggleShield();
-            }}
-            className="min-h-[36px] sm:min-h-[40px] px-2 border font-terminal text-[10px] font-semibold active:scale-95 transition-transform whitespace-nowrap"
-            style={{
-              backgroundColor:
-                hud.shieldUnlocked && hud.shieldActive
-                  ? 'rgba(38, 30, 18, 0.92)'
-                  : 'rgba(13, 11, 15, 0.75)',
-              borderColor:
-                hud.shieldUnlocked && hud.shieldActive
-                  ? '#e5c896'
-                  : hud.shieldUnlocked
-                    ? '#52463c'
-                    : '#2d2623',
-              color: !hud.shieldUnlocked
-                ? '#786d60'
-                : hud.shieldActive
-                  ? '#f5d27a'
-                  : '#9c8e7b',
-            }}
-          >
-            WARD
+            <span>{activeCfg.japaneseName}</span>
+            <span>{artsDrawerOpen ? 'ARTS ▼' : 'ARTS ▲'}</span>
           </button>
         </div>
       </div>
@@ -460,162 +484,170 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
             </div>
           )}
 
-          {/* 360 Cyclone Slash */}
-          <button
-            type="button"
-            aria-label="360 Cyclone Slash"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              onCyclone();
-            }}
-            className="pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center font-terminal text-[9px] font-bold leading-none active:scale-95 transition-transform tabular-nums"
-            style={{
-              width: `${miniArtSize}px`,
-              height: `${miniArtSize}px`,
-              backgroundColor: 'rgba(13, 15, 19, 0.76)',
-              borderColor: hud.cycloneCooldown > 0 ? '#2f2926' : '#3b8c80',
-              color: hud.cycloneCooldown > 0 ? '#8c7e6d' : '#5eead4',
-            }}
-          >
-            <span>{hud.cycloneCooldown > 0 ? `${hud.cycloneCooldown.toFixed(0)}s` : '360°'}</span>
-          </button>
+          {/* Extra Fighting Arts Drawer Buttons (360 Cyclone, Wave, Plunge) */}
+          {artsDrawerOpen && (
+            <>
+              <button
+                type="button"
+                aria-label="360 Cyclone Slash"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  onCyclone();
+                }}
+                className="pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center font-terminal text-[9px] font-bold leading-none active:scale-95 transition-transform tabular-nums"
+                style={{
+                  width: `${miniArtSize}px`,
+                  height: `${miniArtSize}px`,
+                  backgroundColor: 'rgba(13, 15, 19, 0.76)',
+                  borderColor: hud.cycloneCooldown > 0 ? '#2f2926' : '#3b8c80',
+                  color: hud.cycloneCooldown > 0 ? '#8c7e6d' : '#5eead4',
+                }}
+              >
+                <span>{hud.cycloneCooldown > 0 ? `${hud.cycloneCooldown.toFixed(0)}s` : '360°'}</span>
+              </button>
 
-          {/* Blade Wave */}
-          <button
-            type="button"
-            aria-label="Iaijutsu Blade Wave"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              onBladeWave();
-            }}
-            className="pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center font-terminal text-[9px] font-bold leading-none active:scale-95 transition-transform tabular-nums"
-            style={{
-              width: `${miniArtSize}px`,
-              height: `${miniArtSize}px`,
-              backgroundColor: 'rgba(18, 13, 13, 0.76)',
-              borderColor: hud.bladeWaveCooldown > 0 ? '#2f2926' : '#9c4e2c',
-              color: hud.bladeWaveCooldown > 0 ? '#8c7e6d' : '#fb923c',
-            }}
-          >
-            <span>{hud.bladeWaveCooldown > 0 ? `${hud.bladeWaveCooldown.toFixed(0)}s` : 'WAVE'}</span>
-          </button>
+              <button
+                type="button"
+                aria-label="Iaijutsu Blade Wave"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  onBladeWave();
+                }}
+                className="pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center font-terminal text-[9px] font-bold leading-none active:scale-95 transition-transform tabular-nums"
+                style={{
+                  width: `${miniArtSize}px`,
+                  height: `${miniArtSize}px`,
+                  backgroundColor: 'rgba(18, 13, 13, 0.76)',
+                  borderColor: hud.bladeWaveCooldown > 0 ? '#2f2926' : '#9c4e2c',
+                  color: hud.bladeWaveCooldown > 0 ? '#8c7e6d' : '#fb923c',
+                }}
+              >
+                <span>{hud.bladeWaveCooldown > 0 ? `${hud.bladeWaveCooldown.toFixed(0)}s` : 'WAVE'}</span>
+              </button>
 
-          {/* Sky Plunge */}
-          <button
-            type="button"
-            aria-label="Sky Plunge Slam"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              onPlunge();
-            }}
-            className="pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center font-terminal text-[9px] font-bold leading-none active:scale-95 transition-transform tabular-nums"
-            style={{
-              width: `${miniArtSize}px`,
-              height: `${miniArtSize}px`,
-              backgroundColor: 'rgba(16, 12, 22, 0.76)',
-              borderColor: hud.plungeCooldown > 0 ? '#2f2926' : '#7a4d9e',
-              color: hud.plungeCooldown > 0 ? '#8c7e6d' : '#d8b4fe',
-            }}
-          >
-            <span>{hud.plungeCooldown > 0 ? `${hud.plungeCooldown.toFixed(0)}s` : 'SLAM'}</span>
-          </button>
+              <button
+                type="button"
+                aria-label="Sky Plunge Slam"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  onPlunge();
+                }}
+                className="pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center font-terminal text-[9px] font-bold leading-none active:scale-95 transition-transform tabular-nums"
+                style={{
+                  width: `${miniArtSize}px`,
+                  height: `${miniArtSize}px`,
+                  backgroundColor: 'rgba(16, 12, 22, 0.76)',
+                  borderColor: hud.plungeCooldown > 0 ? '#2f2926' : '#7a4d9e',
+                  color: hud.plungeCooldown > 0 ? '#8c7e6d' : '#d8b4fe',
+                }}
+              >
+                <span>{hud.plungeCooldown > 0 ? `${hud.plungeCooldown.toFixed(0)}s` : 'SLAM'}</span>
+              </button>
+            </>
+          )}
         </div>
 
-        {/* Main Right Thumb Arc: Burst, Skill, Parry, Dash/Jump orbiting Primary Slash */}
+        {/* Main Right Thumb Arc: Primary Slash, Parry, Dash/Jump upfront + Burst & Skill inside ARTS drawer */}
         <div
           className="relative pointer-events-none"
           style={{
             width: isCompactLandscape ? '176px' : '206px',
-            height: isCompactLandscape ? '132px' : '156px',
+            height: artsDrawerOpen
+              ? isCompactLandscape ? '132px' : '156px'
+              : isCompactLandscape ? '96px' : '114px',
           }}
         >
-          {/* BURST [Q] — directly above Primary Slash */}
-          <button
-            type="button"
-            data-testid="touch-btn-burst"
-            aria-label={`Elemental Burst ${activeCfg.burstName}`}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              onBurst();
-            }}
-            className="absolute top-0 right-1.5 pointer-events-auto touch-none rounded-full flex flex-col items-center justify-center active:scale-95 transition-transform"
-            style={{
-              width: `${orbSize}px`,
-              height: `${orbSize}px`,
-              backgroundColor: burstReady ? 'rgba(34, 24, 38, 0.90)' : 'rgba(13, 11, 15, 0.72)',
-              boxShadow: burstReady ? `0 0 14px ${activeCfg.colorHex}55` : undefined,
-            }}
-          >
-            <svg
-              viewBox="0 0 50 50"
-              className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
-              aria-hidden="true"
+          {/* BURST [Q] — inside ARTS drawer */}
+          {artsDrawerOpen && (
+            <button
+              type="button"
+              data-testid="touch-btn-burst"
+              aria-label={`Elemental Burst ${activeCfg.burstName}`}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onBurst();
+              }}
+              className="absolute top-0 right-1.5 pointer-events-auto touch-none rounded-full flex flex-col items-center justify-center active:scale-95 transition-transform"
+              style={{
+                width: `${orbSize}px`,
+                height: `${orbSize}px`,
+                backgroundColor: burstReady ? 'rgba(34, 24, 38, 0.90)' : 'rgba(13, 11, 15, 0.72)',
+                boxShadow: burstReady ? `0 0 14px ${activeCfg.colorHex}55` : undefined,
+              }}
             >
-              <circle
-                cx="25"
-                cy="25"
-                r="22"
-                fill="none"
-                stroke="#3a312c"
-                strokeWidth="2.5"
-              />
-              <circle
-                cx="25"
-                cy="25"
-                r="22"
-                fill="none"
-                stroke={burstReady ? activeCfg.colorHex : '#9c8c78'}
-                strokeWidth="2.8"
-                strokeDasharray={ringCircumference}
-                strokeDashoffset={ringCircumference * (1 - burstRatio)}
-                strokeLinecap="round"
-              />
-            </svg>
-            <span
-              className="font-terminal text-[9.5px] font-bold leading-none"
-              style={{ color: burstReady ? activeCfg.colorHex : '#b7aa96' }}
-            >
-              BURST
-            </span>
-            <span className="font-terminal text-[8.5px] tabular-nums text-[#d6cab7] mt-0.5 leading-none">
-              {burstReady ? 'MAX' : `${hud.energy}`}
-            </span>
-          </button>
+              <svg
+                viewBox="0 0 50 50"
+                className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
+                aria-hidden="true"
+              >
+                <circle
+                  cx="25"
+                  cy="25"
+                  r="22"
+                  fill="none"
+                  stroke="#3a312c"
+                  strokeWidth="2.5"
+                />
+                <circle
+                  cx="25"
+                  cy="25"
+                  r="22"
+                  fill="none"
+                  stroke={burstReady ? activeCfg.colorHex : '#9c8c78'}
+                  strokeWidth="2.8"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringCircumference * (1 - burstRatio)}
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span
+                className="font-terminal text-[9.5px] font-bold leading-none"
+                style={{ color: burstReady ? activeCfg.colorHex : '#b7aa96' }}
+              >
+                BURST
+              </span>
+              <span className="font-terminal text-[8.5px] tabular-nums text-[#d6cab7] mt-0.5 leading-none">
+                {burstReady ? 'MAX' : `${hud.energy}`}
+              </span>
+            </button>
+          )}
 
-          {/* SKILL [E] — upper-left of Primary Slash */}
-          <button
-            type="button"
-            data-testid="touch-btn-skill"
-            aria-label={`Stance Skill ${activeCfg.skillName}`}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              onSkill();
-            }}
-            className="absolute pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center active:scale-95 transition-transform tabular-nums"
-            style={{
-              width: `${orbSize}px`,
-              height: `${orbSize}px`,
-              top: isCompactLandscape ? '18px' : '22px',
-              right: isCompactLandscape ? '66px' : '78px',
-              backgroundColor: 'rgba(14, 13, 18, 0.80)',
-              borderColor: hud.skillCooldown > 0 ? '#3a312c' : activeCfg.colorHex,
-            }}
-          >
-            <span
-              className="font-terminal text-[9.5px] font-bold leading-none"
-              style={{ color: hud.skillCooldown > 0 ? '#8c7e6d' : activeCfg.colorHex }}
+          {/* SKILL [E] — inside ARTS drawer */}
+          {artsDrawerOpen && (
+            <button
+              type="button"
+              data-testid="touch-btn-skill"
+              aria-label={`Stance Skill ${activeCfg.skillName}`}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onSkill();
+              }}
+              className="absolute pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center active:scale-95 transition-transform tabular-nums"
+              style={{
+                width: `${orbSize}px`,
+                height: `${orbSize}px`,
+                top: isCompactLandscape ? '18px' : '22px',
+                right: isCompactLandscape ? '66px' : '78px',
+                backgroundColor: 'rgba(14, 13, 18, 0.80)',
+                borderColor: hud.skillCooldown > 0 ? '#3a312c' : activeCfg.colorHex,
+              }}
             >
-              SKILL
-            </span>
-            <span className="font-terminal text-[8.5px] text-[#d6cab7] mt-0.5 leading-none">
-              {hud.skillCooldown > 0 ? `${hud.skillCooldown.toFixed(1)}s` : activeCfg.japaneseName}
-            </span>
-          </button>
+              <span
+                className="font-terminal text-[9.5px] font-bold leading-none"
+                style={{ color: hud.skillCooldown > 0 ? '#8c7e6d' : activeCfg.colorHex }}
+              >
+                SKILL
+              </span>
+              <span className="font-terminal text-[8.5px] text-[#d6cab7] mt-0.5 leading-none">
+                {hud.skillCooldown > 0 ? `${hud.skillCooldown.toFixed(1)}s` : activeCfg.japaneseName}
+              </span>
+            </button>
+          )}
 
           {/* PARRY [R] — left of Primary Slash */}
           <button

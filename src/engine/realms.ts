@@ -137,7 +137,7 @@ export const REALMS: Record<RealmId, RealmDefinition> = {
     portalColorRgb: [94, 234, 212],
     enemyRoster: ['ashigaru', 'ronin', 'kappa', 'kitsune'],
     difficultyTier: 1,
-    requiredShrines: 2,
+    requiredShrines: 5,
     requiredKills: 4,
     realmQuestId: 'quest-flame-sword',
   },
@@ -809,6 +809,10 @@ export function evaluateRealmCompletion(
   }
 
   return { newlyCompleted, unlockedNextRealm };
+}
+
+export function areAllMainRealmsCompleted(campaign: CampaignState): boolean {
+  return REALM_ORDER.every((id) => campaign.completedRealms.includes(id));
 }
 
 export function unlockQuestReward(

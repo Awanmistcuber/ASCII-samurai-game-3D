@@ -1,11 +1,13 @@
 import React, { useEffect, useRef } from 'react';
 import { MINIMAP_GRID_SIZE, MinimapSnapshot } from '../engine/navigation';
+import { TargetMarkerSnapshot } from '../engine/progression';
 import { TileType } from '../engine/types';
 
 interface MinimapProps {
   minimap: MinimapSnapshot | null;
   playerX: number;
   playerY: number;
+  nearestTarget?: TargetMarkerSnapshot | null;
   onToggleMap: () => void;
 }
 
@@ -96,6 +98,7 @@ export const Minimap: React.FC<MinimapProps> = ({
   minimap,
   playerX,
   playerY,
+  nearestTarget = null,
   onToggleMap,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -278,7 +281,29 @@ export const Minimap: React.FC<MinimapProps> = ({
       }
     }
 
-    // 6. Player directional arrowhead at exact center
+    // 6. Highlighted Nearest Objective Beacon (placed at position or clamped smoothly along minimap border)
+    if (nearestTarget) {
+      const dxPx = (nearestTarget.worldX - playerX) * CELL_PX;
+      const dyPx = (nearestTarget.worldY - playerY) * CELL_PX;
+      const halfLimit = CANVAS_PX * 0.5 - 7;
+      const maxAxis = Math.max(Math.abs(dxPx), Math.abs(dyPx), 0.001);
+      const scale = maxAxis > halfLimit ? halfLimit / maxAxis : 1;
+      const tx = cx + dxPx * scale;
+      const ty = cy + dyPx * scale;
+      ctx.save();
+      ctx.translate(tx, ty);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = '#0d0b0f';
+      ctx.fillRect(-5.2, -5.2, 10.4, 10.4);
+      ctx.fillStyle = '#facc15';
+      ctx.strokeStyle = '#fffbeb';
+      ctx.lineWidth = 1.4;
+      ctx.fillRect(-3.6, -3.6, 7.2, 7.2);
+      ctx.strokeRect(-3.6, -3.6, 7.2, 7.2);
+      ctx.restore();
+    }
+
+    // 7. Player directional arrowhead at exact center
     ctx.save();
     ctx.translate(cx, cy);
     ctx.rotate(minimap.playerAngle);
@@ -294,7 +319,7 @@ export const Minimap: React.FC<MinimapProps> = ({
     ctx.fill();
     ctx.stroke();
     ctx.restore();
-  }, [minimap]);
+  }, [minimap, nearestTarget, playerX, playerY]);
 
   return (
     <button

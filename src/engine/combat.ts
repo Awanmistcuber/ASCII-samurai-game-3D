@@ -251,26 +251,26 @@ export const ENEMY_SPECS: Record<EnemyArchetype, EnemyArchetypeSpec> = {
     name: 'Ashigaru Spearman',
     policy: 'chaser',
     hp: 52,
-    speed: 4.3,
+    speed: 4.1,
     damage: 12,
-    attackRange: 1.8,
+    attackRange: 1.85,
     aggroRange: 13,
     xp: 26,
     score: 120,
-    windupSec: 0.42,
+    windupSec: 0.50,
   },
   ronin: {
     name: 'Cursed Ronin',
     policy: 'charger',
     hp: 82,
-    speed: 4.8,
+    speed: 4.7,
     damage: 19,
     attackRange: 5.5,
     aggroRange: 15,
     xp: 44,
     score: 220,
-    windupSec: 0.56,
-    dashSpeed: 19.0,
+    windupSec: 0.62,
+    dashSpeed: 18.5,
   },
   onmyoji: {
     name: 'Dark Onmyoji',
@@ -330,13 +330,13 @@ export const ENEMY_SPECS: Record<EnemyArchetype, EnemyArchetypeSpec> = {
     name: 'Kamo Kappa',
     policy: 'chaser',
     hp: 64,
-    speed: 5.0,
+    speed: 4.85,
     damage: 15,
     attackRange: 2.0,
     aggroRange: 14,
     xp: 36,
     score: 180,
-    windupSec: 0.38,
+    windupSec: 0.48,
   },
   yurei: {
     name: 'Vengeful Yurei',
@@ -381,13 +381,13 @@ export const ENEMY_SPECS: Record<EnemyArchetype, EnemyArchetypeSpec> = {
     name: 'Karakasa-Obake',
     policy: 'chaser',
     hp: 58,
-    speed: 5.2,
+    speed: 5.0,
     damage: 14,
     attackRange: 2.1,
     aggroRange: 15,
     xp: 38,
     score: 190,
-    windupSec: 0.36,
+    windupSec: 0.46,
   },
   gashadokuro: {
     name: 'Gashadokuro Titan',
@@ -565,8 +565,46 @@ export interface EnemyStepEvents {
   windupStarted: boolean;
 }
 
+export interface EnemyNeighbor {
+  id: number;
+  x: number;
+  y: number;
+  state: EnemyEntity['state'];
+}
+
 /**
- * Pure AI policy step supporting all 18 Japanese folklore & Indian sacred archetypes
+ * Soft separation vector keeping active enemies from stacking onto the same tile during skirmishes.
+ */
+export function computeEnemyCrowdSeparation(
+  enemy: Pick<EnemyEntity, 'id' | 'x' | 'y'>,
+  neighbors?: readonly EnemyNeighbor[],
+  minDist = 1.65
+): { sx: number; sy: number } {
+  if (!neighbors || neighbors.length <= 1) return { sx: 0, sy: 0 };
+  let sx = 0;
+  let sy = 0;
+  for (let i = 0; i < neighbors.length; i++) {
+    const other = neighbors[i];
+    if (other.id === enemy.id || other.state === 'dying') continue;
+    const dx = enemy.x - other.x;
+    const dy = enemy.y - other.y;
+    const d = Math.hypot(dx, dy);
+    if (d >= minDist) continue;
+    const strength = (minDist - d) / minDist;
+    if (d < 0.01) {
+      const ang = (enemy.id * 2.39996) % (Math.PI * 2);
+      sx += Math.cos(ang) * strength;
+      sy += Math.sin(ang) * strength;
+    } else {
+      sx += (dx / d) * strength;
+      sy += (dy / d) * strength;
+    }
+  }
+  return { sx, sy };
+}
+
+/**
+ * Pure AI policy step supporting all 20 Japanese folklore, Indian sacred & Alpine archetypes
  * across 4 distinct behavior policies: Chaser, Dash-Charger/Pouncer, Ranged Kiter, and Heavy AoE Brute.
  */
 export function stepEnemyBehavior(
@@ -577,7 +615,8 @@ export function stepEnemyBehavior(
   activeTokenCount: number,
   maxTokens: number,
   isWalkable: (wx: number, wy: number) => boolean,
-  isWallBlocked?: (tileX: number, tileY: number) => boolean
+  isWallBlocked?: (tileX: number, tileY: number) => boolean,
+  neighbors?: readonly EnemyNeighbor[]
 ): EnemyStepEvents {
   const spec = ENEMY_SPECS[enemy.archetype];
   const policy = spec.policy;
@@ -649,8 +688,8 @@ export function stepEnemyBehavior(
           events.fireProjectile = true;
         }
         enemy.state = 'recover';
-        enemy.stateTimer = 0.55;
-        enemy.attackCooldown = 2.05;
+        enemy.stateTimer = 0.64;
+        enemy.attackCooldown = 2.15;
         enemy.hasAttackToken = false;
       } else if (policy === 'heavy') {
         const slamR = spec.slamRadius ?? 3.3;
@@ -665,8 +704,8 @@ export function stepEnemyBehavior(
           enemy.stateTimer = 0.28;
         } else {
           enemy.state = 'recover';
-          enemy.stateTimer = 0.78;
-          enemy.attackCooldown = 2.3;
+          enemy.stateTimer = 0.86;
+          enemy.attackCooldown = 2.35;
           enemy.hasAttackToken = false;
         }
       } else {
@@ -674,8 +713,8 @@ export function stepEnemyBehavior(
           events.meleeHitDamage = enemy.attackDamage;
         }
         enemy.state = 'recover';
-        enemy.stateTimer = 0.4;
-        enemy.attackCooldown = 1.25;
+        enemy.stateTimer = 0.54;
+        enemy.attackCooldown = 1.45;
         enemy.hasAttackToken = false;
       }
     }
@@ -709,8 +748,8 @@ export function stepEnemyBehavior(
     if (Math.hypot(playerX - enemy.x, playerY - enemy.y) <= 1.6 && postDashSight) {
       events.meleeHitDamage = enemy.attackDamage;
       enemy.state = 'recover';
-      enemy.stateTimer = 0.55;
-      enemy.attackCooldown = 2.1;
+      enemy.stateTimer = 0.68;
+      enemy.attackCooldown = 2.2;
       enemy.hasAttackToken = false;
       return events;
     }
@@ -718,8 +757,8 @@ export function stepEnemyBehavior(
     const movedDist = Math.hypot(enemy.x - prevX, enemy.y - prevY);
     if (enemy.stateTimer <= 0 || movedDist < 0.005) {
       enemy.state = 'recover';
-      enemy.stateTimer = 0.55;
-      enemy.attackCooldown = 1.95;
+      enemy.stateTimer = 0.68;
+      enemy.attackCooldown = 2.05;
       enemy.hasAttackToken = false;
     }
     return events;
@@ -797,21 +836,31 @@ export function stepEnemyBehavior(
     moveY = dirY + dirX * flank;
   } else if (policy === 'heavy') {
     enemy.state = 'pursue';
-    if (dist > 1.8) {
-      moveX = dirX;
-      moveY = dirY;
+    if (dist > 1.95) {
+      const slot = ((enemy.id % 3) - 1) * 0.22;
+      moveX = dirX - dirY * slot;
+      moveY = dirY + dirX * slot;
     }
   } else {
     enemy.state = 'pursue';
-    if (dist > 1.3) {
-      // Karakasa & Kappa weave slightly as they rush in
+    if (dist > 1.35) {
+      // Karakasa & Kappa weave slightly; melee foes spread around flanking angles when approaching together
+      const slotBias = dist < 6.0 ? (((enemy.id % 5) - 2) * 0.14) : 0;
       const weave =
         enemy.archetype === 'karakasa' || enemy.archetype === 'kappa'
           ? Math.sin(enemy.walkCycle * 1.4 + enemy.id) * 0.42
           : 0;
-      moveX = dirX - dirY * weave;
-      moveY = dirY + dirX * weave;
+      const lateral = weave + slotBias;
+      moveX = dirX - dirY * lateral;
+      moveY = dirY + dirX * lateral;
     }
+  }
+
+  // Crowd separation keeps pursuing enemies spaced out around the player instead of overlapping
+  if (neighbors && neighbors.length > 1) {
+    const sep = computeEnemyCrowdSeparation(enemy, neighbors, 1.65);
+    moveX += sep.sx * 1.35;
+    moveY += sep.sy * 1.35;
   }
 
   const mLen = Math.hypot(moveX, moveY);

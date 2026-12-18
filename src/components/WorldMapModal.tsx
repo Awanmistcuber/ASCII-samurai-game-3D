@@ -16,6 +16,7 @@ interface WorldMapModalProps {
   playerAngle: number;
   biomeName: string;
   exploredCount: number;
+  portalsOpen?: boolean;
   onClose: () => void;
 }
 
@@ -71,6 +72,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   playerAngle,
   biomeName,
   exploredCount,
+  portalsOpen = true,
   onClose,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -291,21 +293,23 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       ctx.fillText(numLabel, labelX + 4.5, labelY - 2);
     });
 
-    // 7.5 Realm Portals (swirling violet/cyan vortex rings) & Unclaimed Hidden Relic Altars
-    for (const portal of atlasData.portals) {
-      const mx = toCanvasX(portal.x + 0.5);
-      const my = toCanvasY(portal.y + 0.5);
-      ctx.fillStyle = '#0d0b0f';
-      ctx.beginPath();
-      ctx.arc(mx, my, 8.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = `rgb(${portal.colorRgb[0]}, ${portal.colorRgb[1]}, ${portal.colorRgb[2]})`;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(mx, my, 6.0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+    // 7.5 Realm Portals (only rendered brightly once first quest opens portals) & Unclaimed Hidden Relic Altars
+    if (portalsOpen) {
+      for (const portal of atlasData.portals) {
+        const mx = toCanvasX(portal.x + 0.5);
+        const my = toCanvasY(portal.y + 0.5);
+        ctx.fillStyle = '#0d0b0f';
+        ctx.beginPath();
+        ctx.arc(mx, my, 8.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgb(${portal.colorRgb[0]}, ${portal.colorRgb[1]}, ${portal.colorRgb[2]})`;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(mx, my, 6.0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
     }
 
     for (const relic of atlasData.relicAltars) {
@@ -397,7 +401,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     ctx.fill();
     ctx.stroke();
     ctx.restore();
-  }, [atlasData, shrines, playerX, playerY, playerAngle, targetShrine, targetMonument]);
+  }, [atlasData, shrines, playerX, playerY, playerAngle, targetShrine, targetMonument, portalsOpen]);
 
   return (
     <div
@@ -532,10 +536,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     <span className="inline-block w-2.5 h-2.5 bg-[#e0532c] shrink-0" />
                     <span className="truncate">Ash Caldera</span>
                   </div>
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#7dd3fc] border border-[#ffffff] shrink-0" />
-                    <span className="truncate">Realm Portal</span>
-                  </div>
+                  {portalsOpen && (
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#7dd3fc] border border-[#ffffff] shrink-0" />
+                      <span className="truncate">Realm Portal</span>
+                    </div>
+                  )}
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="inline-block w-2.5 h-2.5 rotate-45 bg-[#facc15] border border-[#fffbeb] shrink-0" />
                     <span className="truncate">Hidden Relic</span>

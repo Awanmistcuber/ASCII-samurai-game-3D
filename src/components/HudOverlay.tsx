@@ -8,6 +8,8 @@ interface HudOverlayProps {
   hud: HudSnapshot;
   touchControlsActive: boolean;
   isCompactLandscape: boolean;
+  artsDrawerOpen: boolean;
+  onToggleArtsDrawer: () => void;
   onSelectStance: (stance: ElementType) => void;
   onToggleMute: () => void;
   onToggleMap: () => void;
@@ -16,6 +18,8 @@ interface HudOverlayProps {
   onCycleSeason: () => void;
   onCycleSword: () => void;
   onToggleShield: () => void;
+  onTriggerSkill: () => void;
+  onTriggerBurst: () => void;
   onTriggerParry: () => void;
   onTriggerCyclone: () => void;
   onTriggerBladeWave: () => void;
@@ -33,6 +37,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   hud,
   touchControlsActive,
   isCompactLandscape,
+  artsDrawerOpen,
+  onToggleArtsDrawer,
   onSelectStance,
   onToggleMute,
   onToggleMap,
@@ -41,6 +47,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onCycleSeason,
   onCycleSword,
   onToggleShield,
+  onTriggerSkill,
+  onTriggerBurst,
   onTriggerParry,
   onTriggerCyclone,
   onTriggerBladeWave,
@@ -64,6 +72,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const lowOxygen = hud.submerged && oxygenPct <= 32;
   const showLungMeter = hud.submerged || hud.oxygen < hud.maxOxygen;
   const compactTop = isCompactLandscape || touchControlsActive;
+  const hasMultipleSwords = hud.unlockedSwords.length > 1;
 
   return (
     <div
@@ -307,8 +316,21 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             degrees={hud.compassDegrees}
             cardinal={hud.compassCardinal}
             shrineBearings={hud.shrineBearings}
+            nearestTarget={hud.nearestTarget}
             compact={compactTop}
           />
+
+          {/* Single plain objective line pointing toward nearest goal */}
+          {hud.objectiveText && (
+            <div
+              data-testid="objective-line"
+              className="px-2.5 py-0.5 border border-[#4a3d2b] font-terminal text-[10px] sm:text-[11px] font-medium text-[#f5e7cb] max-w-[49vw] sm:max-w-[480px] truncate hud-stroke"
+              style={{ backgroundColor: 'rgba(13, 11, 15, 0.88)' }}
+            >
+              <span className="text-[#facc15] mr-1.5">◆</span>
+              <span>{hud.objectiveText}</span>
+            </div>
+          )}
 
           {hud.reactionBanner && (
             <div
@@ -384,10 +406,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           )}
         </div>
 
-        {/* Top-Right: Utility Buttons & Realm/Weather Readout (stacks cleanly below icons on mobile/tablet so center CompassBar is always unobstructed) */}
-        <div className="flex flex-col items-end gap-1.5 xl:flex-row xl:items-start xl:gap-2.5">
+        {/* Top-Right: Utility Buttons stacked cleanly above Realm/Weather Readout so centered Compass & Objective never collide at 1366x768 */}
+        <div className="flex flex-col items-end gap-1.5">
           {/* Compact square utility controls (>= 40px tap targets on touch) */}
-          <div className="order-1 xl:order-2 flex flex-col items-end gap-1.5 pointer-events-auto">
+          <div className="flex flex-col items-end gap-1.5 pointer-events-auto">
             <div className="flex items-center gap-1 sm:gap-1.5">
               <button
                 type="button"
@@ -518,10 +540,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
           {/* Realm, Season/Weather & Progress Card */}
           <div
-            className={`order-2 xl:order-1 border border-[#3d332d] text-right pointer-events-auto ${
+            className={`border border-[#3d332d] text-right pointer-events-auto ${
               isCompactLandscape
                 ? 'px-2 py-1 max-w-[216px]'
-                : 'px-2.5 py-1.5 xl:px-3 xl:py-2 max-w-[228px] xl:max-w-[300px]'
+                : 'px-2.5 py-1.5 max-w-[248px]'
             }`}
             style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
           >
@@ -721,12 +743,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             minimap={hud.minimap}
             playerX={hud.playerX}
             playerY={hud.playerY}
+            nearestTarget={hud.nearestTarget}
             onToggleMap={onToggleMap}
           />
         </div>
       )}
 
-      {/* Bottom Perimeter: Desktop Stance Selector & Live Ability Cooldowns (hidden when dual-thumb touch controller is active) */}
+      {/* Bottom Perimeter: Desktop Core Action Strip + Expandable Samurai Arts Drawer (hidden when dual-thumb touch controller is active) */}
       {!touchControlsActive && (
         <div className="flex flex-col items-center gap-2 md:pl-[168px]">
           {hud.interactPrompt && (
@@ -744,199 +767,255 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </button>
           )}
 
-          <div className="flex flex-wrap items-center justify-center gap-1.5 pointer-events-auto">
-          {STANCE_ORDER.map((id) => {
-            const cfg = STANCES[id];
-            const active = hud.stance === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  onSelectStance(id);
-                }}
-                className="px-2.5 py-1.5 border text-left transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                style={{
-                  backgroundColor: active ? 'rgba(28, 24, 30, 0.94)' : 'rgba(13, 11, 15, 0.82)',
-                  borderColor: active ? cfg.colorHex : '#3a312c',
-                }}
-              >
-                <div className="flex items-center gap-1.5 text-xs font-terminal">
-                  <span className="text-[#9e907d]">[{cfg.key}]</span>
-                  <span
-                    className="font-semibold"
-                    style={{ color: active ? cfg.colorHex : '#dcd2c2' }}
-                  >
-                    {cfg.japaneseName}
+          {/* Expandable Arts Drawer (All Elemental Stances, Skills, Blade Wave, Plunge, Cyclone & Armory Toggles) */}
+          {artsDrawerOpen && (
+            <div
+              data-testid="hud-arts-drawer"
+              className="pointer-events-auto flex flex-col items-center gap-1.5 p-2 border border-[#4a3e34] shadow-xl max-w-[92vw]"
+              style={{ backgroundColor: 'rgba(13, 11, 15, 0.92)' }}
+            >
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {STANCE_ORDER.map((id) => {
+                  const cfg = STANCES[id];
+                  const active = hud.stance === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      tabIndex={-1}
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onSelectStance(id);
+                      }}
+                      className="px-2.5 py-1 border text-left transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                      style={{
+                        backgroundColor: active ? 'rgba(30, 25, 34, 0.96)' : 'rgba(18, 15, 20, 0.85)',
+                        borderColor: active ? cfg.colorHex : '#3a312c',
+                      }}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-terminal">
+                        <span className="text-[#9e907d]">[{cfg.key}]</span>
+                        <span
+                          className="font-semibold"
+                          style={{ color: active ? cfg.colorHex : '#dcd2c2' }}
+                        >
+                          {cfg.japaneseName}
+                        </span>
+                        <span className="text-[11px] text-[#9b8d7a]">· {cfg.name}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onTriggerSkill();
+                  }}
+                  title={`Stance Elemental Skill: ${activeCfg.skillName} [E]`}
+                  className="px-2.5 py-1 border text-xs font-terminal tabular-nums cursor-pointer whitespace-nowrap shrink-0"
+                  style={{
+                    backgroundColor: 'rgba(18, 15, 20, 0.88)',
+                    borderColor: hud.skillCooldown > 0 ? '#3a312c' : activeCfg.colorHex,
+                  }}
+                >
+                  <span className="text-[#9e907d]">[E]</span>{' '}
+                  <span className={hud.skillCooldown > 0 ? 'text-[#8c7e6d]' : 'text-[#f2e8d6]'}>
+                    {activeCfg.skillName}{' '}
+                    {hud.skillCooldown > 0 ? `${hud.skillCooldown.toFixed(1)}s` : 'Ready'}
                   </span>
-                  <span className="text-[11px] text-[#9b8d7a]">· {cfg.name}</span>
-                </div>
-              </button>
-            );
-          })}
+                </button>
 
-          {/* Active Skill & Burst readouts */}
-          <div
-            className="px-3 py-1.5 border border-[#3a312c] flex items-center gap-3 text-xs font-terminal tabular-nums"
-            style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
-          >
-            <span>
-              <span className="text-[#9e907d]">[E]</span>{' '}
-              <span className={hud.skillCooldown > 0 ? 'text-[#8c7e6d]' : 'text-[#f2e8d6]'}>
-                {activeCfg.skillName}{' '}
-                {hud.skillCooldown > 0 ? `${hud.skillCooldown.toFixed(1)}s` : 'Ready'}
-              </span>
-            </span>
-            <span className="text-[#4d423b]" aria-hidden="true">
-              |
-            </span>
-            <span>
-              <span className="text-[#9e907d]">[Q]</span>{' '}
-              <span style={{ color: burstReady ? activeCfg.colorHex : '#8c7e6d' }}>
-                {activeCfg.burstName} {burstReady ? 'Ready' : `${hud.energy}/${activeCfg.burstEnergyCost}`}
-              </span>
-            </span>
-          </div>
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onTriggerBurst();
+                  }}
+                  title={`Elemental Burst: ${activeCfg.burstName} [Q]`}
+                  className="px-2.5 py-1 border text-xs font-terminal tabular-nums cursor-pointer whitespace-nowrap shrink-0"
+                  style={{
+                    backgroundColor: burstReady ? 'rgba(34, 24, 38, 0.94)' : 'rgba(18, 15, 20, 0.88)',
+                    borderColor: burstReady ? activeCfg.colorHex : '#3a312c',
+                  }}
+                >
+                  <span className="text-[#9e907d]">[Q]</span>{' '}
+                  <span style={{ color: burstReady ? activeCfg.colorHex : '#8c7e6d' }}>
+                    {activeCfg.burstName} {burstReady ? 'Ready' : `${hud.energy}/${activeCfg.burstEnergyCost}`}
+                  </span>
+                </button>
+              </div>
 
-          {/* Active Blade Cycle [4 / Scroll] & Ward Shield Toggle [V] */}
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onCycleSword();
-            }}
-            title="Cycle Forged Swords [4 / Scroll] or Open Armory [I]"
-            className="px-3 py-1.5 border text-xs font-terminal cursor-pointer whitespace-nowrap shrink-0"
-            style={{
-              backgroundColor: 'rgba(15, 13, 18, 0.88)',
-              borderColor: activeSword.colorHex,
-            }}
-          >
-            <span className="text-[#9e907d]">[4]</span>{' '}
-            <span className="font-semibold" style={{ color: activeSword.colorHex }}>
-              {activeSword.name}
-            </span>
-          </button>
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onTriggerBladeWave();
+                  }}
+                  title="Iaijutsu Piercing Blade Wave [R]"
+                  className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
+                  style={{
+                    backgroundColor: 'rgba(16, 13, 18, 0.88)',
+                    borderColor: hud.bladeWaveCooldown > 0 ? '#2e2724' : '#7c4128',
+                  }}
+                >
+                  <span className="text-[#9e907d]">[R]</span>{' '}
+                  <span style={{ color: hud.bladeWaveCooldown > 0 ? '#8c7e6d' : '#fb923c' }}>
+                    {hud.bladeWaveCooldown > 0 ? `Wave ${hud.bladeWaveCooldown.toFixed(1)}s` : 'Blade Wave'}
+                  </span>
+                </button>
 
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onToggleShield();
-            }}
-            title="Toggle Samurai Ward Shield [V]"
-            className="px-3 py-1.5 border text-xs font-terminal cursor-pointer whitespace-nowrap shrink-0"
-            style={{
-              backgroundColor:
-                hud.shieldUnlocked && hud.shieldActive
-                  ? 'rgba(34, 28, 20, 0.92)'
-                  : 'rgba(13, 11, 15, 0.84)',
-              borderColor: hud.shieldUnlocked && hud.shieldActive ? '#e5c896' : '#3a312c',
-            }}
-          >
-            <span className="text-[#9e907d]">[V]</span>{' '}
-            <span
-              className="font-semibold"
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onTriggerPlunge();
+                  }}
+                  title="Sky Plunge Earth-Slam [B] (32 Stam)"
+                  className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
+                  style={{
+                    backgroundColor: 'rgba(16, 13, 18, 0.88)',
+                    borderColor: hud.plungeCooldown > 0 ? '#2e2724' : '#5e3c78',
+                  }}
+                >
+                  <span className="text-[#9e907d]">[B]</span>{' '}
+                  <span style={{ color: hud.plungeCooldown > 0 ? '#8c7e6d' : '#d8b4fe' }}>
+                    {hud.plungeCooldown > 0 ? `Plunge ${hud.plungeCooldown.toFixed(1)}s` : 'Sky Plunge'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onTriggerCyclone();
+                  }}
+                  title="360° Cyclone Slash [N] (28 Stam)"
+                  className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
+                  style={{
+                    backgroundColor: 'rgba(16, 13, 18, 0.88)',
+                    borderColor: hud.cycloneCooldown > 0 ? '#2e2724' : '#3b6b64',
+                  }}
+                >
+                  <span className="text-[#9e907d]">[N]</span>{' '}
+                  <span style={{ color: hud.cycloneCooldown > 0 ? '#8c7e6d' : '#5eead4' }}>
+                    {hud.cycloneCooldown > 0 ? `Cyclone ${hud.cycloneCooldown.toFixed(1)}s` : '360° Cyclone'}
+                  </span>
+                </button>
+
+                {hasMultipleSwords && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onCycleSword();
+                    }}
+                    title="Cycle Forged Swords [4 / Scroll] or Open Armory [I]"
+                    className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: 'rgba(16, 13, 18, 0.90)',
+                      borderColor: activeSword.colorHex,
+                    }}
+                  >
+                    <span className="text-[#9e907d]">[4]</span>{' '}
+                    <span className="font-semibold" style={{ color: activeSword.colorHex }}>
+                      {activeSword.name}
+                    </span>
+                  </button>
+                )}
+
+                {hud.shieldUnlocked && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onToggleShield();
+                    }}
+                    title="Toggle Samurai Ward Shield [V]"
+                    className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap shrink-0"
+                    style={{
+                      backgroundColor: hud.shieldActive ? 'rgba(34, 28, 20, 0.94)' : 'rgba(16, 13, 18, 0.88)',
+                      borderColor: hud.shieldActive ? '#e5c896' : '#3a312c',
+                    }}
+                  >
+                    <span className="text-[#9e907d]">[V]</span>{' '}
+                    <span
+                      className="font-semibold"
+                      style={{ color: hud.shieldActive ? '#f5d27a' : '#b5a795' }}
+                    >
+                      {hud.shieldActive ? 'Shield ON' : 'Shield OFF'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Clean Default Core Combat Bar: Move/Slash/Dash, Parry, and Arts Drawer Toggle [X] */}
+          <div className="flex flex-wrap items-center justify-center gap-1.5 pointer-events-auto">
+            <div
+              className="px-2.5 py-1 border border-[#3a312c] text-[11px] font-terminal text-[#d6cab7] whitespace-nowrap"
+              style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
+            >
+              <span className="text-[#9e907d]">[LMB/J]</span> Slash
+              <span className="text-[#4d423b] mx-1.5">·</span>
+              <span className="text-[#9e907d]">[Space]</span> {hud.viewMode === 'isometric' ? 'Jump' : 'Dash'}
+            </div>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onTriggerParry();
+              }}
+              title="Perfect Parry & Riposte [Right-Click / K]"
+              className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
               style={{
-                color: !hud.shieldUnlocked
-                  ? '#8c7e6d'
-                  : hud.shieldActive
-                    ? '#f5d27a'
-                    : '#b5a795',
+                backgroundColor: hud.riposteReady || hud.parryActive ? 'rgba(48, 38, 16, 0.94)' : 'rgba(13, 11, 15, 0.84)',
+                borderColor: hud.riposteReady || hud.parryActive ? '#fde047' : '#3a312c',
               }}
             >
-              {!hud.shieldUnlocked ? 'Shield Locked' : hud.shieldActive ? 'Shield ON' : 'Shield OFF'}
-            </span>
-          </button>
+              <span className="text-[#9e907d]">[RMB/K]</span>{' '}
+              <span style={{ color: hud.riposteReady ? '#fde047' : hud.parryCooldown > 0 ? '#8c7e6d' : '#f3e7d3' }}>
+                {hud.riposteReady ? 'RIPOSTE 1.85x!' : hud.parryCooldown > 0 ? `Parry ${hud.parryCooldown.toFixed(1)}s` : 'Parry'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hud-arts-drawer-toggle"
+              aria-expanded={artsDrawerOpen}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleArtsDrawer();
+              }}
+              title="Toggle Samurai Arts Drawer (Stances, Elemental Skills & Weapons) [X]"
+              className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap flex items-center gap-1.5 transition-colors"
+              style={{
+                backgroundColor: artsDrawerOpen ? 'rgba(32, 26, 36, 0.94)' : 'rgba(13, 11, 15, 0.84)',
+                borderColor: artsDrawerOpen ? activeCfg.colorHex : burstReady ? '#e5c896' : '#3a312c',
+              }}
+            >
+              <span className="font-bold" style={{ color: activeCfg.colorHex }}>
+                {activeCfg.japaneseName}
+              </span>
+              <span className="text-[#f3e7d3]">Arts</span>
+              <span className="text-[#9e907d]">[X]</span>
+              <span className="text-[9px] text-[#cbbca6]">{artsDrawerOpen ? '▼' : '▲'}</span>
+            </button>
+          </div>
         </div>
-
-        {/* Fighting Arts Row: [RMB/K] Parry, [R] Blade Wave, [B] Sky Plunge, [N] 360° Cyclone */}
-        <div className="flex flex-wrap items-center justify-center gap-1.5 pointer-events-auto">
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onTriggerParry();
-            }}
-            title="Perfect Parry & Riposte [Right-Click / K]"
-            className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
-            style={{
-              backgroundColor: hud.riposteReady || hud.parryActive ? 'rgba(48, 38, 16, 0.94)' : 'rgba(13, 11, 15, 0.84)',
-              borderColor: hud.riposteReady || hud.parryActive ? '#fde047' : '#3a312c',
-            }}
-          >
-            <span className="text-[#9e907d]">[RMB/K]</span>{' '}
-            <span style={{ color: hud.riposteReady ? '#fde047' : hud.parryCooldown > 0 ? '#8c7e6d' : '#f3e7d3' }}>
-              {hud.riposteReady ? 'RIPOSTE 1.85x!' : hud.parryCooldown > 0 ? `Parry ${hud.parryCooldown.toFixed(1)}s` : 'Parry'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onTriggerBladeWave();
-            }}
-            title="Iaijutsu Piercing Blade Wave [R]"
-            className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
-            style={{
-              backgroundColor: 'rgba(13, 11, 15, 0.84)',
-              borderColor: hud.bladeWaveCooldown > 0 ? '#2e2724' : '#7c4128',
-            }}
-          >
-            <span className="text-[#9e907d]">[R]</span>{' '}
-            <span style={{ color: hud.bladeWaveCooldown > 0 ? '#8c7e6d' : '#fb923c' }}>
-              {hud.bladeWaveCooldown > 0 ? `Wave ${hud.bladeWaveCooldown.toFixed(1)}s` : 'Blade Wave'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onTriggerPlunge();
-            }}
-            title="Sky Plunge Earth-Slam [B] (32 Stam)"
-            className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
-            style={{
-              backgroundColor: 'rgba(13, 11, 15, 0.84)',
-              borderColor: hud.plungeCooldown > 0 ? '#2e2724' : '#5e3c78',
-            }}
-          >
-            <span className="text-[#9e907d]">[B]</span>{' '}
-            <span style={{ color: hud.plungeCooldown > 0 ? '#8c7e6d' : '#d8b4fe' }}>
-              {hud.plungeCooldown > 0 ? `Plunge ${hud.plungeCooldown.toFixed(1)}s` : 'Sky Plunge'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onTriggerCyclone();
-            }}
-            title="360° Cyclone Slash [N] (28 Stam)"
-            className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
-            style={{
-              backgroundColor: 'rgba(13, 11, 15, 0.84)',
-              borderColor: hud.cycloneCooldown > 0 ? '#2e2724' : '#3b6b64',
-            }}
-          >
-            <span className="text-[#9e907d]">[N]</span>{' '}
-            <span style={{ color: hud.cycloneCooldown > 0 ? '#8c7e6d' : '#5eead4' }}>
-              {hud.cycloneCooldown > 0 ? `Cyclone ${hud.cycloneCooldown.toFixed(1)}s` : '360° Cyclone'}
-            </span>
-          </button>
-        </div>
-      </div>
       )}
     </div>
   );

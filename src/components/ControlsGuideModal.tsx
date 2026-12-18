@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import pcLayoutImg from '../assets/images/keybind_layout_final_1796810084042.jpg';
-import mobileLayoutImg from '../assets/images/mobile_touch_layout_final_1796810216948.jpg';
+import { SKILL_UNLOCK_LABELS, SkillId } from '../engine/progression';
 
 type ControlPlatformTab = 'pc' | 'mobile';
 
@@ -8,27 +7,88 @@ interface ControlsGuideModalProps {
   defaultPlatform: ControlPlatformTab;
   mode: 'launch' | 'reference';
   isCompactLandscape: boolean;
+  unlockedSkills?: SkillId[];
+  shieldUnlocked?: boolean;
+  swordsCount?: number;
   onContinue: () => void;
 }
+
+interface ControlBindingRow {
+  key: string;
+  action: string;
+  detail: string;
+}
+
+const PC_STARTER_CONTROLS: ControlBindingRow[] = [
+  { key: 'WASD / Arrows', action: 'Move & Look', detail: 'Navigate valleys, bridges & shrines' },
+  { key: 'Left-Click / J', action: 'Katana Slash', detail: '3-hit flowing blade combo' },
+  { key: 'Right-Click / K', action: 'Perfect Parry', detail: 'Negates incoming blow & empowers counter' },
+  { key: 'Space / Shift', action: 'Dash / Jump', detail: 'Evade peril or leap across gaps' },
+  { key: 'F', action: 'Interact', detail: 'Attune Shrines, claim Relics, enter Portals' },
+];
+
+const MOBILE_STARTER_CONTROLS: ControlBindingRow[] = [
+  { key: 'Left Stick', action: 'Move', detail: '360° directional movement' },
+  { key: 'Swipe Screen', action: 'Look / Aim', detail: 'Rotate camera (1P) or aim (2.5D)' },
+  { key: 'SLASH (Hold)', action: 'Katana Slash', detail: 'Tap or hold for 3-hit combo' },
+  { key: 'PARRY', action: 'Perfect Parry', detail: 'Block attacks & prime counter crit' },
+  { key: 'DASH / JUMP', action: 'Evade / Leap', detail: 'Quick dodge or jump over drops' },
+];
 
 export const ControlsGuideModal: React.FC<ControlsGuideModalProps> = ({
   defaultPlatform,
   mode,
   isCompactLandscape,
+  unlockedSkills = ['skill', 'stances-burst', 'blade-wave', 'cyclone', 'sky-plunge'],
+  shieldUnlocked = false,
+  swordsCount = 1,
   onContinue,
 }) => {
   const [platform, setPlatform] = useState<ControlPlatformTab>(defaultPlatform);
-  const [imgFailed, setImgFailed] = useState<{ pc: boolean; mobile: boolean }>({
-    pc: false,
-    mobile: false,
-  });
+  const [showExtraArts, setShowExtraArts] = useState(false);
 
   useEffect(() => {
     setPlatform(defaultPlatform);
   }, [defaultPlatform]);
 
-  const activeImg = platform === 'pc' ? pcLayoutImg : mobileLayoutImg;
-  const activeFailed = imgFailed[platform];
+  const starterRows = platform === 'pc' ? PC_STARTER_CONTROLS : MOBILE_STARTER_CONTROLS;
+
+  const extraArtRows: ControlBindingRow[] = [];
+  for (const id of unlockedSkills) {
+    const info = SKILL_UNLOCK_LABELS[id];
+    extraArtRows.push({
+      key: platform === 'pc' ? info.key : info.title.split(' ')[0].toUpperCase(),
+      action: info.title,
+      detail: 'Available immediately via the HUD Arts Drawer or hotkey',
+    });
+  }
+  if (platform === 'pc') {
+    extraArtRows.push({
+      key: 'X',
+      action: 'Toggle Arts Drawer',
+      detail: 'Show or collapse elemental stances & special skills',
+    });
+  } else {
+    extraArtRows.push({
+      key: 'ARTS',
+      action: 'Toggle Arts Drawer',
+      detail: 'Reveal stances, skill, burst, wave & 360° cyclone pads',
+    });
+  }
+  if (swordsCount > 1) {
+    extraArtRows.push({
+      key: platform === 'pc' ? '4 / Scroll' : 'SWORD',
+      action: 'Switch Forged Swords',
+      detail: `${swordsCount} blades available in your armory`,
+    });
+  }
+  if (shieldUnlocked) {
+    extraArtRows.push({
+      key: platform === 'pc' ? 'V' : 'WARD',
+      action: 'Samurai Ward Shield',
+      detail: 'Toggle protective ward barrier',
+    });
+  }
 
   return (
     <div
@@ -39,8 +99,8 @@ export const ControlsGuideModal: React.FC<ControlsGuideModalProps> = ({
       aria-modal="true"
       aria-label="Samurai Controls Guide"
     >
-      <div className="w-full max-w-5xl max-h-full flex flex-col border border-[#4a3e36] bg-[#131116] text-[#ece4d6] shadow-2xl overflow-hidden">
-        {/* Pinned Header with PC / Mobile Layout Switcher */}
+      <div className="w-full max-w-2xl max-h-full flex flex-col border border-[#4a3e36] bg-[#131116] text-[#ece4d6] shadow-2xl overflow-hidden">
+        {/* Pinned Header */}
         <div
           className={`shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[#2e2724] bg-[#131116] ${
             isCompactLandscape ? 'px-3 py-2' : 'px-4 py-3 sm:px-6 sm:py-4'
@@ -52,18 +112,15 @@ export const ControlsGuideModal: React.FC<ControlsGuideModalProps> = ({
                 isCompactLandscape ? 'text-sm sm:text-base' : 'text-lg sm:text-xl'
               }`}
             >
-              {mode === 'launch' ? 'Samurai Controls Briefing' : 'Controls Layout'}
+              {mode === 'launch' ? 'Samurai Basics' : 'Samurai Controls'}
             </h2>
             {!isCompactLandscape && (
               <p className="text-[11px] sm:text-xs font-terminal text-[#a89a86] mt-0.5 truncate">
-                {platform === 'pc'
-                  ? 'WASD & Arrows move · Mouse & ergonomic ring for combat · Reopen anytime from Pause'
-                  : 'Left stick moves · Swipe screen to look (1P) or tap to aim (2.5D) · Right arc for combat'}
+                All samurai arts are unlocked — start with Move, Slash &amp; Parry, or expand Extra Arts anytime
               </p>
             )}
           </div>
 
-          {/* Interactive Platform Switcher */}
           <div
             className="flex items-center gap-1 p-1 bg-[#0c0a0e] border border-[#2f2825] shrink-0"
             role="tablist"
@@ -75,13 +132,13 @@ export const ControlsGuideModal: React.FC<ControlsGuideModalProps> = ({
               aria-selected={platform === 'pc'}
               data-testid="controls-tab-pc"
               onClick={() => setPlatform('pc')}
-              className={`min-h-[34px] sm:min-h-[36px] px-3 sm:px-3.5 py-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`min-h-[34px] px-3 py-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 platform === 'pc'
                   ? 'bg-[#c84b44] text-[#fff8ef]'
                   : 'text-[#b5a795] hover:text-[#f3eadc]'
               }`}
             >
-              PC Keyboard &amp; Mouse
+              Keyboard &amp; Mouse
             </button>
             <button
               type="button"
@@ -89,79 +146,105 @@ export const ControlsGuideModal: React.FC<ControlsGuideModalProps> = ({
               aria-selected={platform === 'mobile'}
               data-testid="controls-tab-mobile"
               onClick={() => setPlatform('mobile')}
-              className={`min-h-[34px] sm:min-h-[36px] px-3 sm:px-3.5 py-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`min-h-[34px] px-3 py-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 platform === 'mobile'
                   ? 'bg-[#c84b44] text-[#fff8ef]'
                   : 'text-[#b5a795] hover:text-[#f3eadc]'
               }`}
             >
-              Mobile Touch
+              Touchscreen
             </button>
           </div>
         </div>
 
-        {/* Smooth Touch-Scrollable Infographic Viewport */}
+        {/* Scrollable Clean Native Bindings List */}
         <div
-          className={`flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y flex flex-col items-center justify-center bg-[#0b0a0d] ${
-            isCompactLandscape ? 'p-2' : 'p-3 sm:p-5'
+          className={`flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y bg-[#0e0c11] space-y-3 ${
+            isCompactLandscape ? 'p-3' : 'p-4 sm:p-5'
           }`}
           style={{ WebkitOverflowScrolling: 'touch' }}
         >
-          {!activeFailed ? (
-            <div className="w-full max-w-4xl flex items-center justify-center">
-              <img
-                key={platform}
-                src={activeImg}
-                alt={
-                  platform === 'pc'
-                    ? 'Kaze no Ken ergonomic PC keyboard and mouse keybinding layout'
-                    : 'Kaze no Ken mobile and tablet landscape touch controller layout'
-                }
-                referrerPolicy="no-referrer"
-                onError={() =>
-                  setImgFailed((prev) => ({
-                    ...prev,
-                    [platform]: true,
-                  }))
-                }
-                className={`w-full h-auto object-contain border border-[#2c2522] shadow-xl ${
-                  isCompactLandscape ? 'max-h-[58dvh]' : 'max-h-[64dvh]'
-                }`}
-              />
-            </div>
-          ) : (
-            <div className="w-full max-w-3xl border border-[#3a312c] bg-[#16131a] p-5 text-left space-y-3">
-              <h3 className="font-display text-base font-bold text-[#f5d27a]">
-                {platform === 'pc' ? 'PC Keyboard & Mouse Controls' : 'Mobile Touch Controls'}
-              </h3>
-              {platform === 'pc' ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs font-terminal text-[#d6cab7]">
-                  <div>W A S D / Arrows — Move &amp; Turn</div>
-                  <div>Shift / Space — Dash / Jump (2.5D)</div>
-                  <div>Left-Click / J — Katana 3-Hit Slash</div>
-                  <div>Right-Click / K — Perfect Parry (1.85×)</div>
-                  <div>1 / 2 / 3 — Kaze, Hi, Rai Stances</div>
-                  <div>4 / Scroll — Cycle Forged Swords</div>
-                  <div>E / L — Elemental Skill · Q / ; — Burst</div>
-                  <div>R — Blade Wave · B — Plunge · N — Cyclone</div>
-                  <div>V — Ward Shield · F — Interact</div>
-                  <div>M — 1P/2.5D · Tab — Map · I — Armory · , — Bestiary · . — Mute</div>
+          <div>
+            <h3 className="font-terminal text-[11px] font-bold tracking-wider uppercase text-[#e5c896] mb-2">
+              Core Combat &amp; Movement
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {starterRows.map((row) => (
+                <div
+                  key={row.key}
+                  className="flex items-start gap-2.5 p-2.5 border border-[#2f2824] bg-[#16131a]"
+                >
+                  <span className="shrink-0 px-2 py-0.5 border border-[#5a493c] bg-[#211c24] font-terminal text-[11px] font-bold text-[#fef08a]">
+                    {row.key}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-semibold text-[#f5ede0] leading-tight">
+                      {row.action}
+                    </div>
+                    <div className="text-[11px] font-terminal text-[#9c8e7b] leading-snug mt-0.5">
+                      {row.detail}
+                    </div>
+                  </div>
                 </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs font-terminal text-[#d6cab7]">
-                  <div>Left Stick — 360° Move &amp; Strafe</div>
-                  <div>Swipe Screen — Look (1P) / Tap Aim (2.5D)</div>
-                  <div>SLASH (Hold) — 3-Hit Katana Combo</div>
-                  <div>BURST / SKILL / PARRY / DASH — Right Arc</div>
-                  <div>360° / WAVE / SLAM / ↺↻ — Top Art Row</div>
-                  <div>Bottom Strip — Stances, Sword, Ward &amp; Interact</div>
-                </div>
-              )}
+              ))}
             </div>
-          )}
+          </div>
+
+          {/* Toggleable Extra Combat Arts Drawer */}
+          <div className="border border-[#2b423e] bg-[#11191a]">
+            <button
+              type="button"
+              data-testid="controls-extra-arts-toggle"
+              aria-expanded={showExtraArts}
+              onClick={() => setShowExtraArts((prev) => !prev)}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2.5 text-left cursor-pointer hover:bg-[#162122] transition-colors"
+            >
+              <span className="font-terminal text-[11px] font-bold tracking-wider uppercase text-[#5eead4]">
+                Additional Combat Arts &amp; Shortcuts ({extraArtRows.length} Ready)
+              </span>
+              <span className="font-terminal text-xs text-[#99b8b2] shrink-0">
+                {showExtraArts ? 'Hide ▲' : 'Show ▼'}
+              </span>
+            </button>
+
+            {showExtraArts && (
+              <div className="p-3 pt-1 border-t border-[#223533] space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {extraArtRows.map((row) => (
+                    <div
+                      key={row.key}
+                      className="flex items-start gap-2.5 p-2.5 border border-[#2c4f49] bg-[#122020]"
+                    >
+                      <span className="shrink-0 px-2 py-0.5 border border-[#3d7a70] bg-[#162926] font-terminal text-[11px] font-bold text-[#6ee7b7]">
+                        {row.key}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs sm:text-sm font-semibold text-[#ecfdf5] leading-tight">
+                          {row.action}
+                        </div>
+                        <div className="text-[11px] font-terminal text-[#99b8b2] leading-snug mt-0.5">
+                          {row.detail}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {platform === 'pc' && (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px] font-terminal text-[#9c8e7b]">
+                    <span>[M] Switch 1P 3D / 2.5D</span>
+                    <span>[Tab] World Map</span>
+                    <span>[I] Armory &amp; Realms</span>
+                    <span>[O] Soundscape</span>
+                    <span>[Esc] Pause</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* Pinned Footer with Primary Continue CTA */}
+        {/* Pinned Footer */}
         <div
           className={`shrink-0 flex items-center justify-between gap-3 border-t border-[#2e2724] bg-[#131116] ${
             isCompactLandscape ? 'px-3 py-2' : 'px-4 py-3 sm:px-6 sm:py-3.5'
@@ -171,8 +254,8 @@ export const ControlsGuideModal: React.FC<ControlsGuideModalProps> = ({
             {mode === 'launch'
               ? platform === 'pc'
                 ? 'Press Enter or Space to begin · View anytime in Pause Menu'
-                : 'Tap Continue to enter the realm · View anytime in Pause Menu'
-              : 'All bindings are active immediately upon closing'}
+                : 'Tap Continue to enter the realm · Open ARTS anytime in HUD'
+              : 'All arts unlocked & ready in your drawer'}
           </span>
 
           <button

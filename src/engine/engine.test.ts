@@ -70,6 +70,7 @@ import { DynamicLightingEngine, getAmbientLight } from './lighting';
 import {
   ENEMY_SPECS,
   computeAttackDamage,
+  computeEnemyCrowdSeparation,
   computeFightingSkillDamage,
   createEnemy,
   formatRunDuration,
@@ -124,6 +125,7 @@ import {
   SECRET_TASKS,
   SWORD_ORDER,
   applyShieldMitigation,
+  areAllMainRealmsCompleted,
   createInitialArmory,
   createInitialCampaign,
   cycleEquippedSword,
@@ -134,6 +136,15 @@ import {
   isRealmUnlocked,
   unlockQuestReward,
 } from './realms';
+import {
+  SKILL_ORDER,
+  SPAWN_SAFE_RADIUS,
+  arePortalsOpen,
+  buildInitialEncounterOffsets,
+  isInsideSpawnSafeZone,
+  resolveActiveObjective,
+  resolveUnlockedSkills,
+} from './progression';
 import {
   SAKURA_BLOSSOM_RADIUS,
   computeMovementSpeedMultiplier,
@@ -606,9 +617,13 @@ test('12-realm campaign unlocks sequentially upon completing map shrines and que
   assert.equal(partial.unlockedNextRealm, null);
   assert.equal(isRealmUnlocked(campaign, 'frost-peaks'), false);
 
-  // Meeting required shrines + claiming the realm quest completes Realm 1 & unlocks Realm 2
+  // Attuning only 2 shrines on Sakura Edo Valley is no longer enough (all 5 shrines required)
   unlockQuestReward(armory, REALMS['sakura-edo'].realmQuestId!);
-  const completed1 = evaluateRealmCompletion(campaign, armory, 'sakura-edo', 2, 0);
+  const stillOpen = evaluateRealmCompletion(campaign, armory, 'sakura-edo', 2, 0);
+  assert.equal(stillOpen.newlyCompleted, false);
+
+  // Meeting all 5 required shrines + claiming the realm quest completes Realm 1 & unlocks Realm 2
+  const completed1 = evaluateRealmCompletion(campaign, armory, 'sakura-edo', 5, 0);
   assert.equal(completed1.newlyCompleted, true);
   assert.equal(completed1.unlockedNextRealm, 'frost-peaks');
   assert.equal(isRealmCompleted(campaign, 'sakura-edo'), true);
@@ -3147,14 +3162,176 @@ test('Red Canyon deep valleys stay completely dry with rocks unless raining, and
   assert.ok(rainWaterCells > 80, `Raining Red Canyon gorge must visibly pool rainwater (got ${rainWaterCells})`);
 });
 
+test('areAllMainRealmsCompleted and shrine completion allow continuing in Himavat and every realm', () => {
+  const campaign = createInitialCampaign();
+  const armory = createInitialArmory();
 
+  assert.equal(areAllMainRealmsCompleted(campaign), false);
 
+  // Completing required shrines in Himavat Alpine Peaks (unlocked initially alongside red-canyon)
+  // marks Himavat completed without claiming all 12 realms are conquered
+  const himavatDef = REALMS['himavat-peaks'];
+  const himavatResult = evaluateRealmCompletion(
+    campaign,
+    armory,
+    'himavat-peaks',
+    himavatDef.requiredShrines,
+    himavatDef.requiredKills
+  );
+  assert.equal(himavatResult.newlyCompleted, true);
+  assert.equal(himavatResult.unlockedNextRealm, null);
+  assert.equal(isRealmCompleted(campaign, 'himavat-peaks'), true);
+  assert.equal(areAllMainRealmsCompleted(campaign), false);
 
+  // Completing shrines in Takamagahara (final ordered realm) also preserves ongoing exploration
+  // until all 12 realms are completed
+  campaign.unlockedRealms.push('takamagahara');
+  const takaDef = REALMS.takamagahara;
+  const takaResult = evaluateRealmCompletion(
+    campaign,
+    armory,
+    'takamagahara',
+    takaDef.requiredShrines,
+    takaDef.requiredKills
+  );
+  assert.equal(takaResult.newlyCompleted, true);
+  assert.equal(takaResult.unlockedNextRealm, null);
+  assert.equal(isRealmCompleted(campaign, 'takamagahara'), true);
+  assert.equal(areAllMainRealmsCompleted(campaign), false);
 
+  // Completing secret Emerald Blossom Sanctuary still leaves remaining main realms incomplete
+  campaign.unlockedRealms.push('emerald-sanctuary');
+  const sanctDef = REALMS['emerald-sanctuary'];
+  const sanctResult = evaluateRealmCompletion(
+    campaign,
+    armory,
+    'emerald-sanctuary',
+    sanctDef.requiredShrines,
+    sanctDef.requiredKills
+  );
+  assert.equal(sanctResult.newlyCompleted, true);
+  assert.equal(areAllMainRealmsCompleted(campaign), false);
 
+  // Once every main realm in REALM_ORDER is completed, areAllMainRealmsCompleted becomes true
+  for (const id of REALM_ORDER) {
+    if (!campaign.unlockedRealms.includes(id)) {
+      campaign.unlockedRealms.push(id);
+    }
+    const def = REALMS[id];
+    evaluateRealmCompletion(campaign, armory, id, def.requiredShrines, def.requiredKills);
+  }
+  assert.equal(areAllMainRealmsCompleted(campaign), true);
+});
 
+test('spawn safe zone, solo first enemy pacing, progressive skill unlocks, portal gating, and objective targeting', () => {
+  // 1. Spawn safe radius & solo first encounter spacing
+  const offsets = buildInitialEncounterOffsets(false);
+  assert.ok(offsets.length >= 2);
+  const firstDist = Math.hypot(offsets[0][0], offsets[0][1]);
+  assert.ok(firstDist > SPAWN_SAFE_RADIUS && firstDist < 24, 'first enemy sits alone just beyond safe zone');
+  for (let i = 1; i < offsets.length; i++) {
+    const d = Math.hypot(offsets[i][0], offsets[i][1]);
+    assert.ok(d >= 28, `pack enemy ${i} must start >= 28 tiles away (got ${d.toFixed(1)})`);
+  }
+  assert.equal(isInsideSpawnSafeZone(128.5, 128.5, 128.5, 128.5), true);
+  assert.equal(isInsideSpawnSafeZone(128.5 + 10, 128.5 + 10, 128.5, 128.5), true);
+  assert.equal(isInsideSpawnSafeZone(128.5 + 18, 128.5, 128.5, 128.5), false);
 
+  // 2. All 5 skill groups unlock immediately from frame 1 (revealed via toggleable Arts Drawer)
+  assert.deepEqual(
+    resolveUnlockedSkills({
+      enemiesDefeated: 0,
+      shrinesAttuned: 0,
+      level: 1,
+      completedQuests: [],
+      completedRealms: [],
+    }),
+    SKILL_ORDER
+  );
+  assert.equal(SKILL_ORDER.length, 5);
 
+  // 3. Portals stay sealed on Sakura Edo until first quest is claimed, then open; shrine count = 5
+  assert.equal(REALMS['sakura-edo'].requiredShrines, 5);
+  const world = new ProceduralWorld(9001, 'sakura-edo');
+  assert.equal(world.shrines.length, 5);
+  const armory = createInitialArmory();
+  const campaign = createInitialCampaign();
+  assert.equal(arePortalsOpen('sakura-edo', armory, campaign), false);
+  for (const p of world.portals) {
+    assert.ok(Math.hypot(p.x - world.spawnX, p.y - world.spawnY) >= 12, 'portals set away from immediate spawn');
+  }
 
+  // Initial objective guides toward Ember of Kagutsuchi relic altar to open portals
+  const initialObj = resolveActiveObjective({
+    realmId: 'sakura-edo',
+    playerX: world.spawnX,
+    playerY: world.spawnY,
+    playerAngle: 0,
+    shrines: world.shrines,
+    relicAltars: world.relicAltars,
+    portals: world.portals,
+    portalsOpen: false,
+    realmKills: 0,
+    secretCaveUnlocked: false,
+    secretCave: null,
+    wildlife: [],
+    birdFollowSec: 0,
+  });
+  assert.equal(initialObj.nearestTarget?.kind, 'relic');
+  assert.ok(initialObj.objectiveText.includes('open Portals'));
 
+  // After claiming first quest, portals open & objective shifts to purifying all 5 Torii Shrines
+  unlockQuestReward(armory, 'quest-flame-sword');
+  assert.equal(arePortalsOpen('sakura-edo', armory, campaign), true);
+  const shrineObj = resolveActiveObjective({
+    realmId: 'sakura-edo',
+    playerX: world.spawnX,
+    playerY: world.spawnY,
+    playerAngle: 0,
+    shrines: world.shrines,
+    relicAltars: world.relicAltars,
+    portals: world.portals,
+    portalsOpen: true,
+    realmKills: 0,
+    secretCaveUnlocked: false,
+    secretCave: null,
+    wildlife: [],
+    birdFollowSec: 0,
+  });
+  assert.equal(shrineObj.nearestTarget?.kind, 'shrine');
+  assert.ok(shrineObj.objectiveText.includes('(0/5)'));
+});
 
+test('enemy crowd separation prevents bunching and starter AI timings leave clear parry/punish windows', () => {
+  // Starter enemy specs give readable windup windows (>= 0.46s)
+  assert.ok(ENEMY_SPECS.ashigaru.windupSec >= 0.48);
+  assert.ok(ENEMY_SPECS.ronin.windupSec >= 0.58);
+  assert.ok(ENEMY_SPECS.kappa.windupSec >= 0.46);
+
+  // Close neighbors repel away from each other
+  const a = createEnemy(1, 'ashigaru', 20, 20, 1.0);
+  const b = createEnemy(2, 'ashigaru', 20.4, 20.1, 1.0);
+  const sep = computeEnemyCrowdSeparation(a, [a, b], 1.65);
+  assert.ok(sep.sx < -0.5, `expected negative sx separation push, got ${sep.sx}`);
+
+  // Two adjacent enemies chasing the player separate rather than overlapping on the same tile
+  const openGrid = (_x: number, _y: number) => true;
+  const noWalls = (_tx: number, _ty: number) => false;
+  const startDist = Math.hypot(a.x - b.x, a.y - b.y);
+  for (let i = 0; i < 20; i++) {
+    stepEnemyBehavior(a, 30, 20, 0.05, 0, 2, openGrid, noWalls, [a, b]);
+    stepEnemyBehavior(b, 30, 20, 0.05, 0, 2, openGrid, noWalls, [a, b]);
+  }
+  const endDist = Math.hypot(a.x - b.x, a.y - b.y);
+  assert.ok(endDist > startDist + 0.4, `enemies should spread apart (${startDist.toFixed(2)} -> ${endDist.toFixed(2)})`);
+
+  // Completed windup transitions into a fair punish recover window (>= 0.5s)
+  const striker = createEnemy(3, 'ashigaru', 28.6, 20, 1.0);
+  striker.state = 'windup';
+  striker.stateTimer = 0.02;
+  striker.hasAttackToken = true;
+  const result = stepEnemyBehavior(striker, 29.8, 20, 0.05, 1, 2, openGrid, noWalls);
+  assert.equal(striker.state, 'recover');
+  assert.ok(striker.stateTimer >= 0.5, `recover window should be >= 0.5s (got ${striker.stateTimer})`);
+  assert.ok(result.meleeHitDamage > 0);
+});

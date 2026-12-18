@@ -200,8 +200,8 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
       {/* Single flat borderless control-hint line in bottom safe margin */}
       <div className="text-[11px] sm:text-xs font-terminal text-[#c8baa6] tracking-wide hud-stroke truncate">
         {touchControlsActive
-          ? 'Left Stick Move · Swipe Look (1P) / Tap Aim (2.5D) · Right Pad Slash / Skill / Burst / Parry · Bottom Strip Stances & Gear'
-          : 'WASD / Arrows Move · LMB Slash · RMB Parry · E Skill · Q Burst · R Wave · B Plunge · N Cyclone · 1–4 Stance/Sword · V Shield · M View · F Interact · Tab Map'}
+          ? 'Left Stick Move · Swipe Look · Right Pad Slash / Parry / Dash · Open ARTS Drawer for Skills'
+          : 'WASD / Arrows Move · LMB Slash · RMB Parry · Space Dash/Jump · X Arts Drawer · Tab Map'}
       </div>
     </div>
   );

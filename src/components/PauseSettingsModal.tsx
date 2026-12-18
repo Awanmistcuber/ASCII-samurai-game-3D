@@ -62,6 +62,8 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
   const [seedInput, setSeedInput] = useState(String(currentSeed));
   const [importText, setImportText] = useState('');
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [confirmClearSlot, setConfirmClearSlot] = useState<number | null>(null);
+  const [confirmNewWorld, setConfirmNewWorld] = useState(false);
 
   const handleExport = () => {
     const json = onExportSave();
@@ -127,7 +129,10 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
         <div className="shrink-0 flex flex-wrap items-center gap-1.5 sm:gap-2 px-3.5 py-2.5 sm:px-6 sm:py-3 border-b border-[#2a2320] bg-[#131116]">
           <button
             type="button"
-            onClick={() => setTab('saves')}
+            onClick={() => {
+              setTab('saves');
+              setConfirmNewWorld(false);
+            }}
             className={`min-h-[36px] px-3 sm:px-4 py-1.5 text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0 border ${
               tab === 'saves'
                 ? 'bg-[#251f23] border-[#c84b44] text-[#f8f0e3]'
@@ -138,7 +143,10 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setTab('settings')}
+            onClick={() => {
+              setTab('settings');
+              setConfirmClearSlot(null);
+            }}
             className={`min-h-[36px] px-3 sm:px-4 py-1.5 text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0 border ${
               tab === 'settings'
                 ? 'bg-[#251f23] border-[#c84b44] text-[#f8f0e3]'
@@ -222,18 +230,39 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
                     >
                       Load
                     </button>
-                    {slot.exists && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onDeleteSlot(slot.slot);
-                          setFeedback(`Cleared Slot ${slot.slot + 1}.`);
-                        }}
-                        className="px-2.5 py-1.5 bg-[#26191a] hover:bg-[#3a2224] border border-[#593033] text-xs text-[#f0a8a8] cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        Clear
-                      </button>
-                    )}
+                    {slot.exists &&
+                      (confirmClearSlot === slot.slot ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            data-testid={`confirm-clear-slot-${slot.slot}`}
+                            onClick={() => {
+                              onDeleteSlot(slot.slot);
+                              setConfirmClearSlot(null);
+                              setFeedback(`Cleared Slot ${slot.slot + 1}.`);
+                            }}
+                            className="px-2.5 py-1.5 bg-[#7f1d1d] hover:bg-[#991b1b] border border-[#ef4444] text-xs font-semibold text-[#fef2f2] cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            Confirm Clear
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearSlot(null)}
+                            className="px-2.5 py-1.5 bg-[#1b171d] hover:bg-[#27222a] border border-[#453a34] text-xs text-[#d6cab7] cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid={`clear-slot-${slot.slot}`}
+                          onClick={() => setConfirmClearSlot(slot.slot)}
+                          className="px-2.5 py-1.5 bg-[#26191a] hover:bg-[#3a2224] border border-[#593033] text-xs text-[#f0a8a8] cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          Clear
+                        </button>
+                      ))}
                   </div>
                 </div>
               ))}
@@ -500,7 +529,7 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
 
         {/* Footer actions */}
         {!isFromTitle && (
-          <div className="flex items-center justify-between border-t border-[#2e2724] pt-4 mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[#2e2724] pt-4 mt-6">
             <button
               type="button"
               onClick={onReturnToTitle}
@@ -508,13 +537,41 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
             >
               Title Screen
             </button>
-            <button
-              type="button"
-              onClick={() => onRestartWithSeed()}
-              className="px-4 py-2 bg-[#261c1d] hover:bg-[#382627] border border-[#61393b] text-xs text-[#f2b8b5] cursor-pointer whitespace-nowrap shrink-0"
-            >
-              New Procedural World
-            </button>
+
+            {confirmNewWorld ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-terminal text-[11px] text-[#fca5a5]">
+                  Discard current run?
+                </span>
+                <button
+                  type="button"
+                  data-testid="confirm-new-world-btn"
+                  onClick={() => {
+                    setConfirmNewWorld(false);
+                    onRestartWithSeed();
+                  }}
+                  className="px-3.5 py-2 bg-[#991b1b] hover:bg-[#b91c1c] border border-[#ef4444] text-xs font-semibold text-[#fef2f2] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Confirm New World
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmNewWorld(false)}
+                  className="px-3 py-2 bg-[#1b171d] hover:bg-[#27222a] border border-[#453a34] text-xs text-[#d6cab7] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                data-testid="new-world-btn"
+                onClick={() => setConfirmNewWorld(true)}
+                className="px-4 py-2 bg-[#261c1d] hover:bg-[#382627] border border-[#61393b] text-xs text-[#f2b8b5] cursor-pointer whitespace-nowrap shrink-0"
+              >
+                New Procedural World
+              </button>
+            )}
           </div>
         )}
         </div>

@@ -46,9 +46,19 @@ import {
   computeShrineBearings,
   sampleMinimapSnapshot,
 } from './navigation';
+import {
+  SKILL_ORDER,
+  SPAWN_SAFE_RADIUS,
+  SkillId,
+  arePortalsOpen,
+  buildInitialEncounterOffsets,
+  isInsideSpawnSafeZone,
+  resolveActiveObjective,
+} from './progression';
 import { WolfensteinAsciiRenderer } from './raycaster3d';
 import {
   ArmoryState,
+  areAllMainRealmsCompleted,
   CANYON_BIRD_FOLLOW_TARGET_SEC,
   CampaignState,
   HIDDEN_QUESTS,
@@ -182,6 +192,7 @@ export class SamuraiGameEngine {
   private seasonState: SeasonState = createSeasonState('spring');
   private armory: ArmoryState = createInitialArmory();
   private campaign: CampaignState = createInitialCampaign();
+  private unlockedSkills: SkillId[] = [...SKILL_ORDER];
   private shieldBlockFlash = 0;
   private portalWarpFlash = 0;
   private hitSparkTimer = 0;
@@ -189,6 +200,7 @@ export class SamuraiGameEngine {
   // New Samurai Fighting Skills: [R] Parry, [X] 360 Cyclone, [G] Blade Wave, [H] Sky Plunge
   private parryActiveTimer = 0;
   private parryCooldown = 0;
+  private parryBufferTimer = 0;
   private parryFlash = 0;
   private riposteTimer = 0;
   private cycloneCooldown = 0;
@@ -654,6 +666,7 @@ export class SamuraiGameEngine {
 
     if (unlockAllParam === '1' || showcaseParam === '1') {
       this.campaign.unlockedRealms = [...REALM_ORDER];
+      this.unlockedSkills = [...SKILL_ORDER];
       this.armory = {
         unlockedSwords: [...SWORD_ORDER],
         equippedSword:
@@ -946,12 +959,14 @@ export class SamuraiGameEngine {
   public triggerSkill(): void {
     this.unlockAllAudio();
     if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked || this.valleyDeath) return;
+    if (!this.isSkillUnlocked('skill')) return;
     this.skillBufferTimer = 0.16;
   }
 
   public triggerBurst(): void {
     this.unlockAllAudio();
     if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked || this.valleyDeath) return;
+    if (!this.isSkillUnlocked('stances-burst')) return;
     this.tryElementalBurst();
   }
 
@@ -1051,6 +1066,7 @@ export class SamuraiGameEngine {
     this.hitSparkTimer = 0;
     this.parryActiveTimer = 0;
     this.parryCooldown = 0;
+    this.parryBufferTimer = 0;
     this.parryFlash = 0;
     this.riposteTimer = 0;
     this.cycloneCooldown = 0;
@@ -1147,6 +1163,8 @@ export class SamuraiGameEngine {
     this.crocSpawnTimer = 0.2;
     this.crocLeapOverlayTimer = 0;
     this.wasPlayerInWater = false;
+    this.enemySpawnTimer = 14.0;
+    this.unlockedSkills = [...SKILL_ORDER];
     this.spawnInitialEncounters();
     this.seedTitleAmbientPetals();
     this.terminal.invalidateAll();
@@ -1235,6 +1253,7 @@ export class SamuraiGameEngine {
     this.hitSparkTimer = 0;
     this.parryActiveTimer = 0;
     this.parryCooldown = 0;
+    this.parryBufferTimer = 0;
     this.parryFlash = 0;
     this.riposteTimer = 0;
     this.cycloneCooldown = 0;
@@ -1328,6 +1347,8 @@ export class SamuraiGameEngine {
     this.autosaveTimer = 0;
     this.clearPools();
     this.enemies = [];
+    this.enemySpawnTimer = 14.0;
+    this.unlockedSkills = [...SKILL_ORDER];
     this.spawnInitialEncounters();
     this.terminal.invalidateAll();
     this.setPhase('playing');
@@ -1851,7 +1872,9 @@ export class SamuraiGameEngine {
     this.crocLeapOverlayTimer = 0;
     this.wasPlayerInWater = false;
     this.clearPools();
+    this.enemySpawnTimer = 14.0;
     this.spawnInitialEncounters();
+    this.syncUnlockedSkills(false);
     this.audio.playPortalWarp();
     if (isSanctuaryTarget) {
       this.ambientAudio.playSweetBirdCall('songbird', 0.95);
@@ -1885,15 +1908,24 @@ export class SamuraiGameEngine {
           color: '#fde047',
           timer: 3.4,
         };
-      } else {
+      } else if (areAllMainRealmsCompleted(this.campaign)) {
         this.reactionBanner = {
           text: `ALL ${REALM_ORDER.length} REALMS CONQUERED — CELESTIAL SHOGUN!`,
           color: '#fef08a',
-          timer: 3.6,
+          timer: 3.8,
         };
-        if (realmId === 'takamagahara' || realmId === 'himavat-peaks') {
-          this.finalizeOutcome(true);
-        }
+      } else if (realmId === 'emerald-sanctuary') {
+        this.reactionBanner = {
+          text: 'SANCTUARY MASTERED · CONTINUE EXPLORING THE VALLEY',
+          color: '#6ee7b7',
+          timer: 3.4,
+        };
+      } else {
+        this.reactionBanner = {
+          text: `REALM MASTERED · ${REALMS[realmId].name.toUpperCase()} PURIFIED`,
+          color: '#fde047',
+          timer: 3.4,
+        };
       }
       this.compendium.realmsMastered = Math.max(
         this.compendium.realmsMastered,
@@ -1901,10 +1933,24 @@ export class SamuraiGameEngine {
       );
       saveCompendiumProgress(this.compendium);
       this.saveGameToSlot(0);
+      this.persistDeviceProgress(true);
     }
   }
 
+  private isSkillUnlocked(_skill: SkillId): boolean {
+    return true;
+  }
+
+  private isPortalsOpenNow(): boolean {
+    return arePortalsOpen(this.world.realmId, this.armory, this.campaign);
+  }
+
+  private syncUnlockedSkills(_announce: boolean): void {
+    this.unlockedSkills = [...SKILL_ORDER];
+  }
+
   private claimHiddenQuest(questId: HiddenQuestId): void {
+    const portalsWereOpen = this.isPortalsOpenNow();
     const res = unlockQuestReward(this.armory, questId);
     this.world.markRelicClaimed(questId);
     if (!res.newlyCompleted) return;
@@ -1920,11 +1966,15 @@ export class SamuraiGameEngine {
     }
     this.score += 650;
     this.grantXp(95);
+    this.syncUnlockedSkills(false);
     this.audio.playQuestUnlock();
+    const portalsOpenedNow = !portalsWereOpen && this.isPortalsOpenNow();
     this.reactionBanner = {
-      text: `HIDDEN RELIC UNLOCKED: ${res.rewardLabel.toUpperCase()}`,
+      text: portalsOpenedNow
+        ? `RELIC UNLOCKED: ${res.rewardLabel.toUpperCase()} · PORTALS OPEN!`
+        : `HIDDEN RELIC UNLOCKED: ${res.rewardLabel.toUpperCase()}`,
       color: res.colorHex,
-      timer: 2.5,
+      timer: 2.8,
     };
     this.compendium.relicsClaimed = Math.max(
       this.compendium.relicsClaimed,
@@ -1943,7 +1993,15 @@ export class SamuraiGameEngine {
     this.seedTitleAmbientPetals();
   }
 
+  public continuePlaying(): void {
+    if (this.phase !== 'gameover' || !this.outcome?.victory) return;
+    this.outcome = null;
+    this.invulnTimer = Math.max(this.invulnTimer, 1.0);
+    this.setPhase('playing');
+  }
+
   public switchStance(next: ElementType): void {
+    if (next !== 'kaze' && !this.isSkillUnlocked('stances-burst')) return;
     if (this.stance === next) return;
     this.stance = next;
     this.skillMaxCooldown = STANCES[next].skillCooldown;
@@ -2032,31 +2090,17 @@ export class SamuraiGameEngine {
     const roster = realmDef.enemyRoster;
     if (this.isValleyRealm() || roster.length === 0) return;
     const diff = realmDef.difficultyTier;
-
-    // Himavat Alpine Peaks: strictly limited number of relentless Yeti & Bigfoot guardians
-    const offsets: Array<[number, number]> = this.isAlpineRealm()
-      ? [
-          [13.5, -3.5],
-          [-13.5, -5.0],
-          [14.5, 11.5],
-          [-14.5, 12.0],
-        ]
-      : [
-          [11.5, -1.5],
-          [14.5, 1.5],
-          [17.5, -3.5],
-          [13.5, 3.0],
-          [-14.5, -2.5],
-          [-16.5, 4.0],
-          [5.5, 13.5],
-          [-5.5, 14.5],
-        ];
+    const offsets = buildInitialEncounterOffsets(this.isAlpineRealm());
 
     for (let i = 0; i < offsets.length; i++) {
       const [dx, dy] = offsets[i];
       const archetype = roster[i % roster.length];
       const spot = this.findNearestWalkableSpot(this.world.spawnX + dx, this.world.spawnY + dy);
-      if (spot && !this.world.isInMonumentSanctuary(spot[0], spot[1], 3.5)) {
+      if (
+        spot &&
+        !this.world.isInMonumentSanctuary(spot[0], spot[1], 3.5) &&
+        !isInsideSpawnSafeZone(spot[0], spot[1], this.world.spawnX, this.world.spawnY)
+      ) {
         this.enemies.push(createEnemy(this.nextEnemyId++, archetype, spot[0], spot[1], diff));
       }
     }
@@ -2089,8 +2133,12 @@ export class SamuraiGameEngine {
     if (this.phase === 'gameover') {
       if (code === 'Enter' || code === 'Space') {
         e.preventDefault();
-        // Play Again stays on the exact map the player was currently playing on!
-        this.startNewGame(undefined, this.world.realmId);
+        if (this.outcome?.victory) {
+          this.continuePlaying();
+        } else {
+          // Play Again stays on the exact map the player was currently playing on!
+          this.startNewGame(undefined, this.world.realmId);
+        }
       }
       return;
     }
@@ -2234,7 +2282,6 @@ export class SamuraiGameEngine {
         this.stepGame(FIXED_STEP);
         this.simAccumulator -= FIXED_STEP;
       }
-      this.justPressedKeys.clear();
     }
 
     this.renderFrame();
@@ -2441,6 +2488,7 @@ export class SamuraiGameEngine {
     }
 
     this.processPlayerInput(dt);
+    this.justPressedKeys.clear();
     if (this.phase !== 'playing') return;
     this.updateProjectiles(dt);
     this.updateEnemies(dt);
@@ -2864,22 +2912,22 @@ export class SamuraiGameEngine {
         this.dashBufferTimer = 0.12;
       }
     }
-    if (this.justPressedKeys.has('KeyE') || this.justPressedKeys.has('KeyL')) {
+    if ((this.justPressedKeys.has('KeyE') || this.justPressedKeys.has('KeyL')) && this.isSkillUnlocked('skill')) {
       this.skillBufferTimer = 0.13;
     }
-    if (this.justPressedKeys.has('KeyQ') || this.justPressedKeys.has('Semicolon')) {
+    if ((this.justPressedKeys.has('KeyQ') || this.justPressedKeys.has('Semicolon')) && this.isSkillUnlocked('stances-burst')) {
       this.tryElementalBurst();
     }
     if (this.justPressedKeys.has('KeyK')) {
       this.triggerPerfectParry();
     }
-    if (this.justPressedKeys.has('KeyR')) {
+    if (this.justPressedKeys.has('KeyR') && this.isSkillUnlocked('blade-wave')) {
       this.triggerBladeWave();
     }
-    if (this.justPressedKeys.has('KeyB')) {
+    if (this.justPressedKeys.has('KeyB') && this.isSkillUnlocked('sky-plunge')) {
       this.triggerSkyPlunge();
     }
-    if (this.justPressedKeys.has('KeyN')) {
+    if (this.justPressedKeys.has('KeyN') && this.isSkillUnlocked('cyclone')) {
       this.triggerCycloneSlash();
     }
     if (this.justPressedKeys.has('KeyF')) {
@@ -2889,6 +2937,13 @@ export class SamuraiGameEngine {
     if (this.attackBufferTimer > 0) this.attackBufferTimer -= dt;
     if (this.dashBufferTimer > 0) this.dashBufferTimer -= dt;
     if (this.skillBufferTimer > 0) this.skillBufferTimer -= dt;
+    if (this.parryBufferTimer > 0) {
+      this.parryBufferTimer -= dt;
+      if (this.parryCooldown <= 0) {
+        this.parryBufferTimer = 0;
+        this.triggerPerfectParry();
+      }
+    }
 
     if (this.attackCooldown > 0) this.attackCooldown -= dt;
     if (this.dashCooldown > 0) this.dashCooldown -= dt;
@@ -3526,16 +3581,24 @@ export class SamuraiGameEngine {
   }
 
   public triggerPerfectParry(): void {
-    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen) return;
-    if (this.parryCooldown > 0) return;
-    this.parryActiveTimer = 0.42;
-    this.parryCooldown = 0.85;
+    if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.valleyDeath) return;
+    if (this.parryCooldown > 0) {
+      this.parryBufferTimer = 0.14;
+      return;
+    }
+    this.parryBufferTimer = 0;
+    // Allow responsive parry cancel out of late slash recovery
+    this.attackCooldown = Math.min(this.attackCooldown, 0.06);
+    this.attackBufferTimer = 0;
+    this.parryActiveTimer = 0.46;
+    this.parryCooldown = 0.78;
     this.audio.playShieldBlock();
     this.emitHud();
   }
 
   public triggerCycloneSlash(): void {
     if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen) return;
+    if (!this.isSkillUnlocked('cyclone')) return;
     if (this.cycloneCooldown > 0 || this.playerStamina < 28) return;
     const sword = SWORDS[this.armory.equippedSword];
     const trailProfile = resolveElementalTrailProfile(this.stance, this.armory.equippedSword);
@@ -3575,6 +3638,7 @@ export class SamuraiGameEngine {
 
   public triggerBladeWave(): void {
     if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen) return;
+    if (!this.isSkillUnlocked('blade-wave')) return;
     if (this.bladeWaveCooldown > 0) return;
     const sword = SWORDS[this.armory.equippedSword];
     this.bladeWaveCooldown = 4.5;
@@ -3608,6 +3672,7 @@ export class SamuraiGameEngine {
 
   public triggerSkyPlunge(): void {
     if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen) return;
+    if (!this.isSkillUnlocked('sky-plunge')) return;
     if (this.plungeCooldown > 0 || this.plungeAirTimer > 0 || this.playerStamina < 32) return;
     this.playerStamina -= 32;
     this.plungeCooldown = 5.0;
@@ -3913,10 +3978,10 @@ export class SamuraiGameEngine {
     enemy.vx = dirX * knockback * poiseKbScale;
     enemy.vy = dirY * knockback * poiseKbScale;
     const isIceBlade = this.armory.equippedSword === 'ice';
-    // Yeti & Bigfoot have iron mountain poise — basic heavy hits cannot stunlock them (only Reactions or Perfect Parry stagger them!)
-    if (!isAlpineTitan && (heavy || isIceBlade) && enemy.state !== 'stagger') {
+    // Interrupt enemy attack windup cleanly on heavy hits or elemental Ice stagger (Titans keep mountain poise)
+    if (!isAlpineTitan && (heavy || isIceBlade || (enemy.state === 'windup' && triggeredReaction)) && enemy.state !== 'stagger') {
       enemy.state = 'stagger';
-      enemy.stateTimer = isIceBlade ? 0.62 : 0.24;
+      enemy.stateTimer = isIceBlade ? 0.62 : 0.28;
       enemy.hasAttackToken = false;
     }
 
@@ -3926,10 +3991,12 @@ export class SamuraiGameEngine {
     );
     this.audio.playHit(heavy || triggeredReaction);
 
-    if (heavy || triggeredReaction) {
-      this.hitstopTimer = Math.max(this.hitstopTimer, triggeredReaction ? 0.05 : 0.032);
-      this.cameraTrauma = Math.min(1, this.cameraTrauma + (triggeredReaction ? 0.42 : 0.22));
-    }
+    const hitStop = triggeredReaction ? 0.055 : heavy ? 0.036 : 0.020;
+    this.hitstopTimer = Math.max(this.hitstopTimer, hitStop);
+    this.cameraTrauma = Math.min(
+      1,
+      this.cameraTrauma + (triggeredReaction ? 0.42 : heavy ? 0.24 : 0.10)
+    );
 
     // ASCII Blood Splatters on ground & nearby walls + arcing blood droplets on hit
     const enemyDeathStyle = getDeathBurstStyle(enemy.archetype);
@@ -4076,6 +4143,7 @@ export class SamuraiGameEngine {
     this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.36);
     this.grantXp(enemy.xpValue);
     this.checkRealmProgression();
+    this.syncUnlockedSkills(true);
 
     const dirX = hitDirX !== 0 || hitDirY !== 0 ? hitDirX : Math.cos(this.playerAngle);
     const dirY = hitDirX !== 0 || hitDirY !== 0 ? hitDirY : Math.sin(this.playerAngle);
@@ -4084,9 +4152,11 @@ export class SamuraiGameEngine {
 
   private grantXp(amount: number): void {
     this.playerXp += amount;
+    let leveledUp = false;
     while (this.playerXp >= this.playerXpToNext) {
       this.playerXp -= this.playerXpToNext;
       this.playerLevel++;
+      leveledUp = true;
       this.playerXpToNext = xpRequiredForLevel(this.playerLevel);
       this.playerMaxHp += 18;
       this.playerHp = this.playerMaxHp;
@@ -4094,6 +4164,9 @@ export class SamuraiGameEngine {
       this.playerAttackPower += 4;
       this.audio.playShrineChime();
       this.reactionBanner = { text: `LEVEL ${this.playerLevel} REACHED`, color: '#f5d27a', timer: 1.6 };
+    }
+    if (leveledUp) {
+      this.syncUnlockedSkills(true);
     }
   }
 
@@ -4187,9 +4260,12 @@ export class SamuraiGameEngine {
     }
 
     const playerInSanctuary = this.world.isInMonumentSanctuary(this.playerX, this.playerY, 2.0);
+    const playerInSpawnSafe = isInsideSpawnSafeZone(this.playerX, this.playerY, this.world.spawnX, this.world.spawnY);
+    const playerSafe = playerInSanctuary || playerInSpawnSafe;
     const isWallBlocked = (tx: number, ty: number) => this.world.isOpaque(tx, ty);
     const isEnemyWalkable = (wx: number, wy: number) => {
       if (this.world.isInMonumentSanctuary(wx, wy, 3.0)) return false;
+      if (isInsideSpawnSafeZone(wx, wy, this.world.spawnX, this.world.spawnY)) return false;
       const r = 0.22;
       return (
         this.world.isWalkable(wx - r, wy - r) &&
@@ -4202,7 +4278,7 @@ export class SamuraiGameEngine {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const enemy = this.enemies[i];
       const isRelentlessTitan = enemy.archetype === 'yeti' || enemy.archetype === 'bigfoot';
-      const despawnDist = isRelentlessTitan ? 64 : 46;
+      const despawnDist = isRelentlessTitan ? 64 : 52;
       if (
         Math.hypot(enemy.x - this.playerX, enemy.y - this.playerY) > despawnDist ||
         this.world.isInMonumentSanctuary(enemy.x, enemy.y, 1.5)
@@ -4211,28 +4287,30 @@ export class SamuraiGameEngine {
         continue;
       }
 
-      // When the player explores inside a peaceful monument sanctuary, enemies lose aggro & hold back outside
-      const targetX = playerInSanctuary ? enemy.homeX : this.playerX;
-      const targetY = playerInSanctuary ? enemy.homeY : this.playerY;
+      // Hold enemies outside both Monument Sanctuaries and the Spawn Sanctuary so new/idle players never get killed at spawn
+      const targetX = playerSafe ? enemy.homeX : this.playerX;
+      const targetY = playerSafe ? enemy.homeY : this.playerY;
 
       const wasToken = enemy.hasAttackToken;
+      const realmMaxTokens = REALMS[this.world.realmId].difficultyTier <= 1.2 ? 2 : MAX_ATTACK_TOKENS;
       const ev = stepEnemyBehavior(
         enemy,
         targetX,
         targetY,
         dt,
         activeTokens,
-        playerInSanctuary ? 0 : MAX_ATTACK_TOKENS,
+        playerSafe ? 0 : realmMaxTokens,
         isEnemyWalkable,
-        isWallBlocked
+        isWallBlocked,
+        this.enemies
       );
       if (!wasToken && enemy.hasAttackToken) activeTokens++;
       if (wasToken && !enemy.hasAttackToken) activeTokens = Math.max(0, activeTokens - 1);
 
-      if (ev.windupStarted && !playerInSanctuary) {
+      if (ev.windupStarted && !playerSafe) {
         this.audio.playTelegraph();
       }
-      if (ev.slamAoeRadius > 0 && !playerInSanctuary) {
+      if (ev.slamAoeRadius > 0 && !playerSafe) {
         if (isRelentlessTitan) {
           this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.62);
           this.spawnAlpineSmashBurst(enemy.x, enemy.y, enemy.archetype);
@@ -4242,7 +4320,7 @@ export class SamuraiGameEngine {
         }
       }
       if (
-        !playerInSanctuary &&
+        !playerSafe &&
         ev.meleeHitDamage > 0 &&
         hasLineOfSight(enemy.x, enemy.y, this.playerX, this.playerY, isWallBlocked)
       ) {
@@ -4257,7 +4335,7 @@ export class SamuraiGameEngine {
         });
       }
       if (
-        !playerInSanctuary &&
+        !playerSafe &&
         ev.fireProjectile &&
         hasLineOfSight(enemy.x, enemy.y, this.playerX, this.playerY, isWallBlocked)
       ) {
@@ -4476,8 +4554,13 @@ export class SamuraiGameEngine {
     const maxCap = this.isAlpineRealm() ? MAX_ACTIVE_ALPINE_ENEMIES : MAX_ACTIVE_ENEMIES;
     this.enemySpawnTimer -= dt;
     if (this.enemySpawnTimer > 0 || this.enemies.length >= maxCap) return;
-    this.enemySpawnTimer = this.isAlpineRealm() ? 14.0 : 2.5;
-    if (this.world.isInMonumentSanctuary(this.playerX, this.playerY, 2.0)) return;
+    this.enemySpawnTimer = this.isAlpineRealm() ? 14.0 : 5.5;
+    if (
+      this.world.isInMonumentSanctuary(this.playerX, this.playerY, 2.0) ||
+      isInsideSpawnSafeZone(this.playerX, this.playerY, this.world.spawnX, this.world.spawnY, SPAWN_SAFE_RADIUS + 2)
+    ) {
+      return;
+    }
 
     const realmDef = REALMS[this.world.realmId];
     const distFromSpawn = Math.hypot(this.playerX - this.world.spawnX, this.playerY - this.world.spawnY);
@@ -4488,11 +4571,17 @@ export class SamuraiGameEngine {
     const dist =
       this.isAlpineRealm() && this.viewMode === 'first-person'
         ? 11 + Math.random() * 5
-        : 15 + Math.random() * 12;
+        : 16 + Math.random() * 11;
     const sx = Math.max(5, Math.min(WORLD_WIDTH - 6, this.playerX + Math.cos(angle) * dist));
     const sy = Math.max(5, Math.min(WORLD_HEIGHT - 6, this.playerY + Math.sin(angle) * dist));
     const spot = this.findNearestWalkableSpot(sx, sy);
-    if (!spot || this.world.isInMonumentSanctuary(spot[0], spot[1], 3.5)) return;
+    if (
+      !spot ||
+      this.world.isInMonumentSanctuary(spot[0], spot[1], 3.5) ||
+      isInsideSpawnSafeZone(spot[0], spot[1], this.world.spawnX, this.world.spawnY)
+    ) {
+      return;
+    }
 
     const roster = realmDef.enemyRoster;
     const archetype: EnemyArchetype = roster[Math.floor(Math.random() * roster.length)];
@@ -4570,9 +4659,17 @@ export class SamuraiGameEngine {
       return;
     }
 
+    const portalsOpen = this.isPortalsOpenNow();
     for (const p of this.world.portals) {
       if (Math.hypot(p.x + 0.5 - this.playerX, p.y + 0.5 - this.playerY) <= 3.4) {
-        this.interactPrompt = `[F] Enter Portal -> ${REALMS[p.targetRealm].name}`;
+        if (portalsOpen) {
+          this.interactPrompt = `[F] Enter Portal -> ${REALMS[p.targetRealm].name}`;
+        } else {
+          const questId = REALMS[this.world.realmId].realmQuestId;
+          const questTitle =
+            (questId ? HIDDEN_QUESTS.find((q) => q.id === questId)?.title : undefined) ?? 'First Quest';
+          this.interactPrompt = `Dormant Gate — Claim ${questTitle} to Unseal Portals`;
+        }
         return;
       }
     }
@@ -4672,9 +4769,19 @@ export class SamuraiGameEngine {
       return;
     }
 
+    const portalsOpen = this.isPortalsOpenNow();
     for (const p of this.world.portals) {
       if (Math.hypot(p.x + 0.5 - this.playerX, p.y + 0.5 - this.playerY) <= 3.4) {
-        this.warpToRealm(p.targetRealm);
+        if (portalsOpen) {
+          this.warpToRealm(p.targetRealm);
+        } else {
+          this.reactionBanner = {
+            text: 'PORTAL SEALED — CLAIM FIRST RELIC QUEST TO UNSEAL!',
+            color: '#f59e0b',
+            timer: 2.2,
+          };
+          this.emitHud();
+        }
         return;
       }
     }
@@ -4763,6 +4870,7 @@ export class SamuraiGameEngine {
         }
 
         this.checkRealmProgression();
+        this.syncUnlockedSkills(true);
         this.emitHud();
         return;
       }
@@ -5243,6 +5351,7 @@ export class SamuraiGameEngine {
         oxygenRatio: this.playerOxygen / this.playerMaxOxygen,
         secretCaveUnlocked: this.secretCaveUnlocked,
         sakuraProximity,
+        portalsOpen: this.isPortalsOpenNow(),
         valleyDeath: this.valleyDeath,
         viewTransitionFlash: this.viewTransitionFlash,
       };
@@ -5344,6 +5453,7 @@ export class SamuraiGameEngine {
           oxygenRatio: this.playerOxygen / this.playerMaxOxygen,
           secretCaveUnlocked: this.secretCaveUnlocked,
           unlockedRealms: this.campaign.unlockedRealms,
+          portalsOpen: this.isPortalsOpenNow(),
           valleyDeath: this.valleyDeath,
         },
         this.visibleLightsScratch,
@@ -5443,7 +5553,7 @@ export class SamuraiGameEngine {
             this.world.shrines,
             this.enemies,
             this.crocodiles,
-            this.world.portals,
+            this.isPortalsOpenNow() ? this.world.portals : [],
             this.world.relicAltars,
             this.world.monuments,
             this.isCanyonRealm() && this.secretCaveUnlocked ? this.world.secretCave : null,
@@ -5579,6 +5689,23 @@ export class SamuraiGameEngine {
       birdFollowingActive: this.birdFollowingActive,
       secretCaveUnlocked: this.secretCaveUnlocked,
       secretRealmUnlocked: this.campaign.unlockedRealms.includes('emerald-sanctuary'),
+      unlockedSkills: [...this.unlockedSkills],
+      portalsOpen: this.isPortalsOpenNow(),
+      ...resolveActiveObjective({
+        realmId: this.world.realmId,
+        playerX: this.playerX,
+        playerY: this.playerY,
+        playerAngle: this.playerAngle,
+        shrines: this.world.shrines,
+        relicAltars: this.world.relicAltars,
+        portals: this.world.portals,
+        portalsOpen: this.isPortalsOpenNow(),
+        realmKills: realmStats.kills,
+        secretCaveUnlocked: this.secretCaveUnlocked,
+        secretCave: this.world.secretCave,
+        wildlife: this.wildlife,
+        birdFollowSec: this.birdFollowSec,
+      }),
       soundscape: this.settings.soundscape,
       soundscapeLabel: (() => {
         if (this.settings.soundscape === 'off') return 'Nature Only';

@@ -252,6 +252,7 @@ export interface FirstPersonViewState {
   submergedWaterZ?: number;
   oxygenRatio?: number;
   unlockedRealms?: readonly RealmId[];
+  portalsOpen?: boolean;
   secretCaveUnlocked?: boolean;
   valleyDeath?: ValleyDeathAnimState | null;
 }
@@ -2964,7 +2965,8 @@ export class WolfensteinAsciiRenderer {
           obj.relic,
           view.unlockedRealms,
           obj.monument,
-          Boolean(view.secretCaveUnlocked)
+          Boolean(view.secretCaveUnlocked),
+          view.portalsOpen !== false
         );
       } else if (obj.kind === 'monument' && obj.monument) {
         const insideInterior = isPointInsideMonumentInterior(view.camX, view.camY, obj.monument);
@@ -3287,7 +3289,8 @@ export class WolfensteinAsciiRenderer {
     relic?: RelicAltarPoint,
     unlockedRealms?: readonly RealmId[],
     monument?: MonumentPoint,
-    secretCaveUnlocked = false
+    secretCaveUnlocked = false,
+    portalsOpen = true
   ): void {
     const baseH = rows / depth;
     const baseW = (cols * 0.56) / depth; // Account for micro-ASCII cell aspect ratio (~5:9)
@@ -4092,7 +4095,7 @@ export class WolfensteinAsciiRenderer {
 
           if (inArchStone) {
             hit = true;
-            const rune = Math.sin(u * 20 + v * 16 + tSec * 4) > 0.72;
+            const rune = portalsOpen && Math.sin(u * 20 + v * 16 + tSec * 4) > 0.72;
             if (rune) {
               emissive = true;
               ch = 42; // '*' glowing carved portal glyph
@@ -4105,15 +4108,15 @@ export class WolfensteinAsciiRenderer {
               bold = 1;
             } else {
               ch = v > 0.88 ? 61 : 35; // '=' '#' dark obsidian gate
-              fr = 112;
-              fg = 108;
-              fb = 132;
+              fr = portalsOpen ? 112 : 76;
+              fg = portalsOpen ? 108 : 74;
+              fb = portalsOpen ? 132 : 88;
               br = 34;
               bg = 30;
               bb = 44;
-              bold = 1;
+              bold = portalsOpen ? 1 : 0;
             }
-          } else if (ellDist < 0.78) {
+          } else if (portalsOpen && ellDist < 0.78) {
             // Animated swirling multi-ring dimensional vortex
             hit = true;
             emissive = true;
@@ -4198,9 +4201,9 @@ export class WolfensteinAsciiRenderer {
       }
     }
 
-    // Crisp floating overhead beacon labels for 3D Portals & Unclaimed Hidden Relic Altars
+    // Crisp floating overhead beacon labels for active 3D Portals & Unclaimed Hidden Relic Altars
     if (
-      (tile === TileType.Portal || (tile === TileType.RelicAltar && !relic?.claimed)) &&
+      ((tile === TileType.Portal && portalsOpen) || (tile === TileType.RelicAltar && !relic?.claimed)) &&
       startY > 2 &&
       screenX >= 8 &&
       screenX < cols - 8 &&
@@ -4513,14 +4516,14 @@ export class WolfensteinAsciiRenderer {
       }
       const isAlpineTitan = enemy.archetype === 'yeti' || enemy.archetype === 'bigfoot';
       if (enemy.state === 'windup') {
-        const warnText = isAlpineTitan ? 'SMASH!!' : '!!!';
+        const warnText = isAlpineTitan ? '!! SMASH !!' : '[ ! PARRY ! ]';
         terminal.drawText(
           Math.max(1, screenX - Math.floor(warnText.length / 2)),
           Math.max(0, barY - 1),
           warnText,
           255,
-          windupBlink ? 245 : 88,
-          72,
+          windupBlink ? 245 : 96,
+          windupBlink ? 92 : 68,
           1
         );
       } else if (isAlpineTitan && enemy.state === 'attack') {

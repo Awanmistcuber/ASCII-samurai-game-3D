@@ -8,6 +8,7 @@ interface GameOverModalProps {
   outcome: RunOutcomeSnapshot;
   onPlayAgain: () => void;
   onReturnToTitle: () => void;
+  onContinuePlaying?: () => void;
   onRespawnAtCheckpoint?: () => void;
 }
 
@@ -137,6 +138,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   outcome,
   onPlayAgain,
   onReturnToTitle,
+  onContinuePlaying,
   onRespawnAtCheckpoint,
 }) => {
   const isNewBest = outcome.score > 0 && outcome.score >= outcome.bestScore;
@@ -161,147 +163,165 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
       aria-modal="true"
       aria-label={outcome.victory ? 'Realm Purified Victory' : 'Samurai Fallen'}
     >
-      <div className="w-full max-w-[500px] border border-[#4a3e36] bg-[#131116] text-[#ece4d6] p-4 sm:p-6 shadow-2xl max-h-[92dvh] overflow-y-auto">
-        {/* Top Banner: Realm & Outcome Heading */}
-        <div className="flex items-center justify-between gap-2 text-[11px] font-terminal tracking-widest text-[#b5a794] mb-1">
-          <span>
+      <div className="w-full max-w-[500px] border border-[#4a3e36] bg-[#131116] text-[#ece4d6] shadow-2xl max-h-[94dvh] flex flex-col overflow-hidden">
+        {/* Top Banner: Realm & Outcome Heading (Pinned) */}
+        <div className="shrink-0 px-4 pt-3.5 pb-2.5 sm:px-6 sm:pt-5 sm:pb-3 border-b border-[#2a2320]">
+          <div className="flex items-center justify-between gap-2 text-[11px] font-terminal tracking-widest text-[#b5a794] mb-1">
+            <span>
+              {outcome.victory
+                ? 'CELESTIAL CAMPAIGN COMPLETE'
+                : `MAP ${outcome.realmIndex}/${REALM_ORDER.length} · ${outcome.realmName.toUpperCase()}`}
+            </span>
+            <span className="text-[#8e8170] truncate max-w-[175px]">
+              {outcome.biomeName}
+            </span>
+          </div>
+
+          <h2
+            className="font-display text-2xl sm:text-3xl font-bold tracking-wide leading-tight"
+            style={{ color: outcome.victory ? '#5eead4' : '#ef6b64' }}
+          >
+            {outcome.victory ? 'REALM PURIFIED' : 'BLADE SHATTERED'}
+          </h2>
+          <p className="text-xs text-[#b8aa96] mt-1 leading-snug">
             {outcome.victory
-              ? 'CELESTIAL CAMPAIGN COMPLETE'
-              : `MAP ${outcome.realmIndex}/${REALM_ORDER.length} · ${outcome.realmName.toUpperCase()}`}
-          </span>
-          <span className="text-[#8e8170] truncate max-w-[175px]">
-            {outcome.biomeName}
-          </span>
+              ? 'Your katana shattered the final curse and brought enduring balance to the realms.'
+              : 'Your journey ended on the field of battle. Review the chronicle below and strike anew.'}
+          </p>
         </div>
 
-        <h2
-          className="font-display text-3xl font-bold tracking-wide mb-1.5"
-          style={{ color: outcome.victory ? '#5eead4' : '#ef6b64' }}
+        {/* Scrollable Middle Panel: Defeat Cause Attribution + Final Stats */}
+        <div
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y px-4 py-3 sm:px-6 sm:py-4"
+          style={{ WebkitOverflowScrolling: 'touch' }}
         >
-          {outcome.victory ? 'REALM PURIFIED' : 'BLADE SHATTERED'}
-        </h2>
-        <p className="text-xs text-[#b8aa96] mb-4 leading-relaxed">
-          {outcome.victory
-            ? 'Your katana shattered the final curse and brought enduring balance to the realms.'
-            : 'Your journey ended on the field of battle. Review the chronicle below and strike anew.'}
-        </p>
-
-        {/* Visual Summary Panel: Defeat Cause Attribution + Final Stats */}
-        <section
-          aria-label="Final Stats"
-          className="border border-[#382f2b] bg-[#17141b] p-4 mb-5"
-        >
-          <div className="flex items-center justify-between border-b border-[#2b2421] pb-2 mb-3">
-            <h3 className="text-[11px] font-terminal font-bold tracking-[0.2em] text-[#e5c896]">
-              FINAL STATS
-            </h3>
-            <div className="flex items-center gap-2 font-terminal text-[10px]">
-              <span className="text-[#b5a794]">LV.{outcome.level} SAMURAI</span>
-              {isNewBest && (
-                <span className="px-1.5 py-0.5 bg-[#312617] border border-[#b68d40] text-[#fde047] font-bold">
-                  NEW BEST
-                </span>
-              )}
+          <section
+            aria-label="Final Stats"
+            className="border border-[#382f2b] bg-[#17141b] p-3 sm:p-4"
+          >
+            <div className="flex items-center justify-between border-b border-[#2b2421] pb-2 mb-3">
+              <h3 className="text-[11px] font-terminal font-bold tracking-[0.2em] text-[#e5c896]">
+                FINAL STATS
+              </h3>
+              <div className="flex items-center gap-2 font-terminal text-[10px]">
+                <span className="text-[#b5a794]">LV.{outcome.level} SAMURAI</span>
+                {isNewBest && (
+                  <span className="px-1.5 py-0.5 bg-[#312617] border border-[#b68d40] text-[#fde047] font-bold">
+                    NEW BEST
+                  </span>
+                )}
+              </div>
             </div>
-          </div>
 
-          {/* Cause of Defeat Visual Banner */}
-          {!outcome.victory && defeatCause && (
-            <div
-              className="flex items-center gap-3.5 p-3 mb-3.5 border border-[#5b2c2a]"
-              style={{ backgroundColor: 'rgba(34, 15, 18, 0.85)' }}
+            {/* Cause of Defeat Visual Banner */}
+            {!outcome.victory && defeatCause && (
+              <div
+                className="flex items-center gap-3 p-2.5 sm:p-3 mb-3 border border-[#5b2c2a]"
+                style={{ backgroundColor: 'rgba(34, 15, 18, 0.85)' }}
+              >
+                <DefeatEmblem cause={defeatCause} />
+                <div className="min-w-0 flex-1">
+                  <div className="text-[10px] font-terminal tracking-wider text-[#f49088]">
+                    {causeCategory}
+                  </div>
+                  <div className="font-display text-base sm:text-lg font-bold text-[#fff3ea] leading-tight mt-0.5 truncate">
+                    {defeatCause.name}
+                  </div>
+                  <div className="text-[11px] font-terminal text-[#c9b4a8] mt-0.5 truncate">
+                    {defeatCause.detail} · {outcome.biomeName}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Core Final Run Metrics Grid */}
+            <div className="grid grid-cols-2 gap-2">
+              {/* Total Kills */}
+              <div className="p-2.5 bg-[#110f14] border border-[#2d2623]">
+                <div className="text-[10px] font-terminal tracking-wider text-[#9c8e7b]">
+                  TOTAL KILLS
+                </div>
+                <div className="text-lg sm:text-xl font-terminal font-bold tabular-nums text-[#f7efe2] mt-0.5">
+                  {outcome.enemiesDefeated.toLocaleString()}
+                </div>
+                <div className="text-[10px] font-terminal text-[#8e8170] mt-0.5 tabular-nums">
+                  {outcome.reactionsTriggered} Elemental Reactions
+                </div>
+              </div>
+
+              {/* Run Duration */}
+              <div className="p-2.5 bg-[#110f14] border border-[#2d2623]">
+                <div className="text-[10px] font-terminal tracking-wider text-[#9c8e7b]">
+                  RUN DURATION
+                </div>
+                <div className="text-lg sm:text-xl font-terminal font-bold tabular-nums text-[#93c5fd] mt-0.5">
+                  {formatRunDuration(outcome.playTime)}
+                </div>
+                <div className="text-[10px] font-terminal text-[#8e8170] mt-0.5 tabular-nums">
+                  Level {outcome.level} Reached
+                </div>
+              </div>
+
+              {/* Score & Personal Best */}
+              <div className="p-2.5 bg-[#110f14] border border-[#2d2623]">
+                <div className="text-[10px] font-terminal tracking-wider text-[#9c8e7b]">
+                  FINAL SCORE
+                </div>
+                <div className="text-base sm:text-lg font-terminal font-bold tabular-nums text-[#f7efe2] mt-0.5">
+                  {outcome.score.toLocaleString()}
+                </div>
+                <div className="text-[10px] font-terminal text-[#8e8170] mt-0.5 tabular-nums">
+                  Best {outcome.bestScore.toLocaleString()}
+                </div>
+              </div>
+
+              {/* Shrines / Checkpoints Visual Bar */}
+              <div className="p-2.5 bg-[#110f14] border border-[#2d2623]">
+                <div className="flex items-center justify-between text-[10px] font-terminal tracking-wider text-[#9c8e7b]">
+                  <span>{isCanyonOutcome ? 'CHECKPOINTS' : 'SHRINES'}</span>
+                  <span className="text-[#e8b878] font-bold tabular-nums">
+                    {outcome.shrinesAttuned}/{outcome.totalShrines}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 mt-2 mb-1.5" aria-hidden="true">
+                  {Array.from({ length: shrineSegments }).map((_, idx) => {
+                    const lit = idx < outcome.shrinesAttuned;
+                    return (
+                      <div
+                        key={idx}
+                        className="h-2 flex-1 border"
+                        style={{
+                          backgroundColor: lit ? '#e8b878' : '#1c1820',
+                          borderColor: lit ? '#f5d27a' : '#322a26',
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+                <div className="text-[10px] font-terminal text-[#8e8170]">
+                  {outcome.shrinesAttuned >= outcome.totalShrines
+                    ? isCanyonOutcome
+                      ? 'All Checkpoints Reached'
+                      : 'All Torii Restored'
+                    : `${outcome.totalShrines - outcome.shrinesAttuned} Remaining`}
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        {/* Pinned Action Buttons Footer (always visible above fold, even on 540px height) */}
+        <div className="shrink-0 px-4 py-3 sm:px-6 sm:py-4 border-t border-[#2a2320] bg-[#131116] grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5">
+          {outcome.victory && onContinuePlaying && (
+            <button
+              type="button"
+              data-continue-playing="true"
+              onClick={onContinuePlaying}
+              className="min-[360px]:col-span-2 w-full min-h-[44px] min-w-0 px-5 py-2.5 bg-[#0d9488] hover:bg-[#14b8a6] text-[#f0fdfa] font-semibold text-sm leading-snug text-center rounded-sm cursor-pointer whitespace-normal break-words"
             >
-              <DefeatEmblem cause={defeatCause} />
-              <div className="min-w-0 flex-1">
-                <div className="text-[10px] font-terminal tracking-wider text-[#f49088]">
-                  {causeCategory}
-                </div>
-                <div className="font-display text-lg font-bold text-[#fff3ea] leading-tight mt-0.5 truncate">
-                  {defeatCause.name}
-                </div>
-                <div className="text-[11px] font-terminal text-[#c9b4a8] mt-0.5 truncate">
-                  {defeatCause.detail} · {outcome.biomeName}
-                </div>
-              </div>
-            </div>
+              Continue Playing
+            </button>
           )}
-
-          {/* Core Final Run Metrics Grid */}
-          <div className="grid grid-cols-2 gap-2.5">
-            {/* Total Kills */}
-            <div className="p-3 bg-[#110f14] border border-[#2d2623]">
-              <div className="text-[10px] font-terminal tracking-wider text-[#9c8e7b]">
-                TOTAL KILLS
-              </div>
-              <div className="text-xl font-terminal font-bold tabular-nums text-[#f7efe2] mt-0.5">
-                {outcome.enemiesDefeated.toLocaleString()}
-              </div>
-              <div className="text-[10px] font-terminal text-[#8e8170] mt-0.5 tabular-nums">
-                {outcome.reactionsTriggered} Elemental Reactions
-              </div>
-            </div>
-
-            {/* Run Duration */}
-            <div className="p-3 bg-[#110f14] border border-[#2d2623]">
-              <div className="text-[10px] font-terminal tracking-wider text-[#9c8e7b]">
-                RUN DURATION
-              </div>
-              <div className="text-xl font-terminal font-bold tabular-nums text-[#93c5fd] mt-0.5">
-                {formatRunDuration(outcome.playTime)}
-              </div>
-              <div className="text-[10px] font-terminal text-[#8e8170] mt-0.5 tabular-nums">
-                Level {outcome.level} Reached
-              </div>
-            </div>
-
-            {/* Score & Personal Best */}
-            <div className="p-3 bg-[#110f14] border border-[#2d2623]">
-              <div className="text-[10px] font-terminal tracking-wider text-[#9c8e7b]">
-                FINAL SCORE
-              </div>
-              <div className="text-lg font-terminal font-bold tabular-nums text-[#f7efe2] mt-0.5">
-                {outcome.score.toLocaleString()}
-              </div>
-              <div className="text-[10px] font-terminal text-[#8e8170] mt-0.5 tabular-nums">
-                Best {outcome.bestScore.toLocaleString()}
-              </div>
-            </div>
-
-            {/* Shrines / Checkpoints Visual Bar */}
-            <div className="p-3 bg-[#110f14] border border-[#2d2623]">
-              <div className="flex items-center justify-between text-[10px] font-terminal tracking-wider text-[#9c8e7b]">
-                <span>{isCanyonOutcome ? 'CHECKPOINTS' : 'SHRINES'}</span>
-                <span className="text-[#e8b878] font-bold tabular-nums">
-                  {outcome.shrinesAttuned}/{outcome.totalShrines}
-                </span>
-              </div>
-              <div className="flex items-center gap-1 mt-2 mb-1.5" aria-hidden="true">
-                {Array.from({ length: shrineSegments }).map((_, idx) => {
-                  const lit = idx < outcome.shrinesAttuned;
-                  return (
-                    <div
-                      key={idx}
-                      className="h-2 flex-1 border"
-                      style={{
-                        backgroundColor: lit ? '#e8b878' : '#1c1820',
-                        borderColor: lit ? '#f5d27a' : '#322a26',
-                      }}
-                    />
-                  );
-                })}
-              </div>
-              <div className="text-[10px] font-terminal text-[#8e8170]">
-                {outcome.shrinesAttuned >= outcome.totalShrines
-                  ? isCanyonOutcome
-                    ? 'All Checkpoints Reached'
-                    : 'All Torii Restored'
-                  : `${outcome.totalShrines - outcome.shrinesAttuned} Remaining`}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5">
           {!outcome.victory && outcome.canRespawnAtCheckpoint && onRespawnAtCheckpoint && (
             <button
               type="button"

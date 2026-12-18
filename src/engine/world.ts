@@ -915,11 +915,11 @@ export class ProceduralWorld {
     const targets: RealmId[] =
       prevRealm === nextRealm ? [nextRealm, 'sakura-edo'] : [nextRealm, prevRealm];
     const offsets: Array<[number, number]> = [
-      [5, -3], // Northern courtyard flank (Next Campaign Realm)
-      [5, 3], // Southern courtyard flank (Previous / Hub Realm)
+      [12, -8], // Northeastern sanctum approach (Next Campaign Realm)
+      [12, 8], // Southeastern sanctum approach (Previous / Hub Realm)
     ];
     return targets.map((targetId, idx) => {
-      const [ox, oy] = offsets[idx] ?? [5, -3];
+      const [ox, oy] = offsets[idx] ?? [12, -8];
       const def = REALMS[targetId];
       return {
         id: `portal-${this.realmId}-to-${targetId}`,
@@ -2378,7 +2378,7 @@ export class ProceduralWorld {
           continue;
         }
 
-        // Keep 3x3 clearing around each hidden Relic Altar so it's never buried in walls/ocean
+        // Keep 3x3 clearing around each hidden Relic Altar and Realm Portal so it's never buried in walls/ocean
         let nearRelic = false;
         for (let r = 0; r < this.relicAltars.length; r++) {
           const al = this.relicAltars[r];
@@ -2389,6 +2389,17 @@ export class ProceduralWorld {
           }
         }
         if (nearRelic) continue;
+
+        let nearPortal = false;
+        for (let p = 0; p < this.portals.length; p++) {
+          const pt = this.portals[p];
+          if (Math.abs(wx - pt.x) <= 2 && Math.abs(wy - pt.y) <= 2) {
+            tiles[idx] = isSeaRealm ? TileType.Bridge : TileType.StoneFloor;
+            nearPortal = true;
+            break;
+          }
+        }
+        if (nearPortal) continue;
 
         // Shrine courtyard / Docked Ghost Ship / Sanctum layout
         let nearShrine = false;

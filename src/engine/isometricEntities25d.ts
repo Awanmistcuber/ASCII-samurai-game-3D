@@ -1878,14 +1878,16 @@ export function drawCrispEnemy25D(
     ctx.fillStyle = isWindup ? '#fde047' : isAttack ? '#fb923c' : '#ef4444';
     ctx.fillRect(barX, barY, Math.round(barW * pct), 3);
 
-    const label = enemy.name.toUpperCase().slice(0, 18);
+    const label = isWindup
+      ? `! ${enemy.archetype === 'yeti' || enemy.archetype === 'bigfoot' ? 'SMASH!' : 'STRIKE!'}`
+      : enemy.name.toUpperCase().slice(0, 18);
     ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.lineJoin = 'round';
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(6, 10, 14, 0.94)';
     ctx.strokeText(label, ex, barY - 4);
-    ctx.fillStyle = spec.primary;
+    ctx.fillStyle = isWindup ? (windupPulse > 0.5 ? '#fde047' : '#fb7185') : spec.primary;
     ctx.fillText(label, ex, barY - 4);
   }
 

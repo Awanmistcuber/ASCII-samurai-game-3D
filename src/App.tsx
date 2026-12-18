@@ -58,7 +58,7 @@ const INITIAL_HUD: HudSnapshot = {
   completedRealms: [],
   realmKills: 0,
   realmRequiredKills: 4,
-  realmRequiredShrines: 1,
+  realmRequiredShrines: 5,
   realmQuestClaimed: false,
   weather: 'clear',
   weatherLabel: 'Clear',
@@ -117,6 +117,10 @@ const INITIAL_HUD: HudSnapshot = {
   birdFollowingActive: false,
   secretCaveUnlocked: false,
   secretRealmUnlocked: false,
+  unlockedSkills: ['skill', 'stances-burst', 'blade-wave', 'cyclone', 'sky-plunge'],
+  portalsOpen: false,
+  objectiveText: 'Claim Ember of Kagutsuchi (20m NE) to open Portals',
+  nearestTarget: null,
 };
 
 export default function App() {
@@ -129,17 +133,47 @@ export default function App() {
   const [bestiaryOpen, setBestiaryOpen] = useState(false);
   const [bestiaryDirectFromPlay, setBestiaryDirectFromPlay] = useState(false);
   const [controlsGuideMode, setControlsGuideMode] = useState<'launch' | 'reference' | null>(null);
+  const [artsDrawerOpen, setArtsDrawerOpen] = useState(false);
 
   useEffect(() => {
     if (hud.phase === 'gameover') {
       setBestiaryOpen(false);
       setBestiaryDirectFromPlay(false);
       setControlsGuideMode(null);
+      setArtsDrawerOpen(false);
     } else if (hud.phase === 'paused') {
       setBestiaryDirectFromPlay(false);
       setControlsGuideMode((prev) => (prev === 'launch' ? null : prev));
+    } else if (hud.phase === 'title') {
+      setArtsDrawerOpen(false);
     }
   }, [hud.phase]);
+
+  // Toggle Samurai Arts Drawer with [X] during active play
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      if (
+        e.code === 'KeyX' &&
+        hud.phase === 'playing' &&
+        !hud.worldMapOpen &&
+        !hud.armoryOpen &&
+        controlsGuideMode === null &&
+        !bestiaryOpen
+      ) {
+        e.preventDefault();
+        setArtsDrawerOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [hud.phase, hud.worldMapOpen, hud.armoryOpen, controlsGuideMode, bestiaryOpen]);
 
   const [saveSlots, setSaveSlots] = useState<SaveSlotSummary[]>(() =>
     listSaveSlots(SamuraiGameEngine.getBiomeForSeed)
@@ -197,6 +231,7 @@ export default function App() {
       setTitleSettingsOpen(false);
       setBestiaryOpen(false);
       setBestiaryDirectFromPlay(false);
+      setArtsDrawerOpen(false);
       engineRef.current?.startNewGame(seed, realmId);
       refreshSlots();
       setControlsGuideMode('launch');
@@ -222,6 +257,10 @@ export default function App() {
 
   const handleRespawnAtCheckpoint = useCallback(() => {
     engineRef.current?.respawnAtCheckpoint();
+  }, []);
+
+  const handleContinuePlaying = useCallback(() => {
+    engineRef.current?.continuePlaying();
   }, []);
 
   const handleContinue = useCallback(() => {
@@ -515,6 +554,8 @@ export default function App() {
           hud={hud}
           touchControlsActive={touchControlsActive}
           isCompactLandscape={device.isCompactLandscape}
+          artsDrawerOpen={artsDrawerOpen}
+          onToggleArtsDrawer={() => setArtsDrawerOpen((prev) => !prev)}
           onSelectStance={handleSelectStance}
           onToggleMute={handleToggleMute}
           onToggleMap={handleToggleMap}
@@ -523,6 +564,8 @@ export default function App() {
           onCycleSeason={handleCycleSeason}
           onCycleSword={handleCycleSword}
           onToggleShield={handleToggleShield}
+          onTriggerSkill={handleTouchSkill}
+          onTriggerBurst={handleTouchBurst}
           onTriggerParry={handleTriggerParry}
           onTriggerCyclone={handleTriggerCyclone}
           onTriggerBladeWave={handleTriggerBladeWave}
@@ -546,6 +589,8 @@ export default function App() {
           <TouchControllerOverlay
             hud={hud}
             isCompactLandscape={device.isCompactLandscape}
+            artsDrawerOpen={artsDrawerOpen}
+            onToggleArtsDrawer={() => setArtsDrawerOpen((prev) => !prev)}
             onMoveVector={handleTouchMove}
             onTurnRate={handleTouchTurnRate}
             onAttack={handleTouchAttack}
@@ -598,6 +643,7 @@ export default function App() {
           playerAngle={hud.playerAngle}
           biomeName={hud.biomeName}
           exploredCount={engineRef.current.world.exploredChunks.size}
+          portalsOpen={hud.portalsOpen}
           onClose={handleToggleMap}
         />
       )}
@@ -672,6 +718,9 @@ export default function App() {
           defaultPlatform={touchControlsActive ? 'mobile' : 'pc'}
           mode={controlsGuideMode}
           isCompactLandscape={device.isCompactLandscape}
+          unlockedSkills={hud.unlockedSkills}
+          shieldUnlocked={hud.shieldUnlocked}
+          swordsCount={hud.unlockedSwords.length}
           onContinue={() => setControlsGuideMode(null)}
         />
       )}
@@ -682,6 +731,7 @@ export default function App() {
           outcome={hud.outcome}
           onPlayAgain={() => handleStartNew(undefined, hud.realmId)}
           onReturnToTitle={handleReturnToTitle}
+          onContinuePlaying={handleContinuePlaying}
           onRespawnAtCheckpoint={handleRespawnAtCheckpoint}
         />
       )}

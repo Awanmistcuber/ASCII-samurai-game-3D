@@ -1,10 +1,12 @@
 import React from 'react';
 import { CompassMarker } from '../engine/navigation';
+import { TargetMarkerSnapshot } from '../engine/progression';
 
 interface CompassBarProps {
   degrees: number;
   cardinal: string;
   shrineBearings: CompassMarker[];
+  nearestTarget?: TargetMarkerSnapshot | null;
   compact?: boolean;
 }
 
@@ -45,6 +47,7 @@ export const CompassBar: React.FC<CompassBarProps> = ({
   degrees,
   cardinal,
   shrineBearings,
+  nearestTarget = null,
   compact = false,
 }) => {
   const paddedDeg = String(((Math.round(degrees) % 360) + 360) % 360).padStart(3, '0');
@@ -69,6 +72,17 @@ export const CompassBar: React.FC<CompassBarProps> = ({
     }
   }
 
+  let targetOnTapePct: number | null = null;
+  let targetEdge: 'left' | 'right' | null = null;
+  if (nearestTarget) {
+    const targetRelDeg = (nearestTarget.relativeAngle * 180) / Math.PI;
+    if (Math.abs(targetRelDeg) <= HALF_SPAN_DEG - 4) {
+      targetOnTapePct = 50 + (targetRelDeg / HALF_SPAN_DEG) * 50;
+    } else {
+      targetEdge = targetRelDeg < 0 ? 'left' : 'right';
+    }
+  }
+
   return (
     <div
       className="flex flex-col items-center select-none pointer-events-none"
@@ -78,8 +92,8 @@ export const CompassBar: React.FC<CompassBarProps> = ({
       <div
         className={`relative border border-[#3d332d] overflow-hidden ${
           compact
-            ? 'w-[148px] sm:w-[208px] lg:w-[272px] h-[28px] sm:h-[32px]'
-            : 'w-[216px] sm:w-[272px] lg:w-[312px] h-[34px]'
+            ? 'w-[148px] sm:w-[208px] lg:w-[264px] h-[28px] sm:h-[32px]'
+            : 'w-[216px] sm:w-[260px] lg:w-[292px] h-[34px]'
         }`}
         style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
       >
@@ -154,23 +168,39 @@ export const CompassBar: React.FC<CompassBarProps> = ({
               </div>
             );
           })}
+
+          {/* Highlighted Nearest Objective Target Diamond */}
+          {nearestTarget && targetOnTapePct !== null && (
+            <div
+              data-testid="compass-target-marker"
+              className="absolute top-[2px] -translate-x-1/2 flex items-center gap-0.5 px-1 font-terminal text-[9px] font-bold leading-none border border-[#fde047]/70"
+              style={{
+                left: `${targetOnTapePct.toFixed(2)}%`,
+                color: '#fef08a',
+                backgroundColor: 'rgba(26, 20, 8, 0.94)',
+              }}
+            >
+              <span style={{ color: '#facc15' }}>◆</span>
+              <span className="tabular-nums text-[8px]">{nearestTarget.dist}m</span>
+            </div>
+          )}
         </div>
 
-        {/* Off-screen unattuned shrine directional edge hints in dedicated side gutters */}
-        {leftEdgeHint && (
+        {/* Off-screen target / shrine directional edge hints in dedicated side gutters */}
+        {(targetEdge === 'left' || leftEdgeHint) && (
           <div
             className="absolute left-0.5 top-1/2 -translate-y-1/2 w-4 text-center font-terminal text-[9px] font-bold leading-none"
-            style={{ color: '#fb7185' }}
+            style={{ color: targetEdge === 'left' ? '#facc15' : '#fb7185' }}
           >
-            &lt;!
+            {targetEdge === 'left' ? '‹◆' : '<!'}
           </div>
         )}
-        {rightEdgeHint && (
+        {(targetEdge === 'right' || rightEdgeHint) && (
           <div
             className="absolute right-0.5 top-1/2 -translate-y-1/2 w-4 text-center font-terminal text-[9px] font-bold leading-none"
-            style={{ color: '#fb7185' }}
+            style={{ color: targetEdge === 'right' ? '#facc15' : '#fb7185' }}
           >
-            !&gt;
+            {targetEdge === 'right' ? '◆›' : '!>'}
           </div>
         )}
 

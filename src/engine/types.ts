@@ -575,6 +575,10 @@ export interface HudSnapshot {
   birdFollowingActive: boolean;
   secretCaveUnlocked: boolean;
   secretRealmUnlocked: boolean;
+  unlockedSkills: Array<import('./progression').SkillId>;
+  portalsOpen: boolean;
+  objectiveText: string;
+  nearestTarget: import('./progression').TargetMarkerSnapshot | null;
   soundscape?: import('./soundtrack').JapaneseSoundscapeId;
   soundscapeLabel?: string;
 }
