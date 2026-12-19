@@ -8,8 +8,6 @@ interface TitleOverlayProps {
   touchControlsActive: boolean;
   isCompactLandscape: boolean;
   onStartNew: () => void;
-  onStartAlpine: () => void;
-  onStartCanyon: () => void;
   onOpenZenMaps: () => void;
   onContinue: () => void;
   onOpenSettings: () => void;
@@ -22,8 +20,6 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   touchControlsActive,
   isCompactLandscape,
   onStartNew,
-  onStartAlpine,
-  onStartCanyon,
   onOpenZenMaps,
   onContinue,
   onOpenSettings,
@@ -147,7 +143,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           }`}
         >
           Explore twelve realms rendered in dynamic-lit micro-ASCII. Wield Wind, Flame, and Thunder
-          stances, climb 100-storey Mount Fuji, scale Alpine Peaks, or explore Red Canyon.
+          stances — or visit Zen Maps to climb 100F Mount Fuji, Alpine Peaks, Red Canyon, and the hidden grotto.
         </p>
 
         {/* Primary CTA cluster (>= 44px touch targets) */}
@@ -168,24 +164,6 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             className="min-h-[44px] px-5 py-2.5 bg-[#0f291c] hover:bg-[#143a27] active:scale-[0.98] border border-[#4ade80] text-[#dcfce7] font-semibold text-sm tracking-wide rounded-sm transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#86efac]"
           >
             Zen Maps (4)
-          </button>
-
-          <button
-            type="button"
-            data-start-alpine="true"
-            onClick={onStartAlpine}
-            className="min-h-[44px] px-5 py-2.5 bg-[#11212e] hover:bg-[#193042] active:scale-[0.98] border border-[#38bdf8] text-[#e0f2fe] font-semibold text-sm tracking-wide rounded-sm transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7dd3fc]"
-          >
-            Alpine Peaks
-          </button>
-
-          <button
-            type="button"
-            data-start-canyon="true"
-            onClick={onStartCanyon}
-            className="min-h-[44px] px-5 py-2.5 bg-[#2a140d] hover:bg-[#3d1c12] active:scale-[0.98] border border-[#f97316] text-[#ffedd5] font-semibold text-sm tracking-wide rounded-sm transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fdba74]"
-          >
-            Red Canyon
           </button>
 
           {hasContinue && latestSave && (

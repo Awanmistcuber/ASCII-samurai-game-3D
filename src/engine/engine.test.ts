@@ -3499,3 +3499,36 @@ test('Mount Fuji spawns peaceful forest critters and curious river fish swim tow
   assert.equal(isFujiBridgeAt(128, 159), true);
 });
 
+test('Mount Fuji Torii trailhead gates keep center corridor clear and device profile persists station/wildlife progress', () => {
+  const world = new ProceduralWorld(774123, 'fuji-forest');
+  // Ensure center approach corridor from spawn (y=178) to spiral start (y=136) stays clear & walkable
+  for (let y = 136; y <= 178; y++) {
+    assert.equal(
+      world.isPlayerTraversable(128, y),
+      true,
+      `Fuji center approach (128, ${y}) must remain unobstructed`
+    );
+  }
+  // Flanking ceremonial Torii pillars at Spawn Trailhead (y=178) and Fuji Base (y=139)
+  assert.equal(world.getTile(125, 178), TileType.ToriiPillar);
+  assert.equal(world.getTile(131, 178), TileType.ToriiPillar);
+  assert.equal(world.getTile(125, 139), TileType.ToriiPillar);
+  assert.equal(world.getTile(131, 139), TileType.ToriiPillar);
+
+  // Device profile merges and persists attuned Fuji stations + wildlife bonus flag cleanly
+  const mem = new Map<string, string>();
+  const store = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+    removeItem: (k: string) => {
+      mem.delete(k);
+    },
+  };
+  saveDeviceProfile({ fujiAttunedStations: [1, 3], fujiWildlifeBonusClaimed: false }, store);
+  saveDeviceProfile({ fujiAttunedStations: [2, 3, 4], fujiWildlifeBonusClaimed: true }, store);
+  const loaded = loadDeviceProfile(store);
+  assert.deepEqual(loaded.fujiAttunedStations, [1, 2, 3, 4]);
+  assert.equal(loaded.fujiWildlifeBonusClaimed, true);
+});

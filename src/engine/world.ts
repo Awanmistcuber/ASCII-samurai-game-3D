@@ -2462,13 +2462,63 @@ export class ProceduralWorld {
             tiles[idx] = TileType.Water;
             continue;
           }
+
+          // Ceremonial Vermilion Torii Gates framing the Spawn Trailhead (y=178) & Fuji Base Ascent (y=139)
+          const sdxF = wx - this.spawnX;
+          const sdyF = wy - this.spawnY;
+          if ((wy === 178 || wy === 139) && (wx === 125 || wx === 131)) {
+            tiles[idx] = TileType.ToriiPillar;
+            lights.push({
+              x: wx + 0.5,
+              y: wy + 0.5,
+              radius: 11.5,
+              r: 255,
+              g: 162,
+              b: 108,
+              intensity: 1.25,
+              flicker: 0.1,
+            });
+            continue;
+          }
+          if ((wy === 179 || wy === 140) && (wx === 124 || wx === 132)) {
+            tiles[idx] = TileType.Lantern;
+            lights.push({
+              x: wx + 0.5,
+              y: wy + 0.5,
+              radius: 10.0,
+              r: 255,
+              g: 214,
+              b: 136,
+              intensity: 1.2,
+              flicker: 0.12,
+            });
+            continue;
+          }
+
+          // Natural narrow stepping-stone approach path flanked by mossy undergrowth bushes
+          const inVistaCorridor =
+            Math.abs(sdxF) <= 4 && wy >= FUJI_CENTER_Y + FUJI_BASE_RADIUS - 1 && wy <= this.spawnY;
+          if (inVistaCorridor) {
+            if (Math.abs(sdxF) <= 1) {
+              tiles[idx] = TileType.StoneRoad;
+            } else if (Math.abs(sdxF) === 2) {
+              tiles[idx] = hash2D(wx, wy, this.seed + 317) > 0.38 ? TileType.StoneRoad : TileType.TallGrass;
+            } else if (Math.abs(sdxF) === 3) {
+              tiles[idx] = hash2D(wx, wy, this.seed + 619) > 0.32 ? TileType.ForestBush : TileType.TallGrass;
+            } else {
+              // Lush framing tree edge flanking the vista avenue
+              const treeVariant = pickFujiTreeVariant(wx, wy, this.seed);
+              biomes[idx] = ((treeVariant & 0x0f) << 4) | (biome & 0x0f);
+              tiles[idx] = hash2D(wx, wy, this.seed + 449) > 0.52 ? TileType.FujiTree : TileType.ForestBush;
+            }
+            continue;
+          }
+
           if (isFujiApproachRoad(wx, wy)) {
             tiles[idx] = TileType.StoneRoad;
             continue;
           }
 
-          const sdxF = wx - this.spawnX;
-          const sdyF = wy - this.spawnY;
           const spawnDistF = Math.hypot(sdxF, sdyF);
           if (spawnDistF <= 6.2) {
             if ((Math.abs(sdxF) === 4 && sdyF === -4) || (Math.abs(sdxF) === 5 && sdyF === 3)) {
@@ -2483,19 +2533,11 @@ export class ProceduralWorld {
                 intensity: 1.15,
                 flicker: 0.12,
               });
-            } else if (spawnDistF > 4.6 && hash2D(wx, wy, this.seed + 511) > 0.55) {
+            } else if (spawnDistF > 4.2 && hash2D(wx, wy, this.seed + 511) > 0.48) {
               tiles[idx] = TileType.ForestBush;
             } else {
               tiles[idx] = TileType.Grass;
             }
-            continue;
-          }
-
-          // Clear framed vista corridor directly between spawn and Mount Fuji's base trailhead
-          const inVistaCorridor =
-            Math.abs(sdxF) <= 4 && wy >= FUJI_CENTER_Y + FUJI_BASE_RADIUS - 1 && wy <= this.spawnY;
-          if (inVistaCorridor) {
-            tiles[idx] = Math.abs(sdxF) <= 2 ? TileType.StoneRoad : TileType.ForestBush;
             continue;
           }
 
@@ -2523,14 +2565,14 @@ export class ProceduralWorld {
             isFujiRiverAt(wx, wy - 1, this.seed) ||
             isFujiRiverAt(wx, wy + 1, this.seed);
 
-          // Higher tree density on flat forest floor & Fuji foothills, thinner near upper timberline
-          const treeHeightFactor = Math.max(0.18, 1 - elevF / 36);
-          const treeChance = (0.14 + forestNoise * 0.22) * treeHeightFactor;
+          // Higher multi-scale tree density on flat forest floor & Fuji foothills, tapering gracefully into snowline
+          const treeHeightFactor = Math.max(0.22, 1 - elevF / 35);
+          const treeChance = (0.20 + forestNoise * 0.28) * treeHeightFactor;
 
-          if (stairF.blendWeight < 0.25 && rollF < treeChance && (!nearRiver || rollF < treeChance * 0.48)) {
+          if (stairF.blendWeight < 0.25 && rollF < treeChance && (!nearRiver || rollF < treeChance * 0.45)) {
             tiles[idx] = TileType.FujiTree;
-          } else if (nearRiver && rollF > 0.72) {
-            tiles[idx] = rollF > 0.87 ? TileType.ForestBush : TileType.Reed;
+          } else if (nearRiver && rollF > 0.70) {
+            tiles[idx] = rollF > 0.84 ? TileType.ForestBush : TileType.Reed;
           } else if (bushNoise > 0.34 && rollF > 0.54) {
             // Walkable lush undergrowth bushes — player walks cleanly through them!
             tiles[idx] = TileType.ForestBush;

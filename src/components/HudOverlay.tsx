@@ -29,6 +29,8 @@ interface HudOverlayProps {
   onInteract: () => void;
   onToggleTouchControls: () => void;
   onCycleSoundscape?: () => void;
+  onFastTravelFujiStation?: (stationId: number) => void;
+  onToggleSummitViewpoint?: () => void;
 }
 
 const STANCE_ORDER: ElementType[] = ['kaze', 'hi', 'rai'];
@@ -58,7 +60,15 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onInteract,
   onToggleTouchControls,
   onCycleSoundscape,
+  onFastTravelFujiStation,
+  onToggleSummitViewpoint,
 }) => {
+  const [fujiStationsOpen, setFujiStationsOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (hud.realmId !== 'fuji-forest' || hud.summitViewpointActive) {
+      setFujiStationsOpen(false);
+    }
+  }, [hud.realmId, hud.summitViewpointActive]);
   const activeSword = SWORDS[hud.equippedSword];
   const activeRealm = REALMS[hud.realmId];
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
@@ -73,6 +83,26 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const showLungMeter = hud.submerged || hud.oxygen < hud.maxOxygen;
   const compactTop = isCompactLandscape || touchControlsActive;
   const hasMultipleSwords = hud.unlockedSwords.length > 1;
+
+  if (hud.summitViewpointActive) {
+    return (
+      <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-end items-center p-5">
+        <div
+          data-testid="fuji-summit-viewpoint-bar"
+          className="pointer-events-auto flex items-center gap-4 px-5 py-2.5 bg-[#0f172a]/72 border border-[#fde68a]/45 text-[#fef3c7] font-terminal text-xs tracking-wide"
+        >
+          <span>100F Mount Fuji — Goraikō Sunrise over the Sea of Clouds</span>
+          <button
+            type="button"
+            onClick={() => onToggleSummitViewpoint?.()}
+            className="px-2.5 py-1 border border-[#fde68a]/60 bg-[#78350f]/55 hover:bg-[#92400e]/75 text-[#fef08a] transition-colors cursor-pointer"
+          >
+            Exit View [G / Esc]
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -691,30 +721,87 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 {hud.realmId === 'fuji-forest' && (
                   <div
                     data-testid="fuji-altitude-hud"
-                    className="mt-1 pt-1 border-t border-[#243d30] flex items-center justify-between gap-2 text-[10px] font-terminal tabular-nums"
+                    className="mt-1 pt-1 border-t border-[#243d30] text-[10px] font-terminal tabular-nums"
                   >
-                    <span className="text-[#a8c5b4]">Altitude</span>
-                    <span
-                      className="font-bold"
-                      style={{
-                        color:
-                          hud.fujiZone === 'summit'
-                            ? '#fde047'
-                            : hud.fujiZone === 'whiteout'
-                              ? '#e2e8f0'
-                              : hud.fujiZone === 'timberline'
-                                ? '#bae6fd'
-                                : '#86efac',
-                      }}
-                    >
-                      {hud.fujiZone === 'summit'
-                        ? `${hud.fujiStoreys ?? 100}F SUMMIT VISTA`
-                        : hud.fujiZone === 'whiteout'
-                          ? `${hud.fujiStoreys ?? 56}F WHITEOUT`
-                          : hud.fujiZone === 'timberline'
-                            ? `${hud.fujiStoreys ?? 36}F SNOW RIDGE`
-                            : `${hud.fujiStoreys ?? 0}F / 100F`}
-                    </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#a8c5b4]">Altitude</span>
+                      <span
+                        className="font-bold"
+                        style={{
+                          color:
+                            hud.fujiZone === 'summit'
+                              ? '#fde047'
+                              : hud.fujiZone === 'whiteout'
+                                ? '#e2e8f0'
+                                : hud.fujiZone === 'timberline'
+                                  ? '#bae6fd'
+                                  : '#86efac',
+                        }}
+                      >
+                        {hud.fujiZone === 'summit'
+                          ? `${hud.fujiStoreys ?? 100}F SUMMIT VISTA`
+                          : hud.fujiZone === 'whiteout'
+                            ? `${hud.fujiStoreys ?? 56}F WHITEOUT`
+                            : hud.fujiZone === 'timberline'
+                              ? `${hud.fujiStoreys ?? 36}F SNOW RIDGE`
+                              : `${hud.fujiStoreys ?? 0}F / 100F`}
+                      </span>
+                    </div>
+                    {hud.fujiWildlifeBonusClaimed && (
+                      <div className="mt-0.5 text-right text-[#fde047] font-bold">
+                        All Wildlife ★ (+20 HP · +10 ATK)
+                      </div>
+                    )}
+                    <div className="mt-1 flex items-center justify-end gap-1.5 relative pointer-events-auto">
+                      {(hud.fujiZone === 'summit' ||
+                        Boolean(hud.fujiStations?.find((s) => s.id === 4)?.unlocked)) && (
+                        <button
+                          type="button"
+                          onClick={() => onToggleSummitViewpoint?.()}
+                          className="px-1.5 py-0.5 border border-[#fde68a]/55 bg-[#451a03]/65 hover:bg-[#78350f]/80 text-[#fef08a] cursor-pointer"
+                        >
+                          Sunrise View [G]
+                        </button>
+                      )}
+                      {hud.fujiStations && hud.fujiStations.length > 0 && (
+                        <button
+                          type="button"
+                          data-testid="fuji-stations-toggle"
+                          onClick={() => setFujiStationsOpen((prev) => !prev)}
+                          className="px-1.5 py-0.5 border border-[#3f6b53] bg-[#0f2419]/85 hover:bg-[#193b29] text-[#a7f3d0] cursor-pointer"
+                        >
+                          Stations {fujiStationsOpen ? '▴' : '▾'}
+                        </button>
+                      )}
+                      {fujiStationsOpen && hud.fujiStations && (
+                        <div
+                          data-testid="fuji-stations-menu"
+                          className="absolute right-0 top-full mt-1 w-52 bg-[#0b1511]/95 border border-[#3f6b53] p-1 z-30 flex flex-col gap-0.5 text-left"
+                        >
+                          {hud.fujiStations.map((st) => (
+                            <button
+                              key={st.id}
+                              type="button"
+                              disabled={!st.unlocked}
+                              onClick={() => {
+                                setFujiStationsOpen(false);
+                                onFastTravelFujiStation?.(st.id);
+                              }}
+                              className={`flex items-center justify-between gap-2 px-2 py-1 text-[10px] transition-colors ${
+                                st.unlocked
+                                  ? 'hover:bg-[#1f4432] text-[#ecfdf5] cursor-pointer'
+                                  : 'text-[#64748b] cursor-not-allowed opacity-70'
+                              }`}
+                            >
+                              <span className="truncate">{st.name}</span>
+                              <span className={st.unlocked ? 'text-[#fde047] shrink-0' : 'shrink-0'}>
+                                {st.unlocked ? `${st.storeys}F` : '🔒'}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </>

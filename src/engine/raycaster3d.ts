@@ -262,6 +262,7 @@ export interface FirstPersonViewState {
   portalsOpen?: boolean;
   secretCaveUnlocked?: boolean;
   valleyDeath?: ValleyDeathAnimState | null;
+  summitViewpoint?: boolean;
 }
 
 /**
@@ -372,8 +373,8 @@ export class WolfensteinAsciiRenderer {
     const isHeightfield3D = isAlpine3D || isValley3D || isFuji3D;
     const alpinePlayerZ = isHeightfield3D ? (view.playerElevationZ ?? (isValley3D ? CANYON_RIM_Z : 0)) : 0;
     const fujiAtmo = isFuji3D ? getFujiAltitudeAtmosphere(alpinePlayerZ) : null;
-    const isFujiWhiteout = fujiAtmo?.zone === 'whiteout';
-    const isFujiSummit = fujiAtmo?.zone === 'summit';
+    const isFujiWhiteout = !view.summitViewpoint && fujiAtmo?.zone === 'whiteout';
+    const isFujiSummit = fujiAtmo?.zone === 'summit' || Boolean(view.summitViewpoint);
     const isDenseFog3D = isFujiWhiteout || (weather === 'fog' && weatherIntensity > 0.04);
     const fogK3D = isFujiWhiteout
       ? Math.max(0.78, fujiAtmo?.fogIntensity ?? 0.88)
@@ -1431,14 +1432,16 @@ export class WolfensteinAsciiRenderer {
                     fr = 224; fg = 176; fb = 118;
                     br = 112; bg = 74; bb = 42;
                   } else if (stairEdge) {
-                    const seam = fx < 0.12 || fy < 0.12;
-                    ch = seam ? 58 : ((wxI + wyI) & 1) === 0 ? 61 : 46;
-                    fr = seam ? 114 : 188;
-                    fg = seam ? 108 : 178;
-                    fb = seam ? 104 : 168;
-                    br = seam ? 64 : 98;
-                    bg = seam ? 58 : 92;
-                    bb = seam ? 56 : 88;
+                    const cellHash = ((wxI * 37 + wyI * 19 + Math.floor(fx * 3) * 11 + Math.floor(fy * 3) * 7) >>> 0);
+                    const mossEdge = (fx < 0.09 || fx > 0.91 || fy < 0.09 || fy > 0.91) && (cellHash % 3 === 0);
+                    const flagstone = (cellHash % 5) === 0;
+                    ch = mossEdge ? 44 : flagstone ? 45 : 46;
+                    fr = mossEdge ? 82 : flagstone ? 156 : 138;
+                    fg = mossEdge ? 142 : flagstone ? 160 : 144;
+                    fb = mossEdge ? 92 : flagstone ? 164 : 148;
+                    br = mossEdge ? 34 : 68;
+                    bg = mossEdge ? 66 : 72;
+                    bb = mossEdge ? 42 : 76;
                   } else if (prevTile === TileType.SnowSlope || prevElev >= 34) {
                     const sparkle = ((Math.floor(fx * 4) * 13 + Math.floor(fy * 4) * 19 + wxI + wyI) % 15) === 0;
                     ch = sparkle ? 42 : ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0 ? 126 : 46;
@@ -2046,8 +2049,8 @@ export class WolfensteinAsciiRenderer {
         if ((isValley3D || isFuji3D) && topDrawnRow > (isFuji3D ? 0 : horizon) && !cameraUnderwater) {
           let farDist = Math.max(prevDist + 0.85, 13.0);
           let farPrevElev = prevElev;
-          const farMaxSteps = isFuji3D ? 36 : 16;
-          const farDistLimit = isFuji3D ? 195 : 68;
+          const farMaxSteps = isFuji3D ? 64 : 16;
+          const farDistLimit = isFuji3D ? 215 : 68;
           const farHorizonCutoff = isFuji3D ? 0 : horizon;
           for (let step = 0; step < farMaxSteps && topDrawnRow > farHorizonCutoff && farDist < farDistLimit; step++) {
             const fx = Math.floor(view.camX + rayDirX * farDist);
@@ -2083,7 +2086,20 @@ export class WolfensteinAsciiRenderer {
                 let bold = 0;
 
                 if (isFuji3D) {
-                  if (isFujiSummit && far.elev >= 50 && far.elev <= 78) {
+                  // Smooth directional sunlight from the eastern Goraiko dawn + organic radial snow fingers
+                  const fdx = fx - 128;
+                  const fdy = fy - 86;
+                  const coneLen = Math.max(1, Math.hypot(fdx, fdy));
+                  const sunDot = Math.max(-1, Math.min(1, (fdx * 0.78 + fdy * 0.62) / coneLen));
+                  const shade = 0.74 + 0.28 * (sunDot * 0.5 + 0.5);
+                  const ridgeAngle = Math.atan2(fdy, fdx);
+                  const snowLineElev =
+                    33 +
+                    Math.sin(ridgeAngle * 7.0) * 5.5 +
+                    Math.cos(ridgeAngle * 13.0 + 0.8) * 3.0 +
+                    Math.sin(ridgeAngle * 3.0 - 0.5) * 2.5;
+                  const isSnowZone = far.kind === 'snow' || far.elev >= snowLineElev;
+                  if (isFujiSummit && far.elev >= 44 && far.elev <= 76 && !view.summitViewpoint) {
                     // Sea of Clouds (Unkai) shimmering below the peak view!
                     const cloudW = Math.sin(col * 0.14 + row * 0.35 + tSec * 0.5) > 0;
                     ch = cloudW ? 126 : 61;
@@ -2091,31 +2107,51 @@ export class WolfensteinAsciiRenderer {
                     br = 212; bg = 186; bb = 182;
                     bold = cloudW ? 1 : 0;
                   } else if (far.kind === 'stairs') {
-                    ch = 61; // '=' spiraling stone stair ribbon up Mt. Fuji
-                    fr = 238; fg = 218; fb = 182;
-                    br = 122; bg = 104; bb = 88;
-                    bold = 1;
-                  } else if (far.kind === 'snow' || far.elev >= 36) {
+                    // Subtle pilgrim footpath blended naturally into volcanic slope / snowcone
+                    const stepDot = ((fx + fy + row) % 3) === 0;
+                    ch = stepDot ? 46 : 58;
+                    if (isSnowZone) {
+                      fr = Math.round(218 * shade); fg = Math.round(226 * shade); fb = Math.round(238 * shade);
+                      br = Math.round(142 * shade); bg = Math.round(156 * shade); bb = Math.round(182 * shade);
+                    } else {
+                      fr = Math.round(166 * shade); fg = Math.round(154 * shade); fb = Math.round(148 * shade);
+                      br = Math.round(78 * shade); bg = Math.round(72 * shade); bb = Math.round(80 * shade);
+                    }
+                  } else if (isSnowZone) {
                     const crest = row === drawTop;
-                    ch = crest ? 94 : ((col + row) & 1) === 0 ? 47 : 42;
-                    fr = 248; fg = 252; fb = 255;
-                    br = isFujiSummit ? 216 : 168;
-                    bg = isFujiSummit ? 204 : 188;
-                    bb = isFujiSummit ? 226 : 218;
+                    const sparkle = ((col * 17 + row * 31) & 15) === 0;
+                    ch = crest ? 94 : sparkle ? 42 : ((col + row) & 1) === 0 ? 46 : 47;
+                    const warmTint = isFujiSummit ? 1.0 : Math.max(0, sunDot) * 0.32;
+                    fr = Math.min(255, Math.round((244 + warmTint * 11) * (0.86 + 0.14 * shade)));
+                    fg = Math.min(255, Math.round((248 - warmTint * 8) * (0.84 + 0.16 * shade)));
+                    fb = Math.min(255, Math.round((255 - warmTint * 24) * (0.82 + 0.18 * shade)));
+                    br = Math.round((isFujiSummit ? 210 : 148 + warmTint * 26) * shade);
+                    bg = Math.round((isFujiSummit ? 196 : 168 + warmTint * 6) * shade);
+                    bb = Math.round((isFujiSummit ? 218 : 204 - warmTint * 14) * shade);
                     bold = crest ? 1 : 0;
                   } else if (far.kind === 'water') {
                     ch = 126;
                     fr = 128; fg = 232; fb = 255;
                     br = 28; bg = 112; bb = 148;
-                  } else if (far.kind === 'forest' || far.elev < 14) {
-                    ch = (col + row) % 3 === 0 ? 94 : 35;
-                    fr = 54; fg = 148; fb = 76;
-                    br = 18; bg = 58; bb = 32;
+                  } else if (far.kind === 'forest' || far.elev < 15) {
+                    const h = (fx * 19 + fy * 37 + row * 7) & 3;
+                    ch = h === 0 ? 94 : h === 1 ? 65 : h === 2 ? 35 : 44;
+                    const canopyLight = 0.78 + 0.24 * (far.elev / 16) + 0.12 * (sunDot * 0.5 + 0.5);
+                    fr = Math.min(255, Math.round(48 * canopyLight));
+                    fg = Math.min(255, Math.round((h === 0 ? 156 : 134) * canopyLight));
+                    fb = Math.min(255, Math.round(72 * canopyLight));
+                    br = Math.round(16 * canopyLight);
+                    bg = Math.round(52 * canopyLight);
+                    bb = Math.round(28 * canopyLight);
                   } else {
-                    const strata = (row + fx) % 3 === 0;
+                    const strata = (row + Math.floor(ridgeAngle * 8)) % 3 === 0;
                     ch = strata ? 47 : 35;
-                    fr = 124; fg = 112; fb = 126;
-                    br = 54; bg = 48; bb = 64;
+                    fr = Math.round(114 * shade);
+                    fg = Math.round(108 * shade);
+                    fb = Math.round(126 * shade);
+                    br = Math.round(46 * shade);
+                    bg = Math.round(44 * shade);
+                    bb = Math.round(62 * shade);
                   }
                 } else if (isFarWaterfall) {
                   const flow = ((row - Math.floor(tSec * 9)) & 1) === 0;
@@ -2214,7 +2250,7 @@ export class WolfensteinAsciiRenderer {
               topDrawnRow = Math.min(topDrawnRow, drawTop);
             }
             farPrevElev = farElev;
-            farDist *= isFuji3D ? 1.075 : 1.13;
+            farDist *= isFuji3D ? 1.045 : 1.13;
           }
         }
 

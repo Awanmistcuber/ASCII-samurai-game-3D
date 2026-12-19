@@ -591,6 +591,9 @@ export interface HudSnapshot {
   soundscapeLabel?: string;
   fujiZone?: 'forest' | 'timberline' | 'whiteout' | 'summit';
   fujiStoreys?: number;
+  fujiStations?: Array<{ id: number; name: string; storeys: number; unlocked: boolean }>;
+  fujiWildlifeBonusClaimed?: boolean;
+  summitViewpointActive?: boolean;
 }
 
 export type ValleyDeathKind = 'canyon-rock-fall' | 'sanctuary-wave-drown';

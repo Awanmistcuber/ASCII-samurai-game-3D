@@ -241,23 +241,6 @@ export default function App() {
     [refreshSlots]
   );
 
-  const handleStartAlpine = useCallback(() => {
-    setTitleSettingsOpen(false);
-    setBestiaryOpen(false);
-    setBestiaryDirectFromPlay(false);
-    engineRef.current?.startNewGame(undefined, 'himavat-peaks');
-    setControlsGuideMode('launch');
-  }, []);
-
-  const handleStartCanyon = useCallback(() => {
-    setTitleSettingsOpen(false);
-    setZenMapsOpen(false);
-    setBestiaryOpen(false);
-    setBestiaryDirectFromPlay(false);
-    engineRef.current?.startNewGame(undefined, 'red-canyon');
-    setControlsGuideMode('launch');
-  }, []);
-
   const handleStartZenRealm = useCallback(
     (realmId: RealmId) => {
       setTitleSettingsOpen(false);
@@ -559,8 +542,6 @@ export default function App() {
           touchControlsActive={touchControlsActive}
           isCompactLandscape={device.isCompactLandscape}
           onStartNew={() => handleStartNew()}
-          onStartAlpine={handleStartAlpine}
-          onStartCanyon={handleStartCanyon}
           onOpenZenMaps={() => setZenMapsOpen(true)}
           onContinue={handleContinue}
           onOpenSettings={() => {
@@ -605,6 +586,8 @@ export default function App() {
           onInteract={handleTouchInteract}
           onToggleTouchControls={handleToggleTouchControls}
           onCycleSoundscape={handleCycleSoundscape}
+          onFastTravelFujiStation={(stationId) => engineRef.current?.fastTravelFujiStation(stationId)}
+          onToggleSummitViewpoint={() => engineRef.current?.toggleSummitViewpoint()}
         />
       )}
 

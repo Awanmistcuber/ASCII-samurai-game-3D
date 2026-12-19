@@ -49,6 +49,8 @@ export interface SamuraiDeviceProfile {
   birdFollowSec: number;
   secretCaveUnlocked: boolean;
   lastRealmId: RealmId;
+  fujiAttunedStations: number[];
+  fujiWildlifeBonusClaimed: boolean;
 }
 
 export function createInitialDeviceProfile(): SamuraiDeviceProfile {
@@ -67,6 +69,8 @@ export function createInitialDeviceProfile(): SamuraiDeviceProfile {
     birdFollowSec: 0,
     secretCaveUnlocked: false,
     lastRealmId: 'sakura-edo',
+    fujiAttunedStations: [],
+    fujiWildlifeBonusClaimed: false,
   };
 }
 
@@ -125,6 +129,18 @@ export function mergeDeviceProfile(
   const rawLastRealm = incoming.lastRealmId ?? base.lastRealmId;
   const lastRealmId: RealmId = ALL_REALM_IDS.includes(rawLastRealm) ? rawLastRealm : 'sakura-edo';
 
+  const fujiAttunedStations = Array.from(
+    new Set<number>([
+      ...(Array.isArray(base.fujiAttunedStations) ? base.fujiAttunedStations : []),
+      ...(Array.isArray(incoming.fujiAttunedStations) ? incoming.fujiAttunedStations : []),
+    ])
+  )
+    .filter((id) => Number.isInteger(id) && id >= 0 && id <= 4)
+    .sort((a, b) => a - b);
+  const fujiWildlifeBonusClaimed = Boolean(
+    base.fujiWildlifeBonusClaimed || incoming.fujiWildlifeBonusClaimed
+  );
+
   return {
     version: SAVE_VERSION,
     savedAt: Math.max(base.savedAt, incoming.savedAt ?? Date.now()),
@@ -140,6 +156,8 @@ export function mergeDeviceProfile(
     birdFollowSec: Math.max(base.birdFollowSec, incoming.birdFollowSec ?? 0),
     secretCaveUnlocked,
     lastRealmId,
+    fujiAttunedStations,
+    fujiWildlifeBonusClaimed,
   };
 }
 

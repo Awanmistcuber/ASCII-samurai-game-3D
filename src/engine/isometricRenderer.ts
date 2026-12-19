@@ -93,6 +93,7 @@ export interface IsometricViewParams {
   secretCaveUnlocked?: boolean;
   portalsOpen?: boolean;
   valleyDeath?: ValleyDeathAnimState | null;
+  summitViewpoint?: boolean;
   viewTransitionFlash: number;
 }
 
@@ -142,7 +143,7 @@ function getIsoTilePalette(
       return theme === 'canyon'
         ? { topRgb: [236, 152, 92], sideRgb: [154, 68, 38] }
         : theme === 'fuji'
-          ? { topRgb: [176, 168, 158], sideRgb: [96, 88, 84] }
+          ? { topRgb: [128, 134, 136], sideRgb: [68, 72, 76] }
           : theme === 'sanctuary'
             ? { topRgb: [176, 214, 168], sideRgb: [82, 132, 92] }
             : theme === 'india-temple' || theme === 'india-divine'
@@ -3488,8 +3489,9 @@ export class IsometricHybridRenderer {
           ctx.fill();
         }
         ctx.restore();
-      } else if (fujiAtmoFg.zone === 'summit') {
+      } else if (fujiAtmoFg.zone === 'summit' || view.summitViewpoint) {
         // Above the clouds at 100F Summit: warm golden Goraiko sunrise rays + luminescent Unkai Sea of Clouds below
+        const boost = view.summitViewpoint ? 1.35 : 1.0;
         ctx.save();
         const sunGrad = ctx.createRadialGradient(
           canvasW * 0.5,
@@ -3497,19 +3499,19 @@ export class IsometricHybridRenderer {
           12,
           canvasW * 0.5,
           canvasH * 0.14,
-          Math.max(canvasW, canvasH) * 0.72
+          Math.max(canvasW, canvasH) * 0.76
         );
-        sunGrad.addColorStop(0, 'rgba(254, 243, 199, 0.34)');
-        sunGrad.addColorStop(0.38, 'rgba(251, 146, 60, 0.14)');
+        sunGrad.addColorStop(0, `rgba(254, 243, 199, ${(0.32 * boost).toFixed(3)})`);
+        sunGrad.addColorStop(0.4, `rgba(251, 146, 60, ${(0.14 * boost).toFixed(3)})`);
         sunGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
         ctx.fillStyle = sunGrad;
         ctx.fillRect(0, 0, canvasW, canvasH);
         // Soft Unkai cloud-sea framing lower edges
-        const cloudSeaGrad = ctx.createLinearGradient(0, canvasH * 0.68, 0, canvasH);
+        const cloudSeaGrad = ctx.createLinearGradient(0, canvasH * 0.64, 0, canvasH);
         cloudSeaGrad.addColorStop(0, 'rgba(255, 237, 213, 0)');
-        cloudSeaGrad.addColorStop(1, 'rgba(255, 237, 213, 0.24)');
+        cloudSeaGrad.addColorStop(1, `rgba(255, 237, 213, ${(0.24 * boost).toFixed(3)})`);
         ctx.fillStyle = cloudSeaGrad;
-        ctx.fillRect(0, canvasH * 0.68, canvasW, canvasH * 0.32);
+        ctx.fillRect(0, canvasH * 0.64, canvasW, canvasH * 0.36);
         ctx.restore();
       }
     }

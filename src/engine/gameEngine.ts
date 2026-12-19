@@ -56,7 +56,7 @@ import {
   resolveActiveObjective,
 } from './progression';
 import { WolfensteinAsciiRenderer } from './raycaster3d';
-import { getFujiAltitudeAtmosphere } from './fujiWorld';
+import { FUJI_STATION_PADS, getFujiAltitudeAtmosphere } from './fujiWorld';
 import {
   ArmoryState,
   areAllMainRealmsCompleted,
@@ -347,6 +347,9 @@ export class SamuraiGameEngine {
   private wasPlayerInWater = false;
   private fujiZoneLast: 'forest' | 'timberline' | 'whiteout' | 'summit' = 'forest';
   private curiousFishAnnounced = false;
+  private summitViewpointActive = false;
+  private fujiAttunedStations: Set<number> = new Set();
+  private fujiWildlifeBonusClaimed = false;
   private readonly projectiles: Projectile[] = [];
 
   private readonly pActive = new Uint8Array(MAX_PARTICLES);
@@ -465,6 +468,10 @@ export class SamuraiGameEngine {
     );
     this.birdMilestone30Shown = this.birdFollowSec >= 30;
     this.birdMilestone90Shown = this.birdFollowSec >= 90;
+    this.fujiAttunedStations = new Set(profile.fujiAttunedStations ?? []);
+    this.fujiWildlifeBonusClaimed = Boolean(
+      this.fujiWildlifeBonusClaimed || profile.fujiWildlifeBonusClaimed
+    );
   }
 
   private persistDeviceProgress(includeAutosave = false): void {
@@ -487,6 +494,8 @@ export class SamuraiGameEngine {
       birdFollowSec: this.birdFollowSec,
       secretCaveUnlocked: this.secretCaveUnlocked,
       lastRealmId: this.world?.realmId ?? 'sakura-edo',
+      fujiAttunedStations: Array.from(this.fujiAttunedStations).sort((a, b) => a - b),
+      fujiWildlifeBonusClaimed: this.fujiWildlifeBonusClaimed,
     });
     saveCompendiumProgress(this.compendium);
     if (includeAutosave && this.world && !this.valleyDeath && this.playerHp > 0) {
@@ -1164,6 +1173,14 @@ export class SamuraiGameEngine {
           : [];
     this.fujiZoneLast = 'forest';
     this.curiousFishAnnounced = false;
+    this.summitViewpointActive = false;
+    if (isFuji) {
+      for (const sh of this.world.shrines) {
+        if (this.fujiAttunedStations.has(sh.id) && !sh.attuned) {
+          this.world.markShrineAttuned(sh.id);
+        }
+      }
+    }
     this.activeCheckpoint = isValley
       ? {
           x: this.playerX,
@@ -1333,6 +1350,16 @@ export class SamuraiGameEngine {
       : [];
     this.fujiZoneLast = isFujiLoaded ? getFujiAltitudeAtmosphere(this.playerZ).zone : 'forest';
     this.curiousFishAnnounced = false;
+    this.summitViewpointActive = false;
+    if (isFujiLoaded) {
+      for (const sh of this.world.shrines) {
+        if (sh.attuned) {
+          this.fujiAttunedStations.add(sh.id);
+        } else if (this.fujiAttunedStations.has(sh.id)) {
+          this.world.markShrineAttuned(sh.id);
+        }
+      }
+    }
     this.activeCheckpoint = isCanyonLoaded || isSanctuaryLoaded
       ? {
           x: this.playerX,
@@ -1557,6 +1584,71 @@ export class SamuraiGameEngine {
     if (this.armoryOpen && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
+    this.emitHud();
+  }
+
+  public toggleSummitViewpoint(): void {
+    if (this.phase !== 'playing' || !this.isFujiRealm()) return;
+    const canView =
+      this.playerZ >= 88 ||
+      this.fujiAttunedStations.has(4) ||
+      this.world.shrines.some((s) => s.id === 4 && s.attuned);
+    if (!canView && !this.summitViewpointActive) {
+      this.reactionBanner = {
+        text: 'CLIMB TO 100F SUMMIT (OR UNLOCK 100F STATION) FOR SUNRISE VIEW',
+        color: '#fde68a',
+        timer: 2.6,
+      };
+      this.emitHud();
+      return;
+    }
+    this.summitViewpointActive = !this.summitViewpointActive;
+    if (this.summitViewpointActive) {
+      this.worldMapOpen = false;
+      this.armoryOpen = false;
+      this.clearAllInputs();
+      this.audio.playShrineChime();
+    }
+    this.emitHud();
+  }
+
+  public fastTravelFujiStation(stationId: number): void {
+    if (this.phase !== 'playing' || !this.isFujiRealm()) return;
+    const pad = FUJI_STATION_PADS.find((p) => p.id === stationId);
+    if (!pad) return;
+    const isUnlocked =
+      pad.id === 0 ||
+      this.fujiAttunedStations.has(pad.id) ||
+      this.world.shrines.some((s) => s.id === pad.id && s.attuned);
+    if (!isUnlocked) {
+      this.reactionBanner = {
+        text: `REACH ${pad.name.toUpperCase()} ON FOOT TO UNLOCK FAST TRAVEL`,
+        color: '#fbbf24',
+        timer: 2.4,
+      };
+      this.emitHud();
+      return;
+    }
+    this.summitViewpointActive = false;
+    this.worldMapOpen = false;
+    this.armoryOpen = false;
+    this.clearAllInputs();
+    this.playerX = pad.x + 0.5;
+    this.playerY = pad.y + 0.5;
+    this.world.ensureChunksAround(this.playerX, this.playerY, this.getActiveChunkRadius());
+    const groundZ = this.getGroundElevationAt(this.playerX, this.playerY);
+    this.playerZ = Math.max(groundZ, pad.z);
+    this.playerVz = 0;
+    this.isoCamZ = this.playerZ;
+    this.playerAngle = pad.id === 4 ? 0.32 : -Math.PI * 0.5;
+    this.portalWarpFlash = 0.85;
+    this.fujiZoneLast = getFujiAltitudeAtmosphere(this.playerZ).zone;
+    this.audio.playPortalWarp();
+    this.reactionBanner = {
+      text: `ARRIVED · ${pad.name.toUpperCase()}`,
+      color: pad.id === 4 ? '#fde047' : '#86efac',
+      timer: 2.6,
+    };
     this.emitHud();
   }
 
@@ -1898,6 +1990,14 @@ export class SamuraiGameEngine {
           : [];
     this.fujiZoneLast = 'forest';
     this.curiousFishAnnounced = false;
+    this.summitViewpointActive = false;
+    if (isFujiTarget) {
+      for (const sh of this.world.shrines) {
+        if (this.fujiAttunedStations.has(sh.id) && !sh.attuned) {
+          this.world.markShrineAttuned(sh.id);
+        }
+      }
+    }
     this.activeCheckpoint = isValleyTarget
       ? {
           x: this.playerX,
@@ -2228,6 +2328,9 @@ export class SamuraiGameEngine {
       } else if (this.worldMapOpen) {
         this.worldMapOpen = false;
         this.emitHud();
+      } else if (this.summitViewpointActive) {
+        this.summitViewpointActive = false;
+        this.emitHud();
       } else {
         this.togglePause();
       }
@@ -2284,6 +2387,11 @@ export class SamuraiGameEngine {
     if (code === 'KeyO') {
       e.preventDefault();
       this.cycleSoundscape();
+      return;
+    }
+    if (code === 'KeyG' && this.isFujiRealm()) {
+      e.preventDefault();
+      this.toggleSummitViewpoint();
       return;
     }
 
@@ -2590,11 +2698,31 @@ export class SamuraiGameEngine {
       if (spotted) {
         this.score += 350;
         this.audio.playShrineChime();
-        this.reactionBanner = {
-          text: `${this.isSanctuaryRealm() ? 'SANCTUARY WILDLIFE' : this.isFujiRealm() ? 'FUJI FOREST WILDLIFE' : 'RARE WILDLIFE SPOTTED'} · ${spotted.name.toUpperCase()}`,
-          color: this.isSanctuaryRealm() || this.isFujiRealm() ? '#6ee7b7' : '#fde68a',
-          timer: 2.8,
-        };
+        const allFujiSpotted =
+          this.isFujiRealm() &&
+          this.wildlife.length > 0 &&
+          this.wildlife.every((w) => w.discovered);
+        if (allFujiSpotted && !this.fujiWildlifeBonusClaimed) {
+          this.fujiWildlifeBonusClaimed = true;
+          this.score += 5000;
+          this.playerMaxHp += 20;
+          this.playerHp = this.playerMaxHp;
+          this.playerTrailHp = this.playerMaxHp;
+          this.playerAttackPower += 10;
+          this.audio.playPortalWarp();
+          this.reactionBanner = {
+            text: 'ALL FUJI WILDLIFE FOUND! +5,000 SCORE · +20 HP · +10 ATK',
+            color: '#fde047',
+            timer: 5.0,
+          };
+          this.persistDeviceProgress(true);
+        } else {
+          this.reactionBanner = {
+            text: `${this.isSanctuaryRealm() ? 'SANCTUARY WILDLIFE' : this.isFujiRealm() ? 'FUJI FOREST WILDLIFE' : 'RARE WILDLIFE SPOTTED'} · ${spotted.name.toUpperCase()}`,
+            color: this.isSanctuaryRealm() || this.isFujiRealm() ? '#6ee7b7' : '#fde68a',
+            timer: 2.8,
+          };
+        }
         this.emitHud();
       }
 
@@ -4814,6 +4942,9 @@ export class SamuraiGameEngine {
         // Canyon, Sanctuary & Mount Fuji stations auto-activate as soon as you step onto them!
         if (!sh.attuned && distToSh <= 2.45) {
           this.world.markShrineAttuned(sh.id);
+          if (this.isFujiRealm()) {
+            this.fujiAttunedStations.add(sh.id);
+          }
           const cpZ = this.getGroundElevationAt(sh.x + 0.5, sh.y + 0.5);
           if (this.isValleyRealm()) {
             this.activeCheckpoint = {
@@ -4831,12 +4962,12 @@ export class SamuraiGameEngine {
           this.audio.playShrineChime();
           this.reactionBanner = {
             text: this.isFujiRealm()
-              ? `STATION REACHED · ${sh.name.toUpperCase()}`
+              ? `STATION UNLOCKED · ${sh.name.toUpperCase()} (FAST TRAVEL READY)`
               : `CHECKPOINT SAVED · ${sh.name.toUpperCase()}`,
             color: this.isFujiRealm() ? '#86efac' : '#6ee7b7',
-            timer: 2.3,
+            timer: 2.6,
           };
-          this.saveGameToSlot(0);
+          this.persistDeviceProgress(true);
           this.checkRealmProgression();
           this.emitHud();
         }
@@ -5482,6 +5613,7 @@ export class SamuraiGameEngine {
         sakuraProximity,
         portalsOpen: this.isPortalsOpenNow(),
         valleyDeath: this.valleyDeath,
+        summitViewpoint: this.summitViewpointActive,
         viewTransitionFlash: this.viewTransitionFlash,
       };
 
@@ -5552,7 +5684,7 @@ export class SamuraiGameEngine {
           skillFlash: this.skillFlash,
           burstFlash: this.burstFlash,
           playerHitFlash: this.playerHitFlash,
-          showKatana: this.phase !== 'title',
+          showKatana: this.phase !== 'title' && !this.summitViewpointActive,
           lightingFast: this.settings.lightingQuality === 'fast',
           inWater,
           crocLeapOverlayProgress: crocOverlayProg,
@@ -5584,6 +5716,7 @@ export class SamuraiGameEngine {
           unlockedRealms: this.campaign.unlockedRealms,
           portalsOpen: this.isPortalsOpenNow(),
           valleyDeath: this.valleyDeath,
+          summitViewpoint: this.summitViewpointActive,
         },
         this.visibleLightsScratch,
         this.phase === 'title' ? [] : this.enemies,
@@ -5837,6 +5970,19 @@ export class SamuraiGameEngine {
       }),
       fujiZone: this.isFujiRealm() ? getFujiAltitudeAtmosphere(this.playerZ).zone : undefined,
       fujiStoreys: this.isFujiRealm() ? getFujiAltitudeAtmosphere(this.playerZ).storeys : undefined,
+      fujiStations: this.isFujiRealm()
+        ? FUJI_STATION_PADS.map((pad) => ({
+            id: pad.id,
+            name: pad.name,
+            storeys: Math.max(0, Math.min(100, Math.round(pad.z))),
+            unlocked:
+              pad.id === 0 ||
+              this.fujiAttunedStations.has(pad.id) ||
+              this.world.shrines.some((s) => s.id === pad.id && s.attuned),
+          }))
+        : undefined,
+      fujiWildlifeBonusClaimed: this.fujiWildlifeBonusClaimed,
+      summitViewpointActive: this.isFujiRealm() && this.summitViewpointActive,
       soundscape: this.settings.soundscape,
       soundscapeLabel: (() => {
         if (this.settings.soundscape === 'off') return 'Nature Only';
