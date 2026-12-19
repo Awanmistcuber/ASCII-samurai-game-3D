@@ -52,6 +52,8 @@ export enum TileType {
   EmeraldCanopyTree = 34,
   GiantWaterfall = 35,
   SecretCave = 36,
+  ForestBush = 37,
+  FujiTree = 38,
 }
 
 export type WildlifeKind =
@@ -61,7 +63,12 @@ export type WildlifeKind =
   | 'songbird'
   | 'forest-deer'
   | 'butterfly'
-  | 'white-crane';
+  | 'white-crane'
+  | 'rabbit'
+  | 'raccoon'
+  | 'squirrel'
+  | 'small-bird'
+  | 'river-fish';
 
 export interface WildlifeEntity {
   id: number;
@@ -74,7 +81,7 @@ export interface WildlifeEntity {
   vy: number;
   angle: number;
   wingPhase: number;
-  state: 'roam' | 'pause' | 'flee' | 'soar' | 'flutter' | 'guide';
+  state: 'roam' | 'pause' | 'flee' | 'soar' | 'flutter' | 'guide' | 'curious';
   stateTimer: number;
   homeX: number;
   homeY: number;
@@ -83,6 +90,7 @@ export interface WildlifeEntity {
   baseAltitude: number;
   discovered: boolean;
   guideWaypointIndex?: number;
+  curiousCooldown?: number;
 }
 
 export interface SecretCavePoint {
@@ -581,6 +589,8 @@ export interface HudSnapshot {
   nearestTarget: import('./progression').TargetMarkerSnapshot | null;
   soundscape?: import('./soundtrack').JapaneseSoundscapeId;
   soundscapeLabel?: string;
+  fujiZone?: 'forest' | 'timberline' | 'whiteout' | 'summit';
+  fujiStoreys?: number;
 }
 
 export type ValleyDeathKind = 'canyon-rock-fall' | 'sanctuary-wave-drown';

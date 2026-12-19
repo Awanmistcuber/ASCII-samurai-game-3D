@@ -169,6 +169,7 @@ export function resolveJapaneseSoundscape(
     case 'kailash-dham':
     case 'sunken-armada':
     case 'takamagahara':
+    case 'fuji-forest':
       return 'mountain-stream';
     case 'red-canyon':
     case 'crimson-sea':

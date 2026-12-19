@@ -31,36 +31,37 @@ function getAtlasTerrainColor(code: AtlasTerrain, theme: string): string {
   const isAlpine = theme === 'alpine';
   const isCanyon = theme === 'canyon';
   const isSanctuary = theme === 'sanctuary';
+  const isFuji = theme === 'fuji';
 
   switch (code) {
     case AtlasTerrain.SakuraGrass:
-      return isSanctuary ? '#1d7a46' : isCanyon ? '#b8532e' : isAlpine ? '#d8edf9' : isIndia ? '#5c4b22' : isHaunted ? '#16282a' : isFrost ? '#4a607a' : isCelestial ? '#5c5878' : '#233b28';
+      return isFuji ? '#194a29' : isSanctuary ? '#1d7a46' : isCanyon ? '#b8532e' : isAlpine ? '#d8edf9' : isIndia ? '#5c4b22' : isHaunted ? '#16282a' : isFrost ? '#4a607a' : isCelestial ? '#5c5878' : '#233b28';
     case AtlasTerrain.BambooGrass:
-      return isSanctuary ? '#15803d' : isCanyon ? '#9e3e28' : isAlpine ? '#b7d6ea' : isIndia ? '#4a5a26' : isHaunted ? '#132428' : isFrost ? '#3f5670' : '#1d442b';
+      return isFuji ? '#14532d' : isSanctuary ? '#15803d' : isCanyon ? '#9e3e28' : isAlpine ? '#b7d6ea' : isIndia ? '#4a5a26' : isHaunted ? '#132428' : isFrost ? '#3f5670' : '#1d442b';
     case AtlasTerrain.RiverGrass:
-      return isSanctuary ? '#22c55e' : isCanyon ? '#d9773a' : isAlpine ? '#9ec6df' : isIndia ? '#3f5d38' : '#264938';
+      return isFuji ? '#228b4c' : isSanctuary ? '#22c55e' : isCanyon ? '#d9773a' : isAlpine ? '#9ec6df' : isIndia ? '#3f5d38' : '#264938';
     case AtlasTerrain.CrimsonGround:
-      return isSanctuary ? '#2e9e5c' : isCanyon ? '#c94c38' : isAlpine ? '#eef7fd' : isIndia ? '#733e24' : '#462b2c';
+      return isFuji ? '#e2eef8' : isSanctuary ? '#2e9e5c' : isCanyon ? '#c94c38' : isAlpine ? '#eef7fd' : isIndia ? '#733e24' : '#462b2c';
     case AtlasTerrain.AshGround:
-      return isSanctuary ? '#34d399' : isCanyon ? '#e58e49' : isAlpine ? '#c7dfef' : isIndia ? '#62402b' : '#332c33';
+      return isFuji ? '#64748b' : isSanctuary ? '#34d399' : isCanyon ? '#e58e49' : isAlpine ? '#c7dfef' : isIndia ? '#62402b' : '#332c33';
     case AtlasTerrain.StoneRoad:
-      return isSanctuary ? '#bbf7d0' : isCanyon ? '#f0b174' : isAlpine ? '#cbd5e1' : isIndia ? '#b88c52' : isCelestial ? '#c4b898' : '#837567';
+      return isFuji ? '#cbd5e1' : isSanctuary ? '#bbf7d0' : isCanyon ? '#f0b174' : isAlpine ? '#cbd5e1' : isIndia ? '#b88c52' : isCelestial ? '#c4b898' : '#837567';
     case AtlasTerrain.Water:
-      return isSanctuary ? '#06b6d4' : isCanyon ? '#0c3a44' : isAlpine ? '#38bdf8' : isIndia ? '#1d6c7e' : isHaunted ? '#19454e' : '#24609c';
+      return isFuji ? '#0ea5e9' : isSanctuary ? '#06b6d4' : isCanyon ? '#0c3a44' : isAlpine ? '#38bdf8' : isIndia ? '#1d6c7e' : isHaunted ? '#19454e' : '#24609c';
     case AtlasTerrain.Bridge:
-      return isSanctuary ? '#fef08a' : isCanyon ? '#ef4444' : '#c48b51';
+      return isFuji ? '#d97706' : isSanctuary ? '#fef08a' : isCanyon ? '#ef4444' : '#c48b51';
     case AtlasTerrain.CastleWall:
       return isIndia ? '#f0c46c' : '#dfd0bc';
     case AtlasTerrain.MountainRim:
-      return isSanctuary ? '#14532d' : isCanyon ? '#7c2d12' : isAlpine ? '#64748b' : '#4c4855';
+      return isFuji ? '#94a3b8' : isSanctuary ? '#14532d' : isCanyon ? '#7c2d12' : isAlpine ? '#64748b' : '#4c4855';
     case AtlasTerrain.SakuraGrove:
-      return isSanctuary ? '#f472b6' : isCanyon ? '#fb923c' : isAlpine ? '#166534' : isIndia ? '#f59e0b' : isHaunted ? '#3d7c74' : '#df86ae';
+      return isFuji ? '#15803d' : isSanctuary ? '#f472b6' : isCanyon ? '#fb923c' : isAlpine ? '#166534' : isIndia ? '#f59e0b' : isHaunted ? '#3d7c74' : '#df86ae';
     case AtlasTerrain.BambooGrove:
-      return isSanctuary ? '#4ade80' : isCanyon ? '#ea580c' : isAlpine ? '#15803d' : isIndia ? '#65a30d' : '#3cb368';
+      return isFuji ? '#4ade80' : isSanctuary ? '#4ade80' : isCanyon ? '#ea580c' : isAlpine ? '#15803d' : isIndia ? '#65a30d' : '#3cb368';
     case AtlasTerrain.LavaRift:
       return '#e0532c';
     default:
-      return isSanctuary ? '#1d7a46' : isCanyon ? '#b8532e' : isAlpine ? '#d8edf9' : '#233b28';
+      return isFuji ? '#194a29' : isSanctuary ? '#1d7a46' : isCanyon ? '#b8532e' : isAlpine ? '#d8edf9' : '#233b28';
   }
 }
 
@@ -419,7 +420,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         <div className="shrink-0 flex items-center justify-between gap-2.5 border-b border-[#2e2724] px-3 py-2.5 sm:px-5 sm:py-3.5 bg-[#110f14]">
           <div className="min-w-0">
             <h2 className="font-display text-sm sm:text-lg md:text-xl font-bold tracking-wide text-[#f6eee0] truncate">
-              Map {REALMS[atlasData.realmId].index}/{REALM_ORDER.length} · {REALMS[atlasData.realmId].name} — Atlas
+              {REALMS[atlasData.realmId].zen
+                ? `Zen Map · ${REALMS[atlasData.realmId].name}`
+                : `Map ${REALMS[atlasData.realmId].index}/${REALM_ORDER.length} · ${REALMS[atlasData.realmId].name}`} — Atlas
             </h2>
             <p className="text-[10px] sm:text-xs font-terminal text-[#a89a86] tabular-nums mt-0.5 truncate">
               {REALMS[atlasData.realmId].regionTag} · {biomeName} · ({playerX}, {playerY}) · {exploredPct}% Charted
@@ -616,7 +619,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     ? 'Canyon Checkpoints'
                     : atlasData.realmId === 'emerald-sanctuary'
                       ? 'Sanctuary Overlooks'
-                      : 'Sacred Torii Shrines'}
+                      : atlasData.realmId === 'fuji-forest'
+                        ? 'Mount Fuji Ascent Stations (Base → 100F)'
+                        : 'Sacred Torii Shrines'}
                 </h3>
                 <ul className="space-y-1.5 text-[11px]">
                   {shrines.map((s, idx) => {

@@ -14,7 +14,8 @@ export type RealmId =
   | 'takamagahara'
   | 'himavat-peaks'
   | 'red-canyon'
-  | 'emerald-sanctuary';
+  | 'emerald-sanctuary'
+  | 'fuji-forest';
 
 export type RealmVisualTheme =
   | 'edo'
@@ -29,7 +30,8 @@ export type RealmVisualTheme =
   | 'celestial'
   | 'alpine'
   | 'canyon'
-  | 'sanctuary';
+  | 'sanctuary'
+  | 'fuji';
 
 export type SwordId = 'iron' | 'flame' | 'ice' | 'surya' | 'mythic';
 
@@ -69,6 +71,7 @@ export interface RealmDefinition {
   requiredKills: number;
   realmQuestId?: HiddenQuestId;
   secret?: boolean;
+  zen?: boolean;
 }
 
 export const REALM_ORDER: RealmId[] = [
@@ -87,7 +90,13 @@ export const REALM_ORDER: RealmId[] = [
 ];
 
 export const SECRET_REALM_IDS: RealmId[] = ['emerald-sanctuary'];
-export const ALL_REALM_IDS: RealmId[] = [...REALM_ORDER, ...SECRET_REALM_IDS];
+export const ZEN_REALM_IDS: readonly RealmId[] = [
+  'himavat-peaks',
+  'red-canyon',
+  'emerald-sanctuary',
+  'fuji-forest',
+];
+export const ALL_REALM_IDS: RealmId[] = [...REALM_ORDER, ...SECRET_REALM_IDS, 'fuji-forest'];
 
 /** Follow a canyon bird for 2m 15s (135s) to be guided to the Secret Cave. */
 export const CANYON_BIRD_FOLLOW_TARGET_SEC = 135;
@@ -475,6 +484,35 @@ export const REALMS: Record<RealmId, RealmDefinition> = {
     requiredShrines: 5,
     requiredKills: 0,
     secret: true,
+    zen: true,
+  },
+  'fuji-forest': {
+    id: 'fuji-forest',
+    index: 14,
+    name: 'Mount Fuji Ancient Forest',
+    subtitle: 'Colossal 100-Storey Climbable Mt. Fuji, Deep Forest, Walkable Bushes, River Fish & Woodland Wildlife',
+    regionTag: 'Fuji Zen Sanctuary',
+    visualTheme: 'fuji',
+    seedOffset: 16204917,
+    defaultWeather: 'clear',
+    weatherPool: ['clear', 'fog', 'snow', 'rain'],
+    defaultTimeOfDay: 0.52,
+    biomeNames: {
+      0: 'Ancient Woodland',
+      1: 'Giant Cedar Grove',
+      2: 'Fuji Riverlands',
+      3: 'Whiteout Ascent',
+      4: 'Fuji Crater Summit',
+    },
+    skyTopRgb: [36, 98, 174],
+    skyHorizRgb: [174, 212, 238],
+    accentHex: '#4ade80',
+    portalColorRgb: [74, 222, 128],
+    enemyRoster: [],
+    difficultyTier: 1.0,
+    requiredShrines: 5,
+    requiredKills: 0,
+    zen: true,
   },
 };
 
@@ -727,7 +765,7 @@ export function createInitialArmory(): ArmoryState {
 
 export function createInitialCampaign(): CampaignState {
   return {
-    unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon'],
+    unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon', 'fuji-forest'],
     completedRealms: [],
     realmStats: {},
   };

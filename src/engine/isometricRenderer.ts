@@ -16,6 +16,12 @@ import {
   findMonumentContaining,
   isPointInsideMonumentInterior,
 } from './monuments';
+import {
+  FUJI_TIMBERLINE_Z,
+  FUJI_TREE_SPECS,
+  getFujiAltitudeAtmosphere,
+  getFujiTreeSizeTier,
+} from './fujiWorld';
 import { REALMS, RealmVisualTheme, SWORDS, SwordId } from './realms';
 import {
   pickTrailCharCode,
@@ -108,14 +114,21 @@ function getIsoTilePalette(
     case TileType.Water:
       return {
         topRgb:
-          theme === 'sanctuary'
-            ? [32 + wave * 34, 186 + wave * 42, 210 + wave * 34]
-            : theme === 'haunted' || theme === 'wreck'
-              ? [24 + wave * 22, 82 + wave * 34, 96 + wave * 34]
-              : theme === 'india-temple' || theme === 'india-divine'
-                ? [34 + wave * 24, 118 + wave * 36, 152 + wave * 38]
-                : [22 + wave * 20, 96 + wave * 38, 138 + wave * 42],
-        sideRgb: theme === 'sanctuary' ? [16, 112, 136] : [14, 52, 74],
+          theme === 'fuji'
+            ? [26 + wave * 24, 154 + wave * 36, 188 + wave * 34]
+            : theme === 'sanctuary'
+              ? [32 + wave * 34, 186 + wave * 42, 210 + wave * 34]
+              : theme === 'haunted' || theme === 'wreck'
+                ? [24 + wave * 22, 82 + wave * 34, 96 + wave * 34]
+                : theme === 'india-temple' || theme === 'india-divine'
+                  ? [34 + wave * 24, 118 + wave * 36, 152 + wave * 38]
+                  : [22 + wave * 20, 96 + wave * 38, 138 + wave * 42],
+        sideRgb:
+          theme === 'fuji'
+            ? [16, 94, 128]
+            : theme === 'sanctuary'
+              ? [16, 112, 136]
+              : [14, 52, 74],
       };
 
     case TileType.LavaRift:
@@ -128,13 +141,15 @@ function getIsoTilePalette(
     case TileType.StoneRoad:
       return theme === 'canyon'
         ? { topRgb: [236, 152, 92], sideRgb: [154, 68, 38] }
-        : theme === 'sanctuary'
-          ? { topRgb: [176, 214, 168], sideRgb: [82, 132, 92] }
-          : theme === 'india-temple' || theme === 'india-divine'
-            ? { topRgb: [182, 148, 96], sideRgb: [118, 86, 54] }
-            : theme === 'sea' || theme === 'wreck'
-              ? { topRgb: [142, 114, 82], sideRgb: [86, 66, 48] }
-              : { topRgb: [122, 146, 158], sideRgb: [72, 92, 108] };
+        : theme === 'fuji'
+          ? { topRgb: [176, 168, 158], sideRgb: [96, 88, 84] }
+          : theme === 'sanctuary'
+            ? { topRgb: [176, 214, 168], sideRgb: [82, 132, 92] }
+            : theme === 'india-temple' || theme === 'india-divine'
+              ? { topRgb: [182, 148, 96], sideRgb: [118, 86, 54] }
+              : theme === 'sea' || theme === 'wreck'
+                ? { topRgb: [142, 114, 82], sideRgb: [86, 66, 48] }
+                : { topRgb: [122, 146, 158], sideRgb: [72, 92, 108] };
 
     case TileType.Bridge:
       if (theme === 'canyon') {
@@ -174,6 +189,9 @@ function getIsoTilePalette(
     case TileType.RockWall:
       if (theme === 'alpine') {
         return { topRgb: [236, 246, 255], sideRgb: [108, 142, 178] };
+      }
+      if (theme === 'fuji') {
+        return { topRgb: [226, 236, 248], sideRgb: [74, 70, 82] };
       }
       if (theme === 'canyon') {
         return { topRgb: [228, 106, 62], sideRgb: [136, 46, 34] };
@@ -227,6 +245,12 @@ function getIsoTilePalette(
 
     case TileType.EmeraldCanopyTree:
       return { topRgb: [56, 168, 92], sideRgb: [32, 98, 62] };
+
+    case TileType.ForestBush:
+      return { topRgb: [46, 146, 72], sideRgb: [24, 88, 44] };
+
+    case TileType.FujiTree:
+      return { topRgb: [34, 122, 58], sideRgb: [20, 74, 38] };
 
     case TileType.GiantWaterfall:
       return {
@@ -299,6 +323,7 @@ function getIsoTilePalette(
     default:
       // Grass / courtyard ground
       if (theme === 'alpine') return { topRgb: [216, 232, 248], sideRgb: [118, 152, 186] };
+      if (theme === 'fuji') return { topRgb: [48, 124, 66], sideRgb: [28, 76, 44] };
       if (theme === 'canyon') return { topRgb: [224, 122, 72], sideRgb: [148, 62, 38] };
       if (theme === 'sanctuary') return { topRgb: [66, 178, 96], sideRgb: [40, 112, 72] };
       if (theme === 'frost') return { topRgb: [132, 172, 196], sideRgb: [66, 96, 118] };
@@ -414,16 +439,54 @@ export class IsometricHybridRenderer {
       view.lightningFlash
     );
 
-    // Deep atmospheric backdrop: warm sun-baked canyon umber, lush sanctuary teal, or obsidian-teal elsewhere
+    // Deep atmospheric backdrop: warm sun-baked canyon umber, lush sanctuary teal, Mt. Fuji cedar mist, or obsidian-teal elsewhere
     const isValleyTheme = theme === 'canyon' || theme === 'sanctuary';
-    const bgFog = weatherMods.fogBlend * 0.28;
+    const isFujiTheme = theme === 'fuji';
+    const fujiAtmo = isFujiTheme ? getFujiAltitudeAtmosphere(view.playerZ) : null;
+    const isFujiWhiteout = fujiAtmo?.zone === 'whiteout';
+    const isFujiSummit = fujiAtmo?.zone === 'summit';
+
+    const bgFog = isFujiWhiteout ? 0.88 : weatherMods.fogBlend * 0.28;
     const bgFlash = Math.max(0, view.lightningFlash) * 42;
-    const baseBgR = theme === 'canyon' ? 28 : theme === 'sanctuary' ? 8 : 6;
-    const baseBgG = theme === 'canyon' ? 11 : theme === 'sanctuary' ? 30 : 16;
-    const baseBgB = theme === 'canyon' ? 12 : theme === 'sanctuary' ? 28 : 22;
-    const backR = Math.min(255, Math.round(baseBgR * (1 - bgFog) + weatherMods.fogTintR * bgFog + bgFlash));
-    const backG = Math.min(255, Math.round(baseBgG * (1 - bgFog) + weatherMods.fogTintG * bgFog + bgFlash * 1.05));
-    const backB = Math.min(255, Math.round(baseBgB * (1 - bgFog) + weatherMods.fogTintB * bgFog + bgFlash * 1.2));
+    const baseBgR = isFujiWhiteout
+      ? 206
+      : isFujiSummit
+        ? 34
+        : isFujiTheme
+          ? 12
+          : theme === 'canyon'
+            ? 28
+            : theme === 'sanctuary'
+              ? 8
+              : 6;
+    const baseBgG = isFujiWhiteout
+      ? 218
+      : isFujiSummit
+        ? 38
+        : isFujiTheme
+          ? 28
+          : theme === 'canyon'
+            ? 11
+            : theme === 'sanctuary'
+              ? 30
+              : 16;
+    const baseBgB = isFujiWhiteout
+      ? 230
+      : isFujiSummit
+        ? 68
+        : isFujiTheme
+          ? 26
+          : theme === 'canyon'
+            ? 12
+            : theme === 'sanctuary'
+              ? 28
+              : 22;
+    const effFogR = isFujiWhiteout ? 228 : weatherMods.fogTintR;
+    const effFogG = isFujiWhiteout ? 236 : weatherMods.fogTintG;
+    const effFogB = isFujiWhiteout ? 245 : weatherMods.fogTintB;
+    const backR = Math.min(255, Math.round(baseBgR * (1 - bgFog) + effFogR * bgFog + bgFlash));
+    const backG = Math.min(255, Math.round(baseBgG * (1 - bgFog) + effFogG * bgFog + bgFlash * 1.05));
+    const backB = Math.min(255, Math.round(baseBgB * (1 - bgFog) + effFogB * bgFog + bgFlash * 1.2));
     terminal.clearBack(backR, backG, backB);
 
     const centerX = cols * 0.5;
@@ -436,7 +499,7 @@ export class IsometricHybridRenderer {
     const getBaseElev =
       theme === 'alpine'
         ? (x: number, y: number) => world.getAlpineElevation(x, y)
-        : isValleyTheme
+        : isValleyTheme || isFujiTheme
           ? (x: number, y: number) => world.getTerrainElevation(x, y)
           : undefined;
     const baseTileX = Math.floor(view.camX);
@@ -537,9 +600,14 @@ export class IsometricHybridRenderer {
         ptG = Math.min(1.4, ptG);
         ptB = Math.min(1.4, ptB);
 
-        // Distance attenuation (gentle atmospheric fade near edges, affected by weather fog)
-        const visRange = 17.5 * weatherMods.visibilityScale;
-        const distAtten = Math.max(0.24, Math.min(1.06, 1.08 - (distFromCam / visRange) * 0.68));
+        // Distance attenuation (gentle atmospheric fade near edges, affected by weather fog & Mt. Fuji whiteout)
+        const visRange = isFujiWhiteout
+          ? 7.2
+          : 17.5 * weatherMods.visibilityScale;
+        const distAtten = Math.max(
+          isFujiWhiteout ? 0.14 : 0.24,
+          Math.min(1.06, 1.08 - (distFromCam / visRange) * (isFujiWhiteout ? 0.92 : 0.68))
+        );
 
         const basePalette = getIsoTilePalette(tile, theme, view.elapsedSec, tx, ty);
         let topR = basePalette.topRgb[0];
@@ -659,7 +727,7 @@ export class IsometricHybridRenderer {
             }
           }
 
-          if (snowBuildup > 0.04 && !isValleyTheme) {
+          if (snowBuildup > 0.04 && !isValleyTheme && !isFujiTheme) {
             const tileJitter = (((tx * 73856093) ^ (ty * 19349663)) >>> 0) % 100;
             const snowWeight =
               tile === TileType.StoneRoad || tile === TileType.StoneFloor || tile === TileType.Bridge
@@ -779,6 +847,27 @@ export class IsometricHybridRenderer {
             canyonBaseZ = adjDeep ? elev.groundZ - 6.8 : elev.groundZ - 1.45;
           }
         }
+        let fujiBaseZ = elev.groundZ - 1.2;
+        if (isFujiTheme) {
+          if (
+            tile === TileType.FujiTree ||
+            tile === TileType.ForestBush ||
+            tile === TileType.RockWall
+          ) {
+            fujiBaseZ = elev.groundZ - 0.55;
+          } else {
+            const minNeighborZ = Math.min(
+              world.getTerrainElevation(tx + 1, ty),
+              world.getTerrainElevation(tx, ty + 1),
+              world.getTerrainElevation(tx - 1, ty),
+              world.getTerrainElevation(tx, ty - 1)
+            );
+            fujiBaseZ = Math.max(
+              elev.groundZ - 2.6,
+              Math.min(elev.groundZ - 0.35, minNeighborZ - 0.2)
+            );
+          }
+        }
         const baseZ =
           theme === 'alpine'
             ? tile === TileType.TallPine
@@ -790,9 +879,11 @@ export class IsometricHybridRenderer {
                   : Math.min(-0.35, elev.groundZ - 0.95)
             : isValleyTheme
               ? canyonBaseZ
-              : elev.isWall
-                ? Math.min(0, elev.groundZ)
-                : -0.35;
+              : isFujiTheme
+                ? fujiBaseZ
+                : elev.isWall
+                  ? Math.min(0, elev.groundZ)
+                  : -0.35;
         const baseTopZ = wfSite
           ? tile === TileType.RockWall
             ? wfSite.crestZ + (theme === 'sanctuary' ? 1.25 : 0.95)
@@ -805,6 +896,8 @@ export class IsometricHybridRenderer {
                 tile === TileType.DesertFlora ||
                 tile === TileType.WildflowerMeadow ||
                 tile === TileType.EmeraldCanopyTree ||
+                tile === TileType.ForestBush ||
+                tile === TileType.FujiTree ||
                 tile === TileType.SecretCave
               ? elev.groundZ + 0.14
               : elev.topZ;
@@ -1110,7 +1203,11 @@ export class IsometricHybridRenderer {
       centerY,
       view.elapsedSec
     );
-    if (view.weather !== 'clear' && view.weatherIntensity > 0.04) {
+    if (isFujiWhiteout) {
+      // Mid-to-upper Mount Fuji whiteout altitude: snow & dense fog ONLY
+      this.drawIsoWeatherAscii(terminal, 'fog', 0.96, 0, view.elapsedSec);
+      this.drawIsoWeatherAscii(terminal, 'snow', 0.98, 0, view.elapsedSec);
+    } else if (view.weather !== 'clear' && view.weatherIntensity > 0.04) {
       this.drawIsoWeatherAscii(
         terminal,
         view.weather,
@@ -1465,10 +1562,11 @@ export class IsometricHybridRenderer {
     const getTile = (x: number, y: number) => world.getTile(x, y);
     const theme = REALMS[world.realmId].visualTheme;
     const isValleyOverlay = theme === 'canyon' || theme === 'sanctuary';
+    const isFujiOverlay = theme === 'fuji';
     const getBaseElev =
       theme === 'alpine'
         ? (x: number, y: number) => world.getAlpineElevation(x, y)
-        : isValleyOverlay
+        : isValleyOverlay || isFujiOverlay
           ? (x: number, y: number) => world.getTerrainElevation(x, y)
           : undefined;
 
@@ -2919,7 +3017,149 @@ export class IsometricHybridRenderer {
       }
     }
 
-    // 0.08. Rare Passive Red Canyon Wildlife (Canyon Cougar, Giant Canyon Condor, Shadow Gorge Bat)
+    // 0.07. Mount Fuji Ancient Forest: 4-Scale Trees (small/medium/big/huge) & Walkable Forest Bushes!
+    if (theme === 'fuji') {
+      const scanR = 17;
+      const cx0 = Math.floor(view.camX);
+      const cy0 = Math.floor(view.camY);
+      const fujiAtmo25 = getFujiAltitudeAtmosphere(view.playerZ);
+      const inHighSnowOrFog = fujiAtmo25.zone === 'whiteout';
+
+      for (let ty = cy0 - scanR; ty <= cy0 + scanR; ty++) {
+        for (let tx = cx0 - scanR; tx <= cx0 + scanR; tx++) {
+          const t = getTile(tx, ty);
+          if (t === TileType.FujiTree) {
+            const gZ = world.getTerrainElevation(tx, ty);
+            // Inside high-altitude whiteout zone, hide lower-valley trees far down slope
+            if (inHighSnowOrFog && view.playerZ - gZ > 8.5) continue;
+            const pxW = tx + 0.5;
+            const pyW = ty + 0.5;
+            const { variant } = world.getBiomeAndVariant(tx, ty);
+            const tier = getFujiTreeSizeTier(variant);
+            const spec = FUJI_TREE_SPECS[tier];
+            const scaleMul =
+              tier === 'small' ? 0.56 : tier === 'medium' ? 0.92 : tier === 'big' ? 1.38 : 1.94;
+            const sway = Math.sin(view.elapsedSec * 1.45 + tx * 0.5 + ty * 0.7) * (1.8 * scaleMul);
+            const frostTop = gZ >= FUJI_TIMBERLINE_Z - 8;
+
+            items.push({
+              depth: pxW + pyW + 0.08,
+              wx: pxW,
+              wy: pyW,
+              wz: gZ + spec.heightScale3D * 0.55,
+              skipWallOcclusion: true,
+              draw: () => {
+                const basePt = proj(pxW, pyW, gZ);
+                const s = (tileWPx / 42) * scaleMul;
+                const trunkH = 22 * s;
+                const tiersCount = tier === 'small' ? 3 : tier === 'medium' ? 4 : 5;
+                ctx.save();
+                // Forest shadow
+                ctx.fillStyle = 'rgba(6, 20, 12, 0.36)';
+                ctx.beginPath();
+                ctx.ellipse(basePt.x + 3 * s, basePt.y + 2 * s, 15 * s, 6.5 * s, 0, 0, Math.PI * 2);
+                ctx.fill();
+                // Cedar trunk (buttressed thicker on huge ancient trees)
+                const tw = tier === 'huge' ? 4.4 * s : 3.0 * s;
+                ctx.fillStyle = tier === 'huge' ? '#3e2719' : '#4e3322';
+                ctx.fillRect(basePt.x - tw, basePt.y - trunkH, tw * 2, trunkH + 2 * s);
+                for (let ti = 0; ti < tiersCount; ti++) {
+                  const frac = ti / Math.max(1, tiersCount - 1);
+                  const yOff = (16 + ti * 18) * s;
+                  const boughW = (24 - frac * 13) * s;
+                  const boughH = (26 - frac * 4) * s;
+                  const tipX = basePt.x + sway * (0.25 + frac * 0.75);
+                  const tipY = basePt.y - yOff - boughH;
+                  // Deep cedar evergreen bough
+                  ctx.fillStyle = tier === 'huge' ? '#144526' : tier === 'big' ? '#16532d' : '#15803d';
+                  ctx.beginPath();
+                  ctx.moveTo(tipX, tipY);
+                  ctx.lineTo(basePt.x - boughW, basePt.y - yOff + 3 * s);
+                  ctx.lineTo(basePt.x + boughW, basePt.y - yOff + 3 * s);
+                  ctx.closePath();
+                  ctx.fill();
+                  // Sunlit jade rim or snow frosting near timberline
+                  ctx.fillStyle = frostTop ? '#e2f1ff' : '#22c55e';
+                  ctx.beginPath();
+                  ctx.moveTo(tipX, tipY);
+                  ctx.lineTo(basePt.x - boughW * 0.56, basePt.y - yOff - boughH * 0.34);
+                  ctx.lineTo(basePt.x + boughW * 0.56, basePt.y - yOff - boughH * 0.34);
+                  ctx.closePath();
+                  ctx.fill();
+                }
+                ctx.restore();
+                const treeH = (20 + tiersCount * 18 + 24) * s;
+                return {
+                  minPxX: basePt.x - 28 * s,
+                  minPxY: basePt.y - treeH - 6 * s,
+                  maxPxX: basePt.x + 28 * s,
+                  maxPxY: basePt.y + 10 * s,
+                };
+              },
+            });
+          } else if (t === TileType.ForestBush) {
+            const gZ = world.getTerrainElevation(tx, ty);
+            const pxW = tx + 0.5;
+            const pyW = ty + 0.5;
+            const distPlayer = Math.hypot(view.playerX - pxW, view.playerY - pyW);
+            const { variant } = world.getBiomeAndVariant(tx, ty);
+            const rustle = distPlayer < 1.15 ? Math.sin(view.elapsedSec * 11 + tx) * 2.8 : Math.sin(view.elapsedSec * 2 + tx) * 1.1;
+            const bKind = variant % 3;
+
+            items.push({
+              depth: pxW + pyW + 0.04,
+              wx: pxW,
+              wy: pyW,
+              wz: gZ + 0.35,
+              draw: () => {
+                const pt = proj(pxW, pyW, gZ);
+                const s = tileWPx / 42;
+                ctx.save();
+                if (distPlayer < 1.0) {
+                  // Gently part & turn translucent as the samurai walks right through the bush!
+                  ctx.globalAlpha = 0.58;
+                }
+                ctx.fillStyle = 'rgba(8, 28, 14, 0.36)';
+                ctx.beginPath();
+                ctx.ellipse(pt.x, pt.y + 2 * s, 12 * s, 5 * s, 0, 0, Math.PI * 2);
+                ctx.fill();
+                const leafBase = bKind === 0 ? '#15803d' : bKind === 1 ? '#166534' : '#0f766e';
+                const leafTop = bKind === 0 ? '#4ade80' : bKind === 1 ? '#22c55e' : '#34d399';
+                // Clustered leafy domes
+                ctx.fillStyle = leafBase;
+                ctx.beginPath();
+                ctx.arc(pt.x - 5.5 * s + rustle * 0.5, pt.y - 4 * s, 6.2 * s, 0, Math.PI * 2);
+                ctx.arc(pt.x + 5.5 * s + rustle * 0.5, pt.y - 4 * s, 6.2 * s, 0, Math.PI * 2);
+                ctx.arc(pt.x + rustle, pt.y - 8 * s, 7.0 * s, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = leafTop;
+                ctx.beginPath();
+                ctx.arc(pt.x - 2 * s + rustle, pt.y - 9.5 * s, 4.4 * s, 0, Math.PI * 2);
+                ctx.arc(pt.x + 4 * s + rustle * 0.7, pt.y - 6.5 * s, 3.6 * s, 0, Math.PI * 2);
+                ctx.fill();
+                // Forest blossoms / crimson berries tucked in bushes
+                if (bKind !== 2) {
+                  ctx.fillStyle = bKind === 0 ? '#fb7185' : '#facc15';
+                  ctx.beginPath();
+                  ctx.arc(pt.x - 4 * s + rustle, pt.y - 7 * s, 1.4 * s, 0, Math.PI * 2);
+                  ctx.arc(pt.x + 3 * s + rustle, pt.y - 9 * s, 1.4 * s, 0, Math.PI * 2);
+                  ctx.fill();
+                }
+                ctx.restore();
+                return {
+                  minPxX: pt.x - 15 * s,
+                  minPxY: pt.y - 18 * s,
+                  maxPxX: pt.x + 15 * s,
+                  maxPxY: pt.y + 8 * s,
+                };
+              },
+            });
+          }
+        }
+      }
+    }
+
+    // 0.08. Rare Passive Wildlife (Canyon Cougar/Condor/Bat, Sanctuary Cranes/Deer/Butterflies, Fuji Rabbits/Raccoons/Squirrels/Birds/River Fish)
     for (let i = 0; i < wildlife.length; i++) {
       const w = wildlife[i];
       if (Math.hypot(w.x - view.camX, w.y - view.camY) > 22) continue;
@@ -3214,6 +3454,64 @@ export class IsometricHybridRenderer {
         ctx.stroke();
       }
       ctx.restore();
+    }
+
+    // 5.45 Mount Fuji Altitude Atmosphere: 56F-91F Whiteout Snow/Fog Veil OR >= 92F Summit Goraiko Sea-of-Clouds Vista
+    if (theme === 'fuji') {
+      const fujiAtmoFg = getFujiAltitudeAtmosphere(view.playerZ);
+      if (fujiAtmoFg.zone === 'whiteout') {
+        const dens = Math.max(0.32, fujiAtmoFg.fogIntensity);
+        ctx.save();
+        // Dense mountain whiteout radial fog shroud that keeps immediate footing readable while enveloping distance in mist & snow
+        const whiteGrad = ctx.createRadialGradient(
+          canvasW * 0.5,
+          canvasH * 0.52,
+          Math.min(canvasW, canvasH) * 0.14,
+          canvasW * 0.5,
+          canvasH * 0.52,
+          Math.max(canvasW, canvasH) * 0.62
+        );
+        whiteGrad.addColorStop(0, `rgba(226, 236, 246, ${(dens * 0.22).toFixed(3)})`);
+        whiteGrad.addColorStop(0.55, `rgba(222, 233, 244, ${(dens * 0.58).toFixed(3)})`);
+        whiteGrad.addColorStop(1, `rgba(216, 229, 242, ${(dens * 0.84).toFixed(3)})`);
+        ctx.fillStyle = whiteGrad;
+        ctx.fillRect(0, 0, canvasW, canvasH);
+        // Drifting high-altitude snow flurry wisps
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+        for (let f = 0; f < 42; f++) {
+          const seed = ((f + 13) * 2654435761) >>> 0;
+          const fx = ((seed % canvasW) - view.elapsedSec * (55 + (seed % 40)) + canvasW * 20) % canvasW;
+          const fy = (((seed >>> 8) % canvasH) + view.elapsedSec * (78 + (seed % 32))) % canvasH;
+          const r = 1.3 + (seed % 3) * 0.7;
+          ctx.beginPath();
+          ctx.arc(fx, fy, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      } else if (fujiAtmoFg.zone === 'summit') {
+        // Above the clouds at 100F Summit: warm golden Goraiko sunrise rays + luminescent Unkai Sea of Clouds below
+        ctx.save();
+        const sunGrad = ctx.createRadialGradient(
+          canvasW * 0.5,
+          canvasH * 0.08,
+          12,
+          canvasW * 0.5,
+          canvasH * 0.14,
+          Math.max(canvasW, canvasH) * 0.72
+        );
+        sunGrad.addColorStop(0, 'rgba(254, 243, 199, 0.34)');
+        sunGrad.addColorStop(0.38, 'rgba(251, 146, 60, 0.14)');
+        sunGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+        ctx.fillStyle = sunGrad;
+        ctx.fillRect(0, 0, canvasW, canvasH);
+        // Soft Unkai cloud-sea framing lower edges
+        const cloudSeaGrad = ctx.createLinearGradient(0, canvasH * 0.68, 0, canvasH);
+        cloudSeaGrad.addColorStop(0, 'rgba(255, 237, 213, 0)');
+        cloudSeaGrad.addColorStop(1, 'rgba(255, 237, 213, 0.24)');
+        ctx.fillStyle = cloudSeaGrad;
+        ctx.fillRect(0, canvasH * 0.68, canvasW, canvasH * 0.32);
+        ctx.restore();
+      }
     }
 
     // 5.5 Dramatic 2.5D Screen-Space Valley Death Vignette, Impact Flash & Surging Water Waves

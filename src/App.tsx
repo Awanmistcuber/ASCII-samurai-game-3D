@@ -9,6 +9,7 @@ import { RotateDeviceOverlay } from './components/RotateDeviceOverlay';
 import { TitleOverlay } from './components/TitleOverlay';
 import { TouchControllerOverlay } from './components/TouchControllerOverlay';
 import { WorldMapModal } from './components/WorldMapModal';
+import { ZenMapsModal } from './components/ZenMapsModal';
 import { BESTIARY_ORDER, countUnlockedLegends } from './engine/compendium';
 import { SamuraiGameEngine } from './engine/gameEngine';
 import { RealmId, SwordId } from './engine/realms';
@@ -54,7 +55,7 @@ const INITIAL_HUD: HudSnapshot = {
   realmName: 'Sakura Edo Valley',
   realmIndex: 1,
   totalRealms: 12,
-  unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon'],
+  unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon', 'fuji-forest'],
   completedRealms: [],
   realmKills: 0,
   realmRequiredKills: 4,
@@ -130,6 +131,7 @@ export default function App() {
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
   const [titleSettingsOpen, setTitleSettingsOpen] = useState(false);
+  const [zenMapsOpen, setZenMapsOpen] = useState(false);
   const [bestiaryOpen, setBestiaryOpen] = useState(false);
   const [bestiaryDirectFromPlay, setBestiaryDirectFromPlay] = useState(false);
   const [controlsGuideMode, setControlsGuideMode] = useState<'launch' | 'reference' | null>(null);
@@ -249,11 +251,26 @@ export default function App() {
 
   const handleStartCanyon = useCallback(() => {
     setTitleSettingsOpen(false);
+    setZenMapsOpen(false);
     setBestiaryOpen(false);
     setBestiaryDirectFromPlay(false);
     engineRef.current?.startNewGame(undefined, 'red-canyon');
     setControlsGuideMode('launch');
   }, []);
+
+  const handleStartZenRealm = useCallback(
+    (realmId: RealmId) => {
+      setTitleSettingsOpen(false);
+      setZenMapsOpen(false);
+      setBestiaryOpen(false);
+      setBestiaryDirectFromPlay(false);
+      setArtsDrawerOpen(false);
+      engineRef.current?.startNewGame(undefined, realmId);
+      refreshSlots();
+      setControlsGuideMode('launch');
+    },
+    [refreshSlots]
+  );
 
   const handleRespawnAtCheckpoint = useCallback(() => {
     engineRef.current?.respawnAtCheckpoint();
@@ -398,6 +415,10 @@ export default function App() {
     engineRef.current?.warpToRealm(realmId);
   }, []);
 
+  const handleWarpZenRealm = useCallback((realmId: RealmId) => {
+    engineRef.current?.warpToRealm(realmId, true);
+  }, []);
+
   const handleTriggerParry = useCallback(() => {
     engineRef.current?.triggerPerfectParry();
   }, []);
@@ -530,7 +551,7 @@ export default function App() {
       )}
 
       {/* Title Screen */}
-      {hud.phase === 'title' && !titleSettingsOpen && (
+      {hud.phase === 'title' && !titleSettingsOpen && !zenMapsOpen && (
         <TitleOverlay
           hasContinue={Boolean(latestSave)}
           latestSave={latestSave}
@@ -540,11 +561,20 @@ export default function App() {
           onStartNew={() => handleStartNew()}
           onStartAlpine={handleStartAlpine}
           onStartCanyon={handleStartCanyon}
+          onOpenZenMaps={() => setZenMapsOpen(true)}
           onContinue={handleContinue}
           onOpenSettings={() => {
             refreshSlots();
             setTitleSettingsOpen(true);
           }}
+        />
+      )}
+
+      {/* Zen Maps Explorer Modal from Title Screen */}
+      {hud.phase === 'title' && zenMapsOpen && (
+        <ZenMapsModal
+          onSelectZenRealm={handleStartZenRealm}
+          onClose={() => setZenMapsOpen(false)}
         />
       )}
 
@@ -629,6 +659,7 @@ export default function App() {
           onSelectSword={handleSelectSword}
           onToggleShield={handleToggleShield}
           onWarpRealm={handleWarpRealm}
+          onWarpZenRealm={handleWarpZenRealm}
           onClose={handleToggleArmory}
         />
       )}

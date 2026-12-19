@@ -549,6 +549,33 @@ export function sampleThemedWallTexture(
       bold: snowLedge ? 1 : 0,
     };
   }
+  if (theme === 'fuji') {
+    // Dark volcanic Mount Fuji basalt rock with gleaming snow-draped crest
+    const snowDrift = v < 0.28 + Math.sin(u * 11) * 0.06;
+    if (snowDrift) {
+      return {
+        ch: v < 0.10 ? 94 : 126,
+        r: 244 * shade,
+        g: 250 * shade,
+        b: 255 * shade,
+        bgR: 158 * shade,
+        bgG: 184 * shade,
+        bgB: 214 * shade,
+        bold: 1,
+      };
+    }
+    const ridge = strata > 0.2;
+    return {
+      ch: ridge ? 35 : 58,
+      r: (ridge ? 128 : 94) * shade,
+      g: (ridge ? 116 : 86) * shade,
+      b: (ridge ? 124 : 96) * shade,
+      bgR: 46 * shade,
+      bgG: 42 * shade,
+      bgB: 50 * shade,
+      bold: ridge ? 1 : 0,
+    };
+  }
   if (theme === 'canyon') {
     // Stratified Bryce/Grand Canyon terracotta, crimson, ochre, and cream-peach sandstone cliffs
     const band = Math.floor((v * 9.5 + Math.sin(u * 8.0) * 0.45)) % 4;

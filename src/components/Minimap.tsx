@@ -89,6 +89,10 @@ function getMinimapTileColor(tile: TileType): string {
       return '#67e8f9';
     case TileType.SecretCave:
       return '#34d399';
+    case TileType.ForestBush:
+      return '#22c55e';
+    case TileType.FujiTree:
+      return '#14532d';
     default:
       return '#1d3221';
   }

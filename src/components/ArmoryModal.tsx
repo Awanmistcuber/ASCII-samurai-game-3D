@@ -11,6 +11,7 @@ import {
   SWORDS,
   SWORD_ORDER,
   SwordId,
+  ZEN_REALM_IDS,
 } from '../engine/realms';
 
 interface ArmoryModalProps {
@@ -32,6 +33,7 @@ interface ArmoryModalProps {
   onSelectSword: (id: SwordId) => void;
   onToggleShield: () => void;
   onWarpRealm: (realmId: RealmId) => void;
+  onWarpZenRealm?: (realmId: RealmId) => void;
   onClose: () => void;
 }
 
@@ -83,8 +85,10 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
   onSelectSword,
   onToggleShield,
   onWarpRealm,
+  onWarpZenRealm,
   onClose,
 }) => {
+  const handleZenWarp = onWarpZenRealm ?? onWarpRealm;
   const [tab, setTab] = useState<ArmoryTab>('realms');
   const formatTaskTime = (sec: number) => {
     const s = Math.max(0, Math.floor(sec));
@@ -174,6 +178,57 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
         >
           {tab === 'realms' && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-2.5 pb-1">
+              {/* Dedicated Zen Maps (4) Section */}
+              <div className="sm:col-span-2 mb-1.5 border border-[#24593c] bg-[#0c1b14] p-2.5 sm:p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#6ee7b7]">
+                    Zen Maps ({ZEN_REALM_IDS.length}) — Scenic Exploration
+                  </h3>
+                  <span className="font-terminal text-[10px] text-[#9be7c4]">
+                    Alpine Peaks · Red Canyon · Red Canyon Cave · Mount Fuji Forest
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {ZEN_REALM_IDS.map((zId) => {
+                    const zr = REALMS[zId];
+                    const isCurrent = zId === realmId;
+                    return (
+                      <div
+                        key={`zen-${zId}`}
+                        className="px-2.5 py-2 border flex items-center justify-between gap-2 min-w-0"
+                        style={{
+                          backgroundColor: isCurrent ? 'rgba(20, 48, 34, 0.96)' : 'rgba(13, 22, 18, 0.88)',
+                          borderColor: isCurrent ? '#f5d27a' : zr.accentHex,
+                        }}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate" style={{ color: zr.accentHex }}>
+                            {zr.name}
+                          </div>
+                          <div className="text-[10px] font-terminal text-[#a9c4b5] truncate">
+                            {zr.regionTag} · {zr.enemyRoster.length === 0 ? 'Peaceful' : 'Snow Peaks'}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          data-armory-zen-realm={zId}
+                          disabled={isCurrent}
+                          onClick={() => handleZenWarp(zId)}
+                          className="min-h-[32px] px-2.5 py-1 border font-terminal text-[10px] font-semibold cursor-pointer disabled:cursor-not-allowed shrink-0"
+                          style={{
+                            borderColor: isCurrent ? '#4a3e36' : zr.accentHex,
+                            color: isCurrent ? '#a89a86' : '#fff8ef',
+                            backgroundColor: isCurrent ? '#141118' : 'rgba(18, 42, 30, 0.94)',
+                          }}
+                        >
+                          {isCurrent ? 'HERE' : 'WARP'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               {REALM_ORDER.map((rId) => {
                 const r = REALMS[rId];
                 const isCurrent = rId === realmId;

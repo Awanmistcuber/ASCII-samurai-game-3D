@@ -117,6 +117,20 @@ import {
   wrapAngleRad,
 } from './navigation';
 import {
+  FUJI_CENTER_X,
+  FUJI_CENTER_Y,
+  FUJI_CRATER_RIM_R,
+  FUJI_STATION_PADS,
+  FUJI_SUMMIT_Z,
+  computeFujiElevation,
+  fujiSpiralPoint,
+  getFujiAltitudeAtmosphere,
+  getFujiTreeSizeTier,
+  isFujiBridgeAt,
+  isFujiRiverAt,
+  sampleFujiStairway,
+} from './fujiWorld';
+import {
   CANYON_BIRD_FOLLOW_TARGET_SEC,
   HIDDEN_QUESTS,
   REALMS,
@@ -124,6 +138,7 @@ import {
   SECRET_REALM_IDS,
   SECRET_TASKS,
   SWORD_ORDER,
+  ZEN_REALM_IDS,
   applyShieldMitigation,
   areAllMainRealmsCompleted,
   createInitialArmory,
@@ -179,6 +194,7 @@ import {
 import { DEFAULT_SETTINGS, EnemyArchetype, SaveGameData, TileType } from './types';
 import {
   createCanyonWildlife,
+  createFujiWildlife,
   createSanctuaryWildlife,
   sample3DWildlifeCell,
   stepCanyonWildlife,
@@ -683,7 +699,7 @@ test('12-realm campaign unlocks sequentially upon completing map shrines and que
   assert.ok(parsed);
   assert.equal(parsed.world.realmId, 'swarna-mandir');
   assert.equal(parsed.armory?.equippedSword, 'surya');
-  assert.deepEqual(parsed.campaign?.unlockedRealms, ['sakura-edo', 'himavat-peaks', 'red-canyon', 'frost-peaks', 'haunted-village']);
+  assert.deepEqual(parsed.campaign?.unlockedRealms, ['sakura-edo', 'himavat-peaks', 'red-canyon', 'fuji-forest', 'frost-peaks', 'haunted-village']);
   assert.deepEqual(parsed.campaign?.completedRealms, ['sakura-edo', 'frost-peaks']);
 });
 
@@ -3335,3 +3351,151 @@ test('enemy crowd separation prevents bunching and starter AI timings leave clea
   assert.ok(striker.stateTimer >= 0.5, `recover window should be >= 0.5s (got ${striker.stateTimer})`);
   assert.ok(result.meleeHitDamage > 0);
 });
+
+test('Zen Maps registry, Mount Fuji 100-storey spiral climb, multi-scale forest trees, walkable bushes, branching rivers, and altitude whiteout', () => {
+  assert.deepEqual([...ZEN_REALM_IDS], [
+    'himavat-peaks',
+    'red-canyon',
+    'emerald-sanctuary',
+    'fuji-forest',
+  ]);
+  assert.equal(REALMS['fuji-forest'].zen, true);
+  assert.equal(REALMS['fuji-forest'].enemyRoster.length, 0);
+  const campaign = createInitialCampaign();
+  assert.equal(isRealmUnlocked(campaign, 'fuji-forest'), true);
+
+  // Tile walkability: ForestBush is walkable so player can roam through bushes; FujiTree is solid trunk/canopy
+  assert.equal(isTileWalkable(TileType.ForestBush), true);
+  assert.equal(isTilePlayerTraversable(TileType.ForestBush), true);
+  assert.equal(isTileWalkable(TileType.FujiTree), false);
+
+  const world = new ProceduralWorld(774123, 'fuji-forest');
+  assert.equal(world.shrines.length, 5);
+
+  // Scan forest floor to confirm bushes + all 4 tree size tiers (small, medium, big, huge) + river spread
+  const seenTreeTiers = new Set<string>();
+  let bushCount = 0;
+  let westWater = 0;
+  let centerWater = 0;
+  let eastWater = 0;
+  let bridgeTiles = 0;
+  for (let wy = 24; wy < 232; wy += 2) {
+    for (let wx = 20; wx < 236; wx += 2) {
+      const tile = world.getTile(wx, wy);
+      if (tile === TileType.ForestBush) bushCount++;
+      if (tile === TileType.FujiTree) {
+        seenTreeTiers.add(getFujiTreeSizeTier(world.getBiomeAndVariant(wx, wy).variant));
+      }
+      if (tile === TileType.Water) {
+        if (wx < 90) westWater++;
+        else if (wx > 165) eastWater++;
+        else centerWater++;
+      }
+      if (tile === TileType.Bridge) bridgeTiles++;
+    }
+  }
+  assert.ok(bushCount >= 40, `expected abundant walkable forest bushes, got ${bushCount}`);
+  assert.deepEqual([...seenTreeTiers].sort(), ['big', 'huge', 'medium', 'small']);
+  assert.ok(westWater > 0 && centerWater > 0 && eastWater > 0, 'river branches should spread West, Center, and East');
+  assert.ok(bridgeTiles > 0, 'forest trails should bridge river branches');
+
+  // Mount Fuji peak reaches ~100 storeys & continuous spiral stairway climbs cleanly without vertical walls
+  assert.equal(FUJI_SUMMIT_Z, 100.0);
+  const rimZ = computeFujiElevation(Math.floor(FUJI_CENTER_X + FUJI_CRATER_RIM_R), FUJI_CENTER_Y);
+  assert.ok(rimZ >= 99.0, `crater rim should soar to ~100 storeys (got ${rimZ})`);
+  assert.equal(FUJI_STATION_PADS.length, 5);
+
+  let prevZ = 0;
+  let maxStepJump = 0;
+  for (let step = 0; step <= 600; step++) {
+    const s = step / 600;
+    const pt = fujiSpiralPoint(s);
+    const stair = sampleFujiStairway(pt.x, pt.y);
+    assert.equal(stair.onStairs, true, `spiral sample s=${s.toFixed(3)} should sit on spiral stairway`);
+    const tile = world.getTile(pt.x, pt.y);
+    assert.equal(isTilePlayerTraversable(tile), true, `spiral tile at s=${s.toFixed(3)} must be traversable (tile=${tile})`);
+    const gz = world.getTerrainElevation(pt.x, pt.y);
+    if (step > 0) {
+      maxStepJump = Math.max(maxStepJump, Math.abs(gz - prevZ));
+    }
+    prevZ = gz;
+  }
+  assert.ok(maxStepJump <= 0.45, `spiral stairs step delta must stay climbable (got ${maxStepJump.toFixed(2)})`);
+  assert.ok(prevZ >= 98.5, `top of spiral stairs must reach ~100F summit (got ${prevZ})`);
+
+  // Altitude atmosphere transitions: Forest -> Whiteout (fog + snow only) -> Summit best view
+  const forestAtmo = getFujiAltitudeAtmosphere(8);
+  assert.equal(forestAtmo.zone, 'forest');
+  assert.equal(forestAtmo.isWhiteout, false);
+  const whiteoutAtmo = getFujiAltitudeAtmosphere(72);
+  assert.equal(whiteoutAtmo.zone, 'whiteout');
+  assert.equal(whiteoutAtmo.isWhiteout, true);
+  assert.ok(whiteoutAtmo.fogIntensity >= 0.85 && whiteoutAtmo.snowIntensity >= 0.85);
+  assert.ok(whiteoutAtmo.visibilityMaxDist <= 10);
+  const summitAtmo = getFujiAltitudeAtmosphere(99);
+  assert.equal(summitAtmo.zone, 'summit');
+  assert.equal(summitAtmo.isWhiteout, false);
+  assert.equal(summitAtmo.isSummitPanorama, true);
+  assert.ok(summitAtmo.visibilityMaxDist >= 180);
+});
+
+test('Mount Fuji spawns peaceful forest critters and curious river fish swim toward wading players', () => {
+  const world = new ProceduralWorld(774123, 'fuji-forest');
+  const animals = createFujiWildlife(
+    (x, y) => world.getTerrainElevation(x, y),
+    (x, y) => world.isWaterAt(x, y)
+  );
+  const kinds = new Set(animals.map((a) => a.kind));
+  assert.equal(kinds.has('rabbit'), true);
+  assert.equal(kinds.has('raccoon'), true);
+  assert.equal(kinds.has('squirrel'), true);
+  assert.equal(kinds.has('small-bird'), true);
+  assert.equal(kinds.has('river-fish'), true);
+
+  // Pick a river fish sitting in river water and wade near it inside the river
+  const fish = animals.find((a) => a.kind === 'river-fish');
+  assert.ok(fish, 'must spawn river-fish in fuji-forest');
+  assert.equal(isFujiRiverAt(Math.floor(fish.x), Math.floor(fish.y)) || world.isWaterAt(fish.x, fish.y), true);
+
+  // Place wading player inside river water 7 tiles east/west along stream from fish
+  let wadeX = fish.x;
+  let wadeY = fish.y;
+  for (let r = 4; r <= 10; r++) {
+    if (world.isWaterAt(fish.x + r, fish.y)) {
+      wadeX = fish.x + r;
+      wadeY = fish.y;
+      break;
+    }
+    if (world.isWaterAt(fish.x - r, fish.y)) {
+      wadeX = fish.x - r;
+      wadeY = fish.y;
+      break;
+    }
+  }
+  const initialDist = Math.hypot(wadeX - fish.x, wadeY - fish.y);
+  for (let step = 0; step < 30; step++) {
+    stepCanyonWildlife(
+      animals,
+      wadeX,
+      wadeY,
+      0.05,
+      (x, y) => world.isPlayerTraversable(x, y),
+      (x, y) => world.getTerrainElevation(x, y),
+      {
+        secretCave: null,
+        birdFollowProgress: 0,
+        secretCaveUnlocked: false,
+        playerInWater: true,
+        isWaterTile: (x, y) => world.isWaterAt(x, y),
+      }
+    );
+  }
+  const afterDist = Math.hypot(wadeX - fish.x, wadeY - fish.y);
+  assert.equal(fish.state, 'curious');
+  assert.ok(
+    afterDist < initialDist || afterDist <= 2.4,
+    `curious fish should swim near wading player (${initialDist.toFixed(2)} -> ${afterDist.toFixed(2)})`
+  );
+  assert.equal(isFujiBridgeAt(128, 159), true);
+});
+

@@ -15,6 +15,21 @@ import {
   getNextRealmId,
   getPrevRealmId,
 } from './realms';
+import {
+  FUJI_BASE_RADIUS,
+  FUJI_CENTER_X,
+  FUJI_CENTER_Y,
+  FUJI_SPAWN_X,
+  FUJI_SPAWN_Y,
+  FUJI_STATION_PADS,
+  computeFujiElevation,
+  fujiSpiralRadius,
+  isFujiApproachRoad,
+  isFujiBridgeAt,
+  isFujiRiverAt,
+  pickFujiTreeVariant,
+  sampleFujiStairway,
+} from './fujiWorld';
 import { fbm2D, hash2D } from './rng';
 import {
   BiomeId,
@@ -157,7 +172,7 @@ export interface BirdWaypoint {
 
 export interface FarHeightfieldSample {
   elev: number;
-  kind: 'rim' | 'water' | 'abyss' | 'bridge' | 'waterfall' | 'cliff';
+  kind: 'rim' | 'water' | 'abyss' | 'bridge' | 'waterfall' | 'cliff' | 'snow' | 'stairs' | 'forest';
 }
 
 function buildOrganicValleySpine(
@@ -567,6 +582,7 @@ export function isTileWalkable(tile: TileType): boolean {
     case TileType.DesertFlora:
     case TileType.WildflowerMeadow:
     case TileType.SecretCave:
+    case TileType.ForestBush:
       return true;
     default:
       return false;
@@ -595,6 +611,7 @@ export function isTileOpaque(tile: TileType): boolean {
     case TileType.SaguaroCactus:
     case TileType.EmeraldCanopyTree:
     case TileType.GiantWaterfall:
+    case TileType.FujiTree:
       return true;
     default:
       return false;
@@ -633,6 +650,7 @@ export class ProceduralWorld {
   private readonly isAlpine: boolean;
   private readonly isCanyon: boolean;
   private readonly isSanctuary: boolean;
+  private readonly isFuji: boolean;
   private readonly roadSegments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
   private readonly shrineLookup: Map<number, ShrinePoint> = new Map();
   private readonly chestLookup: Map<number, ChestPoint> = new Map();
@@ -646,9 +664,10 @@ export class ProceduralWorld {
     this.isAlpine = theme === 'alpine';
     this.isCanyon = theme === 'canyon';
     this.isSanctuary = theme === 'sanctuary';
+    this.isFuji = theme === 'fuji';
     this.seed = ((seed >>> 0) + REALMS[realmId].seedOffset) >>> 0;
-    this.spawnX = Math.floor(WORLD_WIDTH * 0.5);
-    this.spawnY = Math.floor(WORLD_HEIGHT * 0.5);
+    this.spawnX = this.isFuji ? FUJI_SPAWN_X : Math.floor(WORLD_WIDTH * 0.5);
+    this.spawnY = this.isFuji ? FUJI_SPAWN_Y : Math.floor(WORLD_HEIGHT * 0.5);
     const usesValleyHeightfield = this.isCanyon || this.isSanctuary;
     this.canyonValleys = usesValleyHeightfield ? generateRedCanyonValleys(this.seed) : [];
     this.canyonBridges = usesValleyHeightfield ? this.generateCanyonBridges() : [];
@@ -672,7 +691,7 @@ export class ProceduralWorld {
         ? this.generateSanctuaryWaterfalls()
         : [];
 
-    const skipRoads = this.isAlpine || this.isCanyon || this.isSanctuary;
+    const skipRoads = this.isAlpine || this.isCanyon || this.isSanctuary || this.isFuji;
     for (const shrine of this.shrines) {
       this.shrineLookup.set(shrine.y * WORLD_WIDTH + shrine.x, shrine);
       if (!skipRoads) {
@@ -910,6 +929,28 @@ export class ProceduralWorld {
         },
       ];
     }
+    if (this.isFuji) {
+      const defEdo = REALMS['sakura-edo'];
+      const defAlpine = REALMS['himavat-peaks'];
+      return [
+        {
+          id: 'portal-fuji-to-sakura-edo',
+          name: `Return Portal · ${defEdo.name}`,
+          x: this.spawnX - 7,
+          y: this.spawnY + 5,
+          targetRealm: 'sakura-edo',
+          colorRgb: defEdo.portalColorRgb,
+        },
+        {
+          id: 'portal-fuji-to-himavat-peaks',
+          name: `Zen Portal · ${defAlpine.name}`,
+          x: this.spawnX + 7,
+          y: this.spawnY + 5,
+          targetRealm: 'himavat-peaks',
+          colorRgb: defAlpine.portalColorRgb,
+        },
+      ];
+    }
     const nextRealm = getNextRealmId(this.realmId) ?? 'sakura-edo';
     const prevRealm = getPrevRealmId(this.realmId) ?? 'swarna-mandir';
     const targets: RealmId[] =
@@ -1020,6 +1061,17 @@ export class ProceduralWorld {
       ];
     }
 
+    if (this.isFuji) {
+      return FUJI_STATION_PADS.map((pad, idx) => ({
+        id: pad.id,
+        name: pad.name,
+        biome: (idx >= 4 ? 4 : idx >= 3 ? 3 : idx >= 2 ? 1 : 0) as BiomeId,
+        x: pad.x,
+        y: pad.y,
+        attuned: false,
+      }));
+    }
+
     // Place 5 shrines in balanced cardinal/biome quadrants around the 256x256 world:
     // 1st shrine is close enough (~22 tiles east-northeast) for early discovery,
     // remaining 4 span the vast outer biomes.
@@ -1051,7 +1103,7 @@ export class ProceduralWorld {
   }
 
   private generateChestLocations(): ChestPoint[] {
-    if (this.isCanyon || this.isSanctuary) return [];
+    if (this.isCanyon || this.isSanctuary || this.isFuji) return [];
     const chests: ChestPoint[] = [];
     for (let i = 0; i < 24; i++) {
       const angle = (i / 24) * Math.PI * 2 + hash2D(i, 71, this.seed) * 0.25;
@@ -1131,11 +1183,15 @@ export class ProceduralWorld {
   }
 
   public isHeightfieldRealm(): boolean {
-    return this.isAlpine || this.isCanyon || this.isSanctuary;
+    return this.isAlpine || this.isCanyon || this.isSanctuary || this.isFuji;
   }
 
   public isSanctuaryRealm(): boolean {
     return this.isSanctuary;
+  }
+
+  public isFujiRealm(): boolean {
+    return this.isFuji;
   }
 
   public isValleyHeightfieldRealm(): boolean {
@@ -1143,11 +1199,11 @@ export class ProceduralWorld {
   }
 
   /**
-   * Unified O(1) terrain elevation getter for Alpine Peaks, Red Canyon Abyss, and Emerald Sanctuary.
+   * Unified O(1) terrain elevation getter for Alpine Peaks, Red Canyon Abyss, Emerald Sanctuary, and Mount Fuji Ancient Forest.
    * Returns 0 for flat realms.
    */
   public getTerrainElevation(wx: number, wy: number): number {
-    if (!this.isAlpine && !this.isCanyon && !this.isSanctuary) return 0;
+    if (!this.isAlpine && !this.isCanyon && !this.isSanctuary && !this.isFuji) return 0;
     const ix = Math.floor(wx);
     const iy = Math.floor(wy);
     if (ix >= 0 && iy >= 0 && ix < WORLD_WIDTH && iy < WORLD_HEIGHT) {
@@ -1156,6 +1212,7 @@ export class ProceduralWorld {
         return chunk.elevations[((iy & 15) << 4) | (ix & 15)];
       }
     }
+    if (this.isFuji) return computeFujiElevation(ix, iy);
     return this.isAlpine
       ? this.computeAlpineElevationRaw(ix, iy)
       : this.computeCanyonElevationRaw(ix, iy);
@@ -1165,9 +1222,9 @@ export class ProceduralWorld {
    * O(1) non-loading terrain elevation lookup for fast 3D streaming rays.
    */
   public getTerrainElevationIfLoaded(ix: number, iy: number): number | null {
-    if (!this.isAlpine && !this.isCanyon && !this.isSanctuary) return 0;
+    if (!this.isAlpine && !this.isCanyon && !this.isSanctuary && !this.isFuji) return 0;
     if (ix < 0 || iy < 0 || ix >= WORLD_WIDTH || iy >= WORLD_HEIGHT) {
-      return this.isCanyon || this.isSanctuary ? CANYON_RIM_Z : 3.72;
+      return this.isCanyon || this.isSanctuary ? CANYON_RIM_Z : this.isFuji ? 0 : 3.72;
     }
     const chunk = this.chunkCache.get(getChunkKey(ix >> 4, iy >> 4));
     if (!chunk || chunk.elevations.length === 0) return null;
@@ -1747,6 +1804,29 @@ export class ProceduralWorld {
    * chunk window. NEVER allocates or generates chunks, eliminating the empty grey horizon gap!
    */
   public sampleFarHeightfield(ix: number, iy: number): FarHeightfieldSample {
+    if (this.isFuji) {
+      if (ix < 0 || iy < 0 || ix >= WORLD_WIDTH || iy >= WORLD_HEIGHT) {
+        return { elev: 1.5, kind: 'forest' };
+      }
+      if (isFujiBridgeAt(ix, iy, this.seed)) {
+        return { elev: 0.15, kind: 'bridge' };
+      }
+      if (isFujiRiverAt(ix, iy, this.seed)) {
+        return { elev: -0.1, kind: 'water' };
+      }
+      const elev = computeFujiElevation(ix, iy);
+      const stair = sampleFujiStairway(ix + 0.5, iy + 0.5);
+      if (stair.onStairs) {
+        return { elev, kind: 'stairs' };
+      }
+      if (elev >= 36) {
+        return { elev, kind: 'snow' };
+      }
+      if (elev > 0.4) {
+        return { elev, kind: 'forest' };
+      }
+      return { elev: 0, kind: 'forest' };
+    }
     if (ix < 0 || iy < 0 || ix >= WORLD_WIDTH || iy >= WORLD_HEIGHT) {
       return { elev: CANYON_RIM_Z + 1.8, kind: 'cliff' };
     }
@@ -1941,9 +2021,12 @@ export class ProceduralWorld {
     const isAlpineRealm = this.isAlpine;
     const isCanyonRealm = this.isCanyon;
     const isSanctuaryRealm = this.isSanctuary;
+    const isFujiRealm = this.isFuji;
     const isValleyRealm = isCanyonRealm || isSanctuaryRealm;
     const elevations =
-      isAlpineRealm || isValleyRealm ? new Float32Array(CHUNK_SIZE * CHUNK_SIZE) : EMPTY_ELEVATIONS;
+      isAlpineRealm || isValleyRealm || isFujiRealm
+        ? new Float32Array(CHUNK_SIZE * CHUNK_SIZE)
+        : EMPTY_ELEVATIONS;
 
     if (isValleyRealm) {
       for (let ly = 0; ly < CHUNK_SIZE; ly++) {
@@ -1962,6 +2045,16 @@ export class ProceduralWorld {
         const outRow = ly * CHUNK_SIZE;
         for (let lx = 0; lx < CHUNK_SIZE; lx++) {
           elevations[outRow + lx] = this.computeAlpineElevationRaw(baseX + lx, wyP);
+        }
+      }
+    }
+
+    if (isFujiRealm) {
+      for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+        const wyF = baseY + ly;
+        const outRow = ly * CHUNK_SIZE;
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          elevations[outRow + lx] = computeFujiElevation(baseX + lx, wyF);
         }
       }
     }
@@ -2286,6 +2379,164 @@ export class ProceduralWorld {
           } else if (meadowNoise > 0.34 && rollS > 0.32) {
             tiles[idx] = TileType.WildflowerMeadow;
           } else if (rollS < 0.18) {
+            tiles[idx] = TileType.TallGrass;
+          } else {
+            tiles[idx] = TileType.Grass;
+          }
+          continue;
+        }
+
+        // Mount Fuji Ancient Forest: colossal 100-storey climbable Mt. Fuji with spiral steps,
+        // dense multi-scale forest trees (small/medium/big/huge), walkable bushes & branching river!
+        if (isFujiRealm) {
+          const elevF = elevations[idx];
+          const shrineF = this.shrineLookup.get(wy * WORLD_WIDTH + wx);
+          if (shrineF) {
+            tiles[idx] = TileType.ToriiCore;
+            lights.push({
+              x: wx + 0.5,
+              y: wy + 0.5,
+              radius: 13.5,
+              r: shrineF.attuned ? 94 : 255,
+              g: shrineF.attuned ? 240 : 196,
+              b: shrineF.attuned ? 212 : 112,
+              intensity: 1.35,
+              flicker: 0.12,
+            });
+            continue;
+          }
+
+          const stairF = sampleFujiStairway(wx + 0.5, wy + 0.5);
+          if (stairF.onStationPad) {
+            const dxP = wx - stairF.onStationPad.x;
+            const dyP = wy - stairF.onStationPad.y;
+            if (Math.abs(dxP) === 2 && Math.abs(dyP) === 2) {
+              lights.push({
+                x: wx + 0.5,
+                y: wy + 0.5,
+                radius: 11.5,
+                r: 255,
+                g: 210,
+                b: 128,
+                intensity: 1.25,
+                flicker: 0.12,
+              });
+            }
+            tiles[idx] = TileType.StoneFloor;
+            continue;
+          }
+
+          if (stairF.onStairs) {
+            // Periodic stone trail lanterns strictly on the outer stair edge so hikers never hit center obstacles in whiteout fog!
+            const dFromCenter = Math.hypot(wx + 0.5 - FUJI_CENTER_X, wy + 0.5 - FUJI_CENTER_Y);
+            const radialOffset = Math.abs(dFromCenter - fujiSpiralRadius(stairF.s));
+            const stepSlot = Math.floor(stairF.s * 42);
+            const isEdgeLantern =
+              radialOffset >= 1.55 &&
+              stepSlot > 1 &&
+              Math.floor((stairF.s * 42 - stepSlot) * 10) === 0 &&
+              ((wx + wy) & 7) === 0;
+            if (isEdgeLantern) {
+              tiles[idx] = TileType.Lantern;
+              lights.push({
+                x: wx + 0.5,
+                y: wy + 0.5,
+                radius: 9.5,
+                r: 255,
+                g: 204,
+                b: 118,
+                intensity: 1.15,
+                flicker: 0.14,
+              });
+            } else {
+              tiles[idx] = TileType.StoneRoad;
+            }
+            continue;
+          }
+
+          if (isFujiBridgeAt(wx, wy, this.seed)) {
+            tiles[idx] = TileType.Bridge;
+            continue;
+          }
+          if (isFujiRiverAt(wx, wy, this.seed)) {
+            tiles[idx] = TileType.Water;
+            continue;
+          }
+          if (isFujiApproachRoad(wx, wy)) {
+            tiles[idx] = TileType.StoneRoad;
+            continue;
+          }
+
+          const sdxF = wx - this.spawnX;
+          const sdyF = wy - this.spawnY;
+          const spawnDistF = Math.hypot(sdxF, sdyF);
+          if (spawnDistF <= 6.2) {
+            if ((Math.abs(sdxF) === 4 && sdyF === -4) || (Math.abs(sdxF) === 5 && sdyF === 3)) {
+              tiles[idx] = TileType.Lantern;
+              lights.push({
+                x: wx + 0.5,
+                y: wy + 0.5,
+                radius: 10.5,
+                r: 255,
+                g: 208,
+                b: 132,
+                intensity: 1.15,
+                flicker: 0.12,
+              });
+            } else if (spawnDistF > 4.6 && hash2D(wx, wy, this.seed + 511) > 0.55) {
+              tiles[idx] = TileType.ForestBush;
+            } else {
+              tiles[idx] = TileType.Grass;
+            }
+            continue;
+          }
+
+          // Clear framed vista corridor directly between spawn and Mount Fuji's base trailhead
+          const inVistaCorridor =
+            Math.abs(sdxF) <= 4 && wy >= FUJI_CENTER_Y + FUJI_BASE_RADIUS - 1 && wy <= this.spawnY;
+          if (inVistaCorridor) {
+            tiles[idx] = Math.abs(sdxF) <= 2 ? TileType.StoneRoad : TileType.ForestBush;
+            continue;
+          }
+
+          // Above the 36F timberline on Mt. Fuji -> windswept snow slope & caldera volcanic crags
+          if (elevF >= 36) {
+            const cragNoise = fbm2D(wx * 0.09, wy * 0.09, this.seed + 613, 2);
+            const distPeak = Math.hypot(wx - FUJI_CENTER_X, wy - FUJI_CENTER_Y);
+            if (distPeak > 11.5 && stairF.blendWeight < 0.05 && elevF < 92 && cragNoise > 0.72 && hash2D(wx, wy, this.seed + 193) > 0.65) {
+              tiles[idx] = TileType.RockWall;
+            } else {
+              tiles[idx] = TileType.SnowSlope;
+            }
+            continue;
+          }
+
+          // Huge multi-scale ancient forest canopy + dense walkable ForestBush undergrowth!
+          const treeVariant = pickFujiTreeVariant(wx, wy, this.seed);
+          biomes[idx] = ((treeVariant & 0x0f) << 4) | (biome & 0x0f);
+          const forestNoise = fbm2D(wx * 0.072, wy * 0.072, this.seed + 241, 3);
+          const bushNoise = fbm2D(wx * 0.135, wy * 0.135, this.seed + 787, 2);
+          const rollF = hash2D(wx, wy, this.seed + 917);
+          const nearRiver =
+            isFujiRiverAt(wx - 1, wy, this.seed) ||
+            isFujiRiverAt(wx + 1, wy, this.seed) ||
+            isFujiRiverAt(wx, wy - 1, this.seed) ||
+            isFujiRiverAt(wx, wy + 1, this.seed);
+
+          // Higher tree density on flat forest floor & Fuji foothills, thinner near upper timberline
+          const treeHeightFactor = Math.max(0.18, 1 - elevF / 36);
+          const treeChance = (0.14 + forestNoise * 0.22) * treeHeightFactor;
+
+          if (stairF.blendWeight < 0.25 && rollF < treeChance && (!nearRiver || rollF < treeChance * 0.48)) {
+            tiles[idx] = TileType.FujiTree;
+          } else if (nearRiver && rollF > 0.72) {
+            tiles[idx] = rollF > 0.87 ? TileType.ForestBush : TileType.Reed;
+          } else if (bushNoise > 0.34 && rollF > 0.54) {
+            // Walkable lush undergrowth bushes — player walks cleanly through them!
+            tiles[idx] = TileType.ForestBush;
+          } else if (rollF > 0.52 && elevF < 12) {
+            tiles[idx] = TileType.ForestBush;
+          } else if (rollF > 0.24) {
             tiles[idx] = TileType.TallGrass;
           } else {
             tiles[idx] = TileType.Grass;
@@ -3096,6 +3347,30 @@ export class ProceduralWorld {
               const pineD = fbm2D(wx * 0.075, wy * 0.075, this.seed + 317, 2);
               terrain[rowOff + col] =
                 pineD > 0.62 ? AtlasTerrain.BambooGrove : AtlasTerrain.SakuraGrass;
+            }
+            continue;
+          }
+          if (visualTheme === 'fuji') {
+            if (isFujiBridgeAt(wx, wy, this.seed)) {
+              terrain[rowOff + col] = AtlasTerrain.Bridge;
+            } else if (isFujiRiverAt(wx, wy, this.seed)) {
+              terrain[rowOff + col] = AtlasTerrain.Water;
+            } else {
+              const stair = sampleFujiStairway(wx + 0.5, wy + 0.5);
+              if (stair.onStairs || isFujiApproachRoad(wx, wy)) {
+                terrain[rowOff + col] = AtlasTerrain.StoneRoad;
+              } else {
+                const elev = computeFujiElevation(wx, wy);
+                if (elev >= 56) {
+                  terrain[rowOff + col] = AtlasTerrain.MountainRim;
+                } else if (elev >= 20) {
+                  terrain[rowOff + col] = AtlasTerrain.AshGround;
+                } else {
+                  const dense = fbm2D(wx * 0.072, wy * 0.072, this.seed + 241, 2);
+                  terrain[rowOff + col] =
+                    dense > 0.52 ? AtlasTerrain.BambooGrove : AtlasTerrain.BambooGrass;
+                }
+              }
             }
             continue;
           }

@@ -55,7 +55,7 @@ export function createInitialDeviceProfile(): SamuraiDeviceProfile {
   return {
     version: SAVE_VERSION,
     savedAt: Date.now(),
-    unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon'],
+    unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon', 'fuji-forest'],
     completedRealms: [],
     realmStats: {},
     unlockedSwords: ['iron'],
@@ -79,6 +79,7 @@ export function mergeDeviceProfile(
       'sakura-edo',
       'himavat-peaks',
       'red-canyon',
+      'fuji-forest',
       ...base.unlockedRealms,
       ...(incoming.unlockedRealms ?? []),
     ])
@@ -284,10 +285,11 @@ export function validateSaveData(raw: unknown): SaveGameData | null {
       if (!c || typeof c !== 'object') return undefined;
       const unlockedRealms: RealmId[] = Array.isArray(c.unlockedRealms)
         ? c.unlockedRealms.filter((r): r is RealmId => ALL_REALM_IDS.includes(String(r) as RealmId))
-        : ['sakura-edo', 'himavat-peaks', 'red-canyon'];
+        : ['sakura-edo', 'himavat-peaks', 'red-canyon', 'fuji-forest'];
       if (!unlockedRealms.includes('sakura-edo')) unlockedRealms.unshift('sakura-edo');
       if (!unlockedRealms.includes('himavat-peaks')) unlockedRealms.push('himavat-peaks');
       if (!unlockedRealms.includes('red-canyon')) unlockedRealms.push('red-canyon');
+      if (!unlockedRealms.includes('fuji-forest')) unlockedRealms.push('fuji-forest');
       const completedRealms: RealmId[] = Array.isArray(c.completedRealms)
         ? c.completedRealms.filter((r): r is RealmId => ALL_REALM_IDS.includes(String(r) as RealmId))
         : [];

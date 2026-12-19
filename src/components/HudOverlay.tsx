@@ -253,9 +253,12 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               (hud.viewMode === 'isometric' ||
               hud.realmId === 'himavat-peaks' ||
               hud.realmId === 'red-canyon' ||
-              hud.realmId === 'emerald-sanctuary' ? (
+              hud.realmId === 'emerald-sanctuary' ||
+              hud.realmId === 'fuji-forest' ? (
                 <span className="text-[#93c5fd] tabular-nums">
-                  Z:{hud.playerZ.toFixed(1)} · Space Jump
+                  {hud.realmId === 'fuji-forest'
+                    ? `${hud.fujiStoreys ?? Math.round(hud.playerZ)}F/100F · Space Jump`
+                    : `Z:${hud.playerZ.toFixed(1)} · Space Jump`}
                 </span>
               ) : (
                 <span className="text-[#8e8070]">2.5D Hybrid</span>
@@ -324,7 +327,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           {hud.objectiveText && (
             <div
               data-testid="objective-line"
-              className="px-2.5 py-0.5 border border-[#4a3d2b] font-terminal text-[10px] sm:text-[11px] font-medium text-[#f5e7cb] max-w-[49vw] sm:max-w-[480px] truncate hud-stroke"
+              className={`px-2.5 py-0.5 border border-[#4a3d2b] font-terminal text-[10px] sm:text-[11px] font-medium text-[#f5e7cb] truncate hud-stroke ${
+                isCompactLandscape ? 'max-w-[330px]' : 'max-w-[49vw] sm:max-w-[540px]'
+              }`}
               style={{ backgroundColor: 'rgba(13, 11, 15, 0.88)' }}
             >
               <span className="text-[#facc15] mr-1.5">◆</span>
@@ -549,7 +554,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           >
             <div className="flex items-center justify-end gap-1.5 leading-tight">
               <span className="font-terminal text-[9.5px] sm:text-[10px] text-[#9e907d] shrink-0">
-                {hud.realmId === 'emerald-sanctuary' ? 'SECRET' : `${hud.realmIndex}/${hud.totalRealms}`}
+                {hud.realmId === 'emerald-sanctuary'
+                  ? 'SECRET'
+                  : hud.realmId === 'fuji-forest'
+                    ? 'ZEN'
+                    : `${hud.realmIndex}/${hud.totalRealms}`}
               </span>
               <span
                 className="text-[11px] sm:text-xs font-semibold tracking-wide truncate"
@@ -586,9 +595,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   {hud.weatherLabel}
                 </button>
                 <span className="text-[#5a4e44]">·</span>
-                {hud.realmId === 'red-canyon' || hud.realmId === 'emerald-sanctuary' ? (
+                {hud.realmId === 'red-canyon' ||
+                hud.realmId === 'emerald-sanctuary' ||
+                hud.realmId === 'fuji-forest' ? (
                   <span className="text-[#6ee7b7]">
-                    {hud.realmId === 'emerald-sanctuary' ? 'OV' : 'CP'} {hud.shrinesAttuned}/{hud.totalShrines}
+                    {hud.realmId === 'fuji-forest'
+                      ? `${hud.fujiStoreys ?? 0}F · ${hud.shrinesAttuned}/${hud.totalShrines}`
+                      : `${hud.realmId === 'emerald-sanctuary' ? 'OV' : 'CP'} ${hud.shrinesAttuned}/${hud.totalShrines}`}
                   </span>
                 ) : (
                   <span className="text-[#fde047]">★{hud.monumentsDiscovered}/{hud.totalMonuments}</span>
@@ -646,7 +659,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   </div>
                 )}
                 <div className="flex items-center justify-end gap-2 mt-1 text-[10.5px] xl:text-[11px] font-terminal tabular-nums flex-wrap">
-                  {hud.completedRealms.includes(hud.realmId) ? (
+                  {hud.realmId === 'fuji-forest' ? (
+                    <span className="text-[#6ee7b7]">
+                      Stations {hud.shrinesAttuned}/{hud.totalShrines}
+                      {(hud.totalWildlife ?? 0) > 0
+                        ? ` · Wildlife ${hud.wildlifeSpotted ?? 0}/${hud.totalWildlife}`
+                        : ''}
+                    </span>
+                  ) : hud.completedRealms.includes(hud.realmId) ? (
                     <span className="text-[#5eead4]">REALM MASTERED</span>
                   ) : hud.realmId === 'red-canyon' || hud.realmId === 'emerald-sanctuary' ? (
                     <span style={{ color: hud.realmId === 'emerald-sanctuary' ? '#6ee7b7' : '#f5b478' }}>
@@ -668,6 +688,35 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   )}
                   <span className="text-[#d9cfc0]">Score {hud.score.toLocaleString()}</span>
                 </div>
+                {hud.realmId === 'fuji-forest' && (
+                  <div
+                    data-testid="fuji-altitude-hud"
+                    className="mt-1 pt-1 border-t border-[#243d30] flex items-center justify-between gap-2 text-[10px] font-terminal tabular-nums"
+                  >
+                    <span className="text-[#a8c5b4]">Altitude</span>
+                    <span
+                      className="font-bold"
+                      style={{
+                        color:
+                          hud.fujiZone === 'summit'
+                            ? '#fde047'
+                            : hud.fujiZone === 'whiteout'
+                              ? '#e2e8f0'
+                              : hud.fujiZone === 'timberline'
+                                ? '#bae6fd'
+                                : '#86efac',
+                      }}
+                    >
+                      {hud.fujiZone === 'summit'
+                        ? `${hud.fujiStoreys ?? 100}F SUMMIT VISTA`
+                        : hud.fujiZone === 'whiteout'
+                          ? `${hud.fujiStoreys ?? 56}F WHITEOUT`
+                          : hud.fujiZone === 'timberline'
+                            ? `${hud.fujiStoreys ?? 36}F SNOW RIDGE`
+                            : `${hud.fujiStoreys ?? 0}F / 100F`}
+                    </span>
+                  </div>
+                )}
               </>
             )}
 

@@ -13,6 +13,11 @@ import {
   sampleMonumentFloorCell,
   sampleMonumentWallTexture,
 } from './monuments';
+import {
+  FUJI_TREE_SPECS,
+  getFujiAltitudeAtmosphere,
+  getFujiTreeSizeTier,
+} from './fujiWorld';
 import { PortalPoint, REALMS, RealmId, RealmVisualTheme, RelicAltarPoint, SWORDS, SwordId } from './realms';
 import {
   ElementalTrailProfile,
@@ -79,6 +84,8 @@ export function is3DPropTile(tile: TileType): boolean {
     tile === TileType.DesertFlora ||
     tile === TileType.WildflowerMeadow ||
     tile === TileType.EmeraldCanopyTree ||
+    tile === TileType.ForestBush ||
+    tile === TileType.FujiTree ||
     tile === TileType.SecretCave
   );
 }
@@ -354,17 +361,25 @@ export class WolfensteinAsciiRenderer {
     const sakuraProximity = Math.max(0, Math.min(1, view.sakuraProximity ?? 0));
     const wm = getWeatherModifiers(weather, weatherIntensity, lightningFlash);
     const ambient = getAmbientLight(view.timeOfDay, weather, weatherIntensity, lightningFlash, season);
-    const isDenseFog3D = weather === 'fog' && weatherIntensity > 0.04;
-    const fogK3D = isDenseFog3D ? Math.max(0, Math.min(1, weatherIntensity)) : 0;
     const realmId = world.realmId;
     const realmDef = REALMS[realmId];
     const visualTheme: RealmVisualTheme = realmDef.visualTheme;
     const isAlpine3D = visualTheme === 'alpine';
     const isCanyon3D = visualTheme === 'canyon';
     const isSanctuary3D = visualTheme === 'sanctuary';
+    const isFuji3D = visualTheme === 'fuji';
     const isValley3D = isCanyon3D || isSanctuary3D;
-    const isHeightfield3D = isAlpine3D || isValley3D;
+    const isHeightfield3D = isAlpine3D || isValley3D || isFuji3D;
     const alpinePlayerZ = isHeightfield3D ? (view.playerElevationZ ?? (isValley3D ? CANYON_RIM_Z : 0)) : 0;
+    const fujiAtmo = isFuji3D ? getFujiAltitudeAtmosphere(alpinePlayerZ) : null;
+    const isFujiWhiteout = fujiAtmo?.zone === 'whiteout';
+    const isFujiSummit = fujiAtmo?.zone === 'summit';
+    const isDenseFog3D = isFujiWhiteout || (weather === 'fog' && weatherIntensity > 0.04);
+    const fogK3D = isFujiWhiteout
+      ? Math.max(0.78, fujiAtmo?.fogIntensity ?? 0.88)
+      : isDenseFog3D
+        ? Math.max(0, Math.min(1, weatherIntensity))
+        : 0;
     const alpineEyeZ = alpinePlayerZ + (isValley3D ? 0.82 : 0.72);
     const alpineElevScale = rows * (isValley3D ? 0.72 : 0.76);
     this.useAlpineCellZ = isHeightfield3D;
@@ -379,12 +394,20 @@ export class WolfensteinAsciiRenderer {
       ? Math.max(13.8, RAY_MAX_DIST * (1 - 0.38 * fogK3D))
       : Math.max(9.5, RAY_MAX_DIST * wm.visibilityScale);
     // Cap 3D heightfield ray distance to the lazily streamed local chunk neighborhood so distant chunks are never force-generated
-    const effectiveMaxDist = isAlpine3D
-      ? Math.min(baseMaxDist, 16.5)
-      : isValley3D
-        ? Math.min(baseMaxDist, 20.5)
-        : baseMaxDist;
+    const effectiveMaxDist = isFuji3D
+      ? Math.min(24.0, fujiAtmo?.visibilityMaxDist ?? 22.0)
+      : isAlpine3D
+        ? Math.min(baseMaxDist, 16.5)
+        : isValley3D
+          ? Math.min(baseMaxDist, 20.5)
+          : baseMaxDist;
     const compute3DFogFactor = (dist: number, maxDist: number, minFactor: number): number => {
+      if (isFujiWhiteout) {
+        const nearClear = 1.6;
+        if (dist <= nearClear) return 1;
+        const t = (dist - nearClear) / Math.max(1, maxDist * 0.56);
+        return Math.max(0.02, Math.min(1, Math.exp(-t * t * 1.45)));
+      }
       if (isDenseFog3D) {
         // Smooth volumetric mist falloff: keeps close foreground (0..2.2 tiles) crystal clear
         // while melting mid-to-far geometry gracefully into horizon haze without harsh cutoffs.
@@ -400,8 +423,8 @@ export class WolfensteinAsciiRenderer {
     const tSec = view.elapsedSec;
 
     // Sky & fog colors derived smoothly from time of day + realm atmosphere + active weather
-    const isNight = view.timeOfDay < 0.24 || view.timeOfDay > 0.83;
-    const isDuskOrDawn = (view.timeOfDay >= 0.65 && view.timeOfDay <= 0.83) || (view.timeOfDay >= 0.24 && view.timeOfDay <= 0.37);
+    const isNight = !isFujiSummit && (view.timeOfDay < 0.24 || view.timeOfDay > 0.83);
+    const isDuskOrDawn = isFujiSummit || (view.timeOfDay >= 0.65 && view.timeOfDay <= 0.83) || (view.timeOfDay >= 0.24 && view.timeOfDay <= 0.37);
 
     let skyTopR = isNight ? 12 : isDuskOrDawn ? 34 : 52;
     let skyTopG = isNight ? 16 : isDuskOrDawn ? 24 : 98;
@@ -411,7 +434,15 @@ export class WolfensteinAsciiRenderer {
     let skyHorizG = isNight ? 34 : isDuskOrDawn ? 74 : 186;
     let skyHorizB = isNight ? 58 : isDuskOrDawn ? 78 : 212;
 
-    if (realmId !== 'sakura-edo') {
+    if (isFujiSummit) {
+      // Crystal clear Mount Fuji 100F Summit Goraiko Golden Dawn panorama!
+      skyTopR = 26;
+      skyTopG = 42;
+      skyTopB = 98;
+      skyHorizR = 252;
+      skyHorizG = 192;
+      skyHorizB = 128;
+    } else if (realmId !== 'sakura-edo') {
       const blend =
         visualTheme === 'india-temple' || visualTheme === 'india-divine' || visualTheme === 'celestial'
           ? 0.78
@@ -431,7 +462,18 @@ export class WolfensteinAsciiRenderer {
     let fogR: number;
     let fogG: number;
     let fogB: number;
-    if (isDenseFog3D) {
+    if (isFujiWhiteout) {
+      // Blinding bright high-altitude mountain fog & snow whiteout!
+      skyTopR = 204;
+      skyTopG = 218;
+      skyTopB = 234;
+      skyHorizR = 228;
+      skyHorizG = 238;
+      skyHorizB = 248;
+      fogR = 226;
+      fogG = 236;
+      fogB = 246;
+    } else if (isDenseFog3D) {
       // Serene cool-slate Japanese mountain mist palette harmonized with the realm's time of day
       const mistTopR = isNight ? 34 : isDuskOrDawn ? 58 : 74;
       const mistTopG = isNight ? 46 : isDuskOrDawn ? 68 : 92;
@@ -471,7 +513,7 @@ export class WolfensteinAsciiRenderer {
     // PASS 1: 3D Rotating Skybox (Mt. Fuji / Indian Temple Shikhara / Ghost Warships / Celestial Spire)
     // ------------------------------------------------------------------
     const fujiAngle = -0.35;
-    const sunAngle = -0.15;
+    const sunAngle = isFujiSummit ? 0.32 : -0.15;
     const isIndiaSky = visualTheme === 'india-temple' || visualTheme === 'india-divine';
     const isSeaSky = visualTheme === 'sea' || visualTheme === 'wreck';
     const isHauntedSky = visualTheme === 'haunted' || visualTheme === 'shadow';
@@ -479,6 +521,7 @@ export class WolfensteinAsciiRenderer {
     const isAlpineSky = visualTheme === 'alpine';
     const isCanyonSky = visualTheme === 'canyon';
     const isSanctuarySky = visualTheme === 'sanctuary';
+    const isFujiSky = visualTheme === 'fuji';
 
     for (let col = 0; col < cols; col++) {
       const camNorm = (2 * col) / cols - 1;
@@ -496,7 +539,10 @@ export class WolfensteinAsciiRenderer {
       let fujiHeight = 0;
       let canyonArchHoleTop = -1;
       let canyonArchHoleBot = -1;
-      if (isAlpineSky) {
+      if (isFujiSky) {
+        // Real climbable 100-storey Mount Fuji is rendered by the heightfield; never paint a fake 2D mountain backdrop
+        fujiHeight = 0;
+      } else if (isAlpineSky) {
         // Towering snow-covered Himalayan mountain peaks encircling the valley
         const p1 = Math.pow(Math.max(0, Math.cos(rayAngle * 2.0 + 0.35)), 1.45);
         const p2 = Math.pow(Math.max(0, Math.sin(rayAngle * 3.5 - 0.7)), 1.6) * 0.78;
@@ -540,7 +586,9 @@ export class WolfensteinAsciiRenderer {
         fujiHeight = Math.pow(fujiPeak, 1.55) * rows * 0.24;
       }
 
-      const ridgeHeight = isAlpineSky
+      const ridgeHeight = isFujiSky
+        ? 0
+        : isAlpineSky
         ? (Math.abs(Math.sin(rayAngle * 4.2 + 0.5)) * 0.55 +
             Math.abs(Math.cos(rayAngle * 9.5 - 0.4)) * 0.32 +
             0.35) *
@@ -764,16 +812,22 @@ export class WolfensteinAsciiRenderer {
         }
 
         // Sun / Sacred Surya Solar Halo / Spectral Moon (veiled/hidden behind heavy storm, snow, or dense fog clouds)
-        const overcastCover = weather !== 'clear' ? Math.min(1, weatherIntensity * 1.15) : 0;
-        const sunRow = Math.floor(horizon * (isIndiaSky ? 0.30 : 0.34));
+        const overcastCover = isFujiWhiteout
+          ? 0.95
+          : isFujiSummit
+            ? 0
+            : weather !== 'clear'
+              ? Math.min(1, weatherIntensity * 1.15)
+              : 0;
+        const sunRow = Math.floor(horizon * (isFujiSummit ? 0.58 : isIndiaSky ? 0.30 : 0.34));
         const sunDist = Math.hypot(dSun * (cols / FOV_RAD) * 0.55, (row - sunRow) * 1.15);
-        const sunRad = isIndiaSky || isCelestialSky ? 7.6 : 5.2;
+        const sunRad = isFujiSummit ? 8.8 : isIndiaSky || isCelestialSky ? 7.6 : 5.2;
         if (sunDist < sunRad && overcastCover < 0.52) {
           const sunFade = 1 - overcastCover * 1.3;
-          const core = sunDist < (isIndiaSky ? 4.2 : 3.4);
-          const sr = (isHauntedSky ? 132 : isIndiaSky ? 255 : isNight ? 240 : 255) * sunFade;
-          const sg = (isHauntedSky ? 236 : isIndiaSky ? (core ? 242 : 178) : isNight ? 236 : isDuskOrDawn ? 148 : 246) * sunFade;
-          const sb = (isHauntedSky ? 214 : isIndiaSky ? (core ? 132 : 52) : isNight ? 214 : isDuskOrDawn ? 98 : 196) * sunFade;
+          const core = sunDist < (isFujiSummit ? 4.6 : isIndiaSky ? 4.2 : 3.4);
+          const sr = (isHauntedSky ? 132 : isIndiaSky || isFujiSummit ? 255 : isNight ? 240 : 255) * sunFade;
+          const sg = (isHauntedSky ? 236 : isIndiaSky || isFujiSummit ? (core ? 242 : 178) : isNight ? 236 : isDuskOrDawn ? 148 : 246) * sunFade;
+          const sb = (isHauntedSky ? 214 : isIndiaSky || isFujiSummit ? (core ? 132 : 52) : isNight ? 214 : isDuskOrDawn ? 98 : 196) * sunFade;
           terminal.setCell(
             col,
             row,
@@ -785,6 +839,25 @@ export class WolfensteinAsciiRenderer {
             core ? sg * 0.82 : sg * 0.42,
             core ? sb * 0.82 : sb * 0.42,
             1
+          );
+          continue;
+        }
+
+        // Summit Goraiko Unkai Sea-of-Clouds belt floating along lower horizon below peak!
+        if (isFujiSummit && row >= horizon - Math.floor(rows * 0.14)) {
+          const cloudRoll = Math.sin(rayAngle * 6.5 + tSec * 0.12) * 0.5 + Math.cos(rayAngle * 13.0 - row * 0.4) * 0.5;
+          const warm = 0.5 + 0.5 * cloudRoll;
+          terminal.setCell(
+            col,
+            row,
+            cloudRoll > 0.2 ? 126 : 61,
+            255,
+            Math.round(216 + warm * 28),
+            Math.round(182 + warm * 46),
+            Math.round(214 + warm * 26),
+            Math.round(168 + warm * 42),
+            Math.round(164 + warm * 38),
+            cloudRoll > 0.35 ? 1 : 0
           );
           continue;
         }
@@ -887,7 +960,11 @@ export class WolfensteinAsciiRenderer {
       const startMapY = Math.floor(view.camY);
       const startTile =
         world.getTileIfLoaded(startMapX, startMapY) ??
-        (isCanyon3D ? TileType.RedRockSlope : isSanctuary3D ? TileType.Grass : TileType.SnowSlope);
+        (isCanyon3D
+          ? TileType.RedRockSlope
+          : isSanctuary3D || isFuji3D
+            ? TileType.Grass
+            : TileType.SnowSlope);
       const startElev = world.getTerrainElevationIfLoaded(startMapX, startMapY) ?? alpinePlayerZ;
       const canyonRainFill = isValley3D ? (view.canyonRainFill ?? 0) : 0;
       const camWaterZ =
@@ -983,7 +1060,7 @@ export class WolfensteinAsciiRenderer {
         let prevDist = 0.14;
         let topDrawnRow = rows;
         let side: 0 | 1 = 0;
-        const maxSteps = isValley3D ? 36 : 28;
+        const maxSteps = isFuji3D ? 40 : isValley3D ? 36 : 28;
 
         for (let step = 0; step < maxSteps; step++) {
           if (sideDistX < sideDistY) {
@@ -1333,6 +1410,54 @@ export class WolfensteinAsciiRenderer {
                     } else {
                       fr = 84; fg = 204; fb = 126; br = 24; bg = 88; bb = 58;
                     }
+                  }
+                } else if (isFuji3D) {
+                  // Mount Fuji Ancient Forest: glacial rivers, carved basalt stairways, mossy cedar floor, high alpine snowpack!
+                  const stairEdge = prevTile === TileType.StoneRoad || prevTile === TileType.MonumentFloor;
+                  if (isWaterPlat) {
+                    const ripple = Math.sin(wxF * 4.1 + tSec * 3.4 + Math.cos(wyF * 2.9));
+                    const sparkle = ripple > 0.65;
+                    ch = sparkle ? 42 : ripple > 0.25 ? 126 : 45;
+                    fr = sparkle ? 234 : 96;
+                    fg = sparkle ? 255 : 226;
+                    fb = 255;
+                    br = 18;
+                    bg = 86 + Math.max(0, ripple * 22);
+                    bb = 118 + Math.max(0, ripple * 24);
+                    bold = sparkle ? 1 : 0;
+                  } else if (prevTile === TileType.Bridge) {
+                    const plank = (Math.floor(fx * 5) + Math.floor(fy * 5)) & 1;
+                    ch = plank ? 61 : 45;
+                    fr = 224; fg = 176; fb = 118;
+                    br = 112; bg = 74; bb = 42;
+                  } else if (stairEdge) {
+                    const seam = fx < 0.12 || fy < 0.12;
+                    ch = seam ? 58 : ((wxI + wyI) & 1) === 0 ? 61 : 46;
+                    fr = seam ? 114 : 188;
+                    fg = seam ? 108 : 178;
+                    fb = seam ? 104 : 168;
+                    br = seam ? 64 : 98;
+                    bg = seam ? 58 : 92;
+                    bb = seam ? 56 : 88;
+                  } else if (prevTile === TileType.SnowSlope || prevElev >= 34) {
+                    const sparkle = ((Math.floor(fx * 4) * 13 + Math.floor(fy * 4) * 19 + wxI + wyI) % 15) === 0;
+                    ch = sparkle ? 42 : ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0 ? 126 : 46;
+                    fr = sparkle ? 255 : 226;
+                    fg = sparkle ? 255 : 238;
+                    fb = 255;
+                    br = 148;
+                    bg = 176;
+                    bb = 208;
+                  } else {
+                    // Lush ancient cedar forest mossy carpet & fern litter
+                    const fern = ((wxI * 31 + wyI * 17 + Math.floor(fx * 3) * 7) >>> 0) % 7 === 0;
+                    ch = fern ? 34 : ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0 ? 44 : 46;
+                    fr = fern ? 112 : 72;
+                    fg = fern ? 204 : 168;
+                    fb = fern ? 94 : 84;
+                    br = 22;
+                    bg = 72;
+                    bb = 36;
                   }
                 } else if (isWaterPlat) {
                   const ripple = Math.sin(wxF * 4.5 + tSec * 3.8 + Math.sin(wyF * 3.2));
@@ -1768,6 +1893,39 @@ export class WolfensteinAsciiRenderer {
                       bb = 54 * faceLight * depthShadow;
                     }
                   }
+                } else if (isFuji3D) {
+                  // Mount Fuji Spiral Stone Stairs & Volcanic Basalt/Snow Slopes!
+                  const isStairFace = nextTile === TileType.StoneRoad;
+                  if (isStairFace) {
+                    const topStepRim = v < 0.28;
+                    ch = topStepRim ? 61 : 35; // '=' '#'
+                    fr = (topStepRim ? 236 : 162) * faceLight;
+                    fg = (topStepRim ? 222 : 148) * faceLight;
+                    fb = (topStepRim ? 196 : 142) * faceLight;
+                    br = (topStepRim ? 134 : 74) * faceLight;
+                    bg = (topStepRim ? 118 : 68) * faceLight;
+                    bb = (topStepRim ? 102 : 66) * faceLight;
+                    bold = topStepRim ? 1 : 0;
+                  } else if (nextTile === TileType.SnowSlope || nextElev >= 34) {
+                    const crest = v < 0.26;
+                    ch = crest ? 61 : ((uCell + mapX + mapY) & 1) === 0 ? 47 : 35;
+                    fr = (crest ? 252 : 212) * faceLight;
+                    fg = (crest ? 254 : 228) * faceLight;
+                    fb = 255 * faceLight;
+                    br = (crest ? 168 : 106) * faceLight;
+                    bg = (crest ? 196 : 128) * faceLight;
+                    bb = (crest ? 228 : 162) * faceLight;
+                    bold = crest ? 1 : 0;
+                  } else {
+                    const mossy = v < 0.25;
+                    ch = mossy ? 34 : 35;
+                    fr = (mossy ? 96 : 114) * faceLight;
+                    fg = (mossy ? 176 : 104) * faceLight;
+                    fb = (mossy ? 94 : 112) * faceLight;
+                    br = 38 * faceLight;
+                    bg = (mossy ? 68 : 36) * faceLight;
+                    bb = 42 * faceLight;
+                  }
                 } else if (v < 0.24) {
                   // Crisp overhanging sunlit snow cornice lip + unmistakable radiant '^' jump-point chevrons on climbable steps!
                   if (chevronBand) {
@@ -1884,11 +2042,14 @@ export class WolfensteinAsciiRenderer {
         }
 
         // Fast O(1) non-chunk-loading analytical far-horizon terrain march:
-        // Eliminates the flat grey empty void below horizon when rays hit the 3x3 chunk boundary or maxDist!
-        if (isValley3D && topDrawnRow > horizon && !cameraUnderwater) {
-          let farDist = Math.max(prevDist + 0.8, 12.0);
+        // On Mount Fuji, renders the colossal 100-storey cone, snow cap, & spiraling stone stairway soaring HIGH above the horizon!
+        if ((isValley3D || isFuji3D) && topDrawnRow > (isFuji3D ? 0 : horizon) && !cameraUnderwater) {
+          let farDist = Math.max(prevDist + 0.85, 13.0);
           let farPrevElev = prevElev;
-          for (let step = 0; step < 16 && topDrawnRow > horizon && farDist < 68; step++) {
+          const farMaxSteps = isFuji3D ? 36 : 16;
+          const farDistLimit = isFuji3D ? 195 : 68;
+          const farHorizonCutoff = isFuji3D ? 0 : horizon;
+          for (let step = 0; step < farMaxSteps && topDrawnRow > farHorizonCutoff && farDist < farDistLimit; step++) {
             const fx = Math.floor(view.camX + rayDirX * farDist);
             const fy = Math.floor(view.camY + rayDirY * farDist);
             const far = world.sampleFarHeightfield(fx, fy);
@@ -1901,11 +2062,14 @@ export class WolfensteinAsciiRenderer {
             const drawBot = Math.min(rows - 1, topDrawnRow - 1);
 
             if (drawTop <= drawBot) {
-              // Gentle aerial perspective blend toward warm/emerald valley horizon mist
-              const aerial = Math.max(0.24, 1 - (farDist - 14) / 76);
-              const hazR = isSanctuary3D ? 82 : 168;
-              const hazG = isSanctuary3D ? 168 : 104;
-              const hazB = isSanctuary3D ? 158 : 78;
+              const aerial = isFujiWhiteout
+                ? Math.max(0.04, 1 - (farDist - 2) / 14)
+                : isFuji3D
+                  ? Math.max(0.30, 1 - (farDist - 18) / 210)
+                  : Math.max(0.24, 1 - (farDist - 14) / 76);
+              const hazR = isFujiWhiteout ? fogR : isFuji3D ? skyHorizR : isSanctuary3D ? 82 : 168;
+              const hazG = isFujiWhiteout ? fogG : isFuji3D ? skyHorizG : isSanctuary3D ? 168 : 104;
+              const hazB = isFujiWhiteout ? fogB : isFuji3D ? skyHorizB : isSanctuary3D ? 158 : 78;
               const isRisingCliff = far.kind === 'cliff' || farElev > farPrevElev + 0.55;
 
               for (let row = drawTop; row <= drawBot; row++) {
@@ -1918,7 +2082,42 @@ export class WolfensteinAsciiRenderer {
                 let bb: number;
                 let bold = 0;
 
-                if (isFarWaterfall) {
+                if (isFuji3D) {
+                  if (isFujiSummit && far.elev >= 50 && far.elev <= 78) {
+                    // Sea of Clouds (Unkai) shimmering below the peak view!
+                    const cloudW = Math.sin(col * 0.14 + row * 0.35 + tSec * 0.5) > 0;
+                    ch = cloudW ? 126 : 61;
+                    fr = 255; fg = 236; fb = 216;
+                    br = 212; bg = 186; bb = 182;
+                    bold = cloudW ? 1 : 0;
+                  } else if (far.kind === 'stairs') {
+                    ch = 61; // '=' spiraling stone stair ribbon up Mt. Fuji
+                    fr = 238; fg = 218; fb = 182;
+                    br = 122; bg = 104; bb = 88;
+                    bold = 1;
+                  } else if (far.kind === 'snow' || far.elev >= 36) {
+                    const crest = row === drawTop;
+                    ch = crest ? 94 : ((col + row) & 1) === 0 ? 47 : 42;
+                    fr = 248; fg = 252; fb = 255;
+                    br = isFujiSummit ? 216 : 168;
+                    bg = isFujiSummit ? 204 : 188;
+                    bb = isFujiSummit ? 226 : 218;
+                    bold = crest ? 1 : 0;
+                  } else if (far.kind === 'water') {
+                    ch = 126;
+                    fr = 128; fg = 232; fb = 255;
+                    br = 28; bg = 112; bb = 148;
+                  } else if (far.kind === 'forest' || far.elev < 14) {
+                    ch = (col + row) % 3 === 0 ? 94 : 35;
+                    fr = 54; fg = 148; fb = 76;
+                    br = 18; bg = 58; bb = 32;
+                  } else {
+                    const strata = (row + fx) % 3 === 0;
+                    ch = strata ? 47 : 35;
+                    fr = 124; fg = 112; fb = 126;
+                    br = 54; bg = 48; bb = 64;
+                  }
+                } else if (isFarWaterfall) {
                   const flow = ((row - Math.floor(tSec * 9)) & 1) === 0;
                   ch = flow ? 124 : 58; // '|' ':'
                   fr = 212;
@@ -2015,7 +2214,7 @@ export class WolfensteinAsciiRenderer {
               topDrawnRow = Math.min(topDrawnRow, drawTop);
             }
             farPrevElev = farElev;
-            farDist *= 1.13;
+            farDist *= isFuji3D ? 1.075 : 1.13;
           }
         }
 
@@ -3210,13 +3409,13 @@ export class WolfensteinAsciiRenderer {
     // ------------------------------------------------------------------
     const isSubmerged3D = Boolean(view.submerged);
     if (!isSubmerged3D) {
-      this.drawSeasonalOverlay(terminal, season, snowBuildup, sakuraProximity, cols, rows, tSec);
-      if (weather !== 'clear' && weatherIntensity > 0.04) {
+      if (isFujiWhiteout) {
+        // Above timberline mid-slope whiteout zone: fog & heavy snow ONLY!
         this.drawWeatherOverlay(
           terminal,
-          weather,
-          weatherIntensity,
-          lightningFlash,
+          'fog',
+          Math.max(0.88, fogK3D),
+          0,
           cols,
           rows,
           tSec,
@@ -3225,6 +3424,36 @@ export class WolfensteinAsciiRenderer {
           fogG,
           fogB
         );
+        this.drawWeatherOverlay(
+          terminal,
+          'snow',
+          0.98,
+          0,
+          cols,
+          rows,
+          tSec,
+          horizon,
+          fogR,
+          fogG,
+          fogB
+        );
+      } else {
+        this.drawSeasonalOverlay(terminal, season, snowBuildup, sakuraProximity, cols, rows, tSec);
+        if (weather !== 'clear' && weatherIntensity > 0.04) {
+          this.drawWeatherOverlay(
+            terminal,
+            weather,
+            weatherIntensity,
+            lightningFlash,
+            cols,
+            rows,
+            tSec,
+            horizon,
+            fogR,
+            fogG,
+            fogB
+          );
+        }
       }
     }
 
@@ -3353,6 +3582,14 @@ export class WolfensteinAsciiRenderer {
     } else if (tile === TileType.EmeraldCanopyTree) {
       heightScale = 2.42;
       widthScale = 1.65;
+    } else if (tile === TileType.ForestBush) {
+      heightScale = 0.78;
+      widthScale = 1.24;
+      bottomLift = 0.01;
+    } else if (tile === TileType.FujiTree) {
+      const fSpec = FUJI_TREE_SPECS[getFujiTreeSizeTier(variant)];
+      heightScale = fSpec.heightScale3D;
+      widthScale = fSpec.widthScale3D;
     } else if (tile === TileType.SecretCave) {
       heightScale = 2.15;
       widthScale = 1.85;
@@ -3879,6 +4116,74 @@ export class WolfensteinAsciiRenderer {
               ch = Math.abs(td) > 0.62 ? 124 : 35;
               fr = 128 * cyl; fg = 92 * cyl; fb = 64 * cyl;
               br = 52 * cyl; bg = 34 * cyl; bb = 24 * cyl;
+            }
+          }
+        } else if (tile === TileType.ForestBush) {
+          // Walkable lush forest shrub & wild woodland undergrowth
+          const uS = u + sway * (1 - v) * 0.75;
+          const b1 = Math.hypot((uS - 0.50) * 1.1, (v - 0.46) * 1.4);
+          const b2 = Math.hypot((uS - 0.26) * 1.3, (v - 0.58) * 1.6);
+          const b3 = Math.hypot((uS - 0.74) * 1.3, (v - 0.58) * 1.6);
+          const dBush = Math.min(b1, b2, b3);
+          const ruff = Math.sin(uS * 20 + v * 15 + variant) * 0.05;
+          if (dBush < 0.44 + ruff && v > 0.14) {
+            hit = true;
+            const isBerry = ((Math.floor(uS * 14) * 11 + Math.floor(v * 14) * 7 + variant) % 11) === 0;
+            if (isBerry) {
+              bold = 1;
+              ch = 42;
+              fr = variant % 2 === 0 ? 255 : 254;
+              fg = variant % 2 === 0 ? 122 : 216;
+              fb = variant % 2 === 0 ? 148 : 88;
+              br = 22; bg = 82; bb = 38;
+            } else {
+              const shade = Math.max(0.46, 1.12 - v * 0.68);
+              const l = (Math.floor(uS * 18) + Math.floor(v * 16)) % 3;
+              ch = l === 0 ? 38 : l === 1 ? 64 : 34; // '&' '@' '"'
+              fr = 84 * shade;
+              fg = 214 * shade;
+              fb = 104 * shade;
+              br = 18 * shade;
+              bg = 78 * shade;
+              bb = 38 * shade;
+            }
+          }
+        } else if (tile === TileType.FujiTree) {
+          // 4-Scale Mount Fuji Ancient Forest Trees (Small / Medium / Big / Huge Cedar!)
+          const tier = getFujiTreeSizeTier(variant);
+          const uSway = u + sway * (1 - v) * (tier === 'huge' ? 0.35 : 0.6);
+          const dxTree = Math.abs(uSway - 0.5);
+          const tierCount = tier === 'small' ? 3 : tier === 'medium' ? 4 : 5;
+          const foliageBot = tier === 'small' ? 0.78 : tier === 'huge' ? 0.86 : 0.82;
+          if (v < foliageBot) {
+            const tSpan = foliageBot / tierCount;
+            const tIdx = Math.min(tierCount - 1, Math.floor(v / tSpan));
+            const localV = (v - tIdx * tSpan) / tSpan;
+            const maxW = 0.07 + tIdx * (0.32 / tierCount) + localV * 0.16;
+            const notch = Math.sin(uSway * 22 + tIdx * 3.1 + variant) * 0.03;
+            if (dxTree < maxW + notch) {
+              hit = true;
+              const needleShade = Math.max(0.45, 1.06 - dxTree * 1.1 - localV * 0.22);
+              const litEdge = localV < 0.28 || v < 0.08;
+              ch = uSway < 0.5 ? 47 : 92; // '/' '\'
+              fr = (litEdge ? 76 : 42) * needleShade;
+              fg = (litEdge ? 196 : 148) * needleShade;
+              fb = (litEdge ? 108 : 76) * needleShade;
+              br = 16 * needleShade;
+              bg = 56 * needleShade;
+              bb = 28 * needleShade;
+              bold = litEdge && (tier === 'big' || tier === 'huge') ? 1 : 0;
+            }
+          }
+          if (!hit && v >= 0.68) {
+            const trunkHalf = tier === 'huge' ? 0.115 : tier === 'big' ? 0.095 : 0.068;
+            const td = (u - 0.5) / (trunkHalf + Math.max(0, v - 0.88) * 0.2);
+            if (Math.abs(td) <= 1.0) {
+              hit = true;
+              const cyl = 0.55 + Math.cos((td + 0.25) * 1.3) * 0.45;
+              ch = Math.abs(td) > 0.6 ? 124 : 35;
+              fr = 112 * cyl; fg = 74 * cyl; fb = 52 * cyl;
+              br = 42 * cyl; bg = 26 * cyl; bb = 18 * cyl;
             }
           }
         } else if (tile === TileType.SecretCave) {
@@ -6042,10 +6347,19 @@ export class WolfensteinAsciiRenderer {
     const sprW = Math.max(6, Math.min(cols * 1.15, Math.floor(baseW * spec.widthScale3D)));
 
     const groundY = horizon + Math.floor(baseH * 0.50);
-    // Airborne wildlife (Condors & Bats) sit centered at their projected altitude (objHorizon already shifted by w.z);
-    // ground wild-cat stands cleanly on its sandstone ledge.
-    const airborne = w.kind !== 'wild-cat';
-    const endY = airborne ? horizon + Math.floor(sprH * 0.5) : groundY;
+    const airborne =
+      w.kind === 'giant-bird' ||
+      w.kind === 'canyon-bat' ||
+      w.kind === 'white-crane' ||
+      w.kind === 'songbird' ||
+      w.kind === 'butterfly' ||
+      w.kind === 'small-bird';
+    const isFish = w.kind === 'river-fish';
+    const endY = airborne
+      ? horizon + Math.floor(sprH * 0.5)
+      : isFish
+        ? horizon + Math.floor(baseH * 0.48)
+        : groundY;
     const startY = endY - sprH;
     const startX = screenX - Math.floor(sprW * 0.5);
     const endX = startX + sprW;
@@ -6079,7 +6393,12 @@ export class WolfensteinAsciiRenderer {
 
     // Subtle naturalist sighting tag when nearby and unobstructed
     if (depth < 14 && startY > 2 && screenX >= 8 && screenX < cols - 8 && depth < this.zBuffer[screenX]) {
-      const label = w.discovered ? spec.name : 'Rare Wildlife';
+      const label =
+        isFish && w.state === 'curious'
+          ? 'Curious River Fish'
+          : w.discovered
+            ? spec.name
+            : spec.name;
       const labelRow = Math.max(1, startY - 1);
       if (!this.useAlpineCellZ || depth < this.alpineCellZBuffer[labelRow * cols + screenX]) {
         terminal.drawText(

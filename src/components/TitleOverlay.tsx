@@ -10,6 +10,7 @@ interface TitleOverlayProps {
   onStartNew: () => void;
   onStartAlpine: () => void;
   onStartCanyon: () => void;
+  onOpenZenMaps: () => void;
   onContinue: () => void;
   onOpenSettings: () => void;
 }
@@ -23,6 +24,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
   onStartNew,
   onStartAlpine,
   onStartCanyon,
+  onOpenZenMaps,
   onContinue,
   onOpenSettings,
 }) => {
@@ -145,7 +147,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           }`}
         >
           Explore twelve realms rendered in dynamic-lit micro-ASCII. Wield Wind, Flame, and Thunder
-          stances, scale snow-cloaked Alpine Peaks, or brave the bottomless Red Canyon valleys.
+          stances, climb 100-storey Mount Fuji, scale Alpine Peaks, or explore Red Canyon.
         </p>
 
         {/* Primary CTA cluster (>= 44px touch targets) */}
@@ -157,6 +159,15 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             className="min-h-[44px] px-6 py-2.5 bg-[#c84b44] hover:bg-[#dc5850] active:scale-[0.98] text-[#fdf8f0] font-semibold text-sm tracking-wide rounded-sm transition-transform duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5ede0]"
           >
             Start Game
+          </button>
+
+          <button
+            type="button"
+            data-zen-maps="true"
+            onClick={onOpenZenMaps}
+            className="min-h-[44px] px-5 py-2.5 bg-[#0f291c] hover:bg-[#143a27] active:scale-[0.98] border border-[#4ade80] text-[#dcfce7] font-semibold text-sm tracking-wide rounded-sm transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#86efac]"
+          >
+            Zen Maps (4)
           </button>
 
           <button

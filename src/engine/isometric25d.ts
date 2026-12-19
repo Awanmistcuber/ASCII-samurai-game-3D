@@ -206,6 +206,24 @@ export function getTileElevationInfo(
         isWall: true,
       };
 
+    case TileType.ForestBush:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 0.14,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: false,
+      };
+
+    case TileType.FujiTree:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 3.6,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
+
     case TileType.GiantWaterfall:
       return {
         groundZ: baseElev,

@@ -102,8 +102,8 @@ export function arePortalsOpen(
   armory: Pick<ArmoryState, 'completedQuests'>,
   campaign: Pick<CampaignState, 'completedRealms'>
 ): boolean {
-  // Quiet return exits in exploration canyon/sanctuary valleys are always available
-  if (realmId === 'red-canyon' || realmId === 'emerald-sanctuary') return true;
+  // Quiet return exits in exploration Zen maps / sanctuary valleys are always available
+  if (realmId === 'red-canyon' || realmId === 'emerald-sanctuary' || realmId === 'fuji-forest') return true;
   return armory.completedQuests.length >= 1 || campaign.completedRealms.length >= 1;
 }
 
@@ -229,6 +229,23 @@ export function resolveActiveObjective(params: {
     }
     return {
       objectiveText: `Sanctuary Overlooks Complete (${attunedCount}/${totalShrines}) · Explore waterfalls & wildlife`,
+      nearestTarget: null,
+    };
+  }
+
+  if (realmId === 'fuji-forest') {
+    const nextStation = shrines
+      .filter((s) => !s.attuned)
+      .sort((a, b) => a.id - b.id)[0];
+    if (nextStation) {
+      const target = makeTarget('shrine', nextStation.name, nextStation.x + 0.5, nextStation.y + 0.5);
+      return {
+        objectiveText: `Climb 100F Mt. Fuji (${attunedCount}/${totalShrines}) · ${nextStation.name} (${target.dist}m ${target.dir})`,
+        nearestTarget: target,
+      };
+    }
+    return {
+      objectiveText: `Mount Fuji Summit Reached (${attunedCount}/${totalShrines}) · Enjoy the Sea of Clouds & Forest`,
       nearestTarget: null,
     };
   }
