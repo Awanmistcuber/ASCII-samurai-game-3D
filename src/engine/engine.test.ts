@@ -59,6 +59,7 @@ import {
   stepCrocodileBehavior,
 } from './crocodiles';
 import { AsciiTerminalBuffer, sanitizeAsciiCode } from './terminalBuffer';
+import { IsometricHybridRenderer } from './isometricRenderer';
 import {
   ELEMENTAL_TRAIL_PROFILES,
   buildWorldSlashTrailGlyphs,
@@ -120,14 +121,22 @@ import {
   FUJI_CENTER_X,
   FUJI_CENTER_Y,
   FUJI_CRATER_RIM_R,
+  FUJI_SACRED_TREE_SHRINES,
+  FUJI_SPAWN_X,
+  FUJI_SPAWN_Y,
   FUJI_STATION_PADS,
   FUJI_SUMMIT_Z,
+  SACRED_TREE_VARIANT,
+  bushTileKey,
   computeFujiElevation,
   fujiSpiralPoint,
   getFujiAltitudeAtmosphere,
   getFujiTreeSizeTier,
+  getFujiTreeWeatherStyle,
+  isBushFragile,
   isFujiBridgeAt,
   isFujiRiverAt,
+  pickFujiTreeVariant,
   sampleFujiStairway,
 } from './fujiWorld';
 import {
@@ -3395,7 +3404,7 @@ test('Zen Maps registry, Mount Fuji 100-storey spiral climb, multi-scale forest 
     }
   }
   assert.ok(bushCount >= 40, `expected abundant walkable forest bushes, got ${bushCount}`);
-  assert.deepEqual([...seenTreeTiers].sort(), ['big', 'huge', 'medium', 'small']);
+  assert.deepEqual([...seenTreeTiers].sort(), ['big', 'huge', 'medium', 'sacred', 'small']);
   assert.ok(westWater > 0 && centerWater > 0 && eastWater > 0, 'river branches should spread West, Center, and East');
   assert.ok(bridgeTiles > 0, 'forest trails should bridge river branches');
 
@@ -3532,3 +3541,135 @@ test('Mount Fuji Torii trailhead gates keep center corridor clear and device pro
   assert.deepEqual(loaded.fujiAttunedStations, [1, 2, 3, 4]);
   assert.equal(loaded.fujiWildlifeBonusClaimed, true);
 });
+
+test('Mount Fuji trees change leaf color, density, branches & snow caps with weather, and linear bushes mix fragile & resilient tiles', () => {
+  const clearStyle = getFujiTreeWeatherStyle('clear', 0, 0, 'spring');
+  const rainStyle = getFujiTreeWeatherStyle('rain', 0.9, 0, 'spring');
+  const fogStyle = getFujiTreeWeatherStyle('fog', 0.9, 0, 'spring');
+  const snowStyle = getFujiTreeWeatherStyle('snow', 0.95, 0.85, 'spring');
+
+  // Clear canopy is strictly fullest; rain/snow/fog progressively thin outer needle fringes
+  assert.ok(clearStyle.foliageDensity > rainStyle.foliageDensity);
+  assert.ok(rainStyle.foliageDensity > snowStyle.foliageDensity);
+  assert.ok(rainStyle.foliageDensity > fogStyle.foliageDensity);
+
+  // Leaf colors are distinct across every weather state
+  const colors = new Set([
+    clearStyle.leafPrimaryHex,
+    rainStyle.leafPrimaryHex,
+    fogStyle.leafPrimaryHex,
+    snowStyle.leafPrimaryHex,
+  ]);
+  assert.equal(colors.size, 4);
+
+  // Sparse weather exposes branches; snow adds crisp snow caps
+  assert.ok(snowStyle.branchVisibility > clearStyle.branchVisibility);
+  assert.ok(snowStyle.snowCapAlpha > 0.7);
+  assert.equal(clearStyle.snowCapAlpha, 0);
+
+  // Linear bushes yield a balanced mix of fragile (crushable) and resilient (spring-back) tiles
+  let fragileCount = 0;
+  const total = 120;
+  for (let i = 0; i < total; i++) {
+    if (isBushFragile(110 + (i % 12), 145 + Math.floor(i / 12))) fragileCount++;
+  }
+  assert.ok(fragileCount > 25 && fragileCount < 95, `expected mixed fragile/resilient bushes, got ${fragileCount}/${total}`);
+  assert.notEqual(bushTileKey(120, 150), bushTileKey(121, 150));
+  assert.notEqual(bushTileKey(120, 150), bushTileKey(120, 151));
+});
+
+test('Mount Fuji places colossal 1,000-year-old Sacred Shinboku Cedar Shrines far from spawn with walkable worship glades', () => {
+  assert.equal(getFujiTreeSizeTier(SACRED_TREE_VARIANT), 'sacred');
+  for (let i = 0; i < 400; i++) {
+    assert.notEqual(
+      pickFujiTreeVariant(i * 7, i * 13, 98765),
+      SACRED_TREE_VARIANT,
+      'regular forest trees must never randomly receive sacred variant 15'
+    );
+  }
+
+  const world = new ProceduralWorld(774123, 'fuji-forest');
+  assert.equal(FUJI_SACRED_TREE_SHRINES.length, 2);
+  for (const sh of FUJI_SACRED_TREE_SHRINES) {
+    const distFromSpawn = Math.hypot(sh.x - FUJI_SPAWN_X, sh.y - FUJI_SPAWN_Y);
+    assert.ok(distFromSpawn >= 50, `${sh.name} should sit far from spawn (got ${distFromSpawn.toFixed(1)})`);
+    assert.equal(world.getTile(sh.x, sh.y), TileType.FujiTree);
+    assert.equal(world.getBiomeAndVariant(sh.x, sh.y).variant, SACRED_TREE_VARIANT);
+    assert.equal(world.getTile(sh.x, sh.y + 3), TileType.Brazier);
+    assert.equal(world.getTile(sh.x - 2, sh.y + 3), TileType.Lantern);
+    assert.equal(world.getTile(sh.x + 2, sh.y + 3), TileType.Lantern);
+    // Worship clearing immediately around altar & sides must remain walkable
+    assert.equal(isTilePlayerTraversable(world.getTile(sh.x - 1, sh.y + 2)), true);
+    assert.equal(isTilePlayerTraversable(world.getTile(sh.x + 1, sh.y + 2)), true);
+    assert.equal(isTilePlayerTraversable(world.getTile(sh.x, sh.y + 4)), true);
+  }
+
+  // World Atlas explicitly marks both sacred cedar tree shrine clearings
+  const atlas = world.buildWorldAtlasData();
+  for (const sh of FUJI_SACRED_TREE_SHRINES) {
+    const atlasIdx = Math.floor(sh.y / 2) * atlas.size + Math.floor(sh.x / 2);
+    assert.equal(atlas.terrain[atlasIdx], AtlasTerrain.StoneRoad);
+  }
+});
+
+test('Mount Fuji 2.5D isometric mode extrudes continuous slope terrain with zero empty void gaps', () => {
+  const world = new ProceduralWorld(774123, 'fuji-forest');
+  const term = new AsciiTerminalBuffer();
+  const iso = new IsometricHybridRenderer();
+  for (const [px, py] of [
+    [172.5, 95.5],
+    [128.5, 118.5],
+    [176.5, 104.5],
+    [152.5, 82.5],
+  ] as const) {
+    const camZ = world.getTerrainElevation(Math.floor(px), Math.floor(py));
+    iso.renderAsciiEnvironment(
+      term,
+      world,
+      {
+        camX: px,
+        camY: py,
+        camZ,
+        playerX: px,
+        playerY: py,
+        playerZ: camZ,
+        playerGroundZ: camZ,
+        playerAngle: 2.3,
+        walkDistance: 0,
+        timeOfDay: 0.52,
+        elapsedSec: 12,
+        stance: 'kaze',
+        slashProgress: 0,
+        slashComboStep: 0,
+        skillFlash: 0,
+        burstFlash: 0,
+        playerHitFlash: 0,
+        showHero: true,
+        equippedSword: SWORD_ORDER[0],
+        shieldActive: false,
+        shieldBlockFlash: 0,
+        parryActive: false,
+        parryFlash: 0,
+        riposteReady: false,
+        cycloneFlash: 0,
+        plungeFlash: 0,
+        dashTimer: 0,
+        weather: 'rain',
+        weatherIntensity: 0.85,
+        lightningFlash: 0,
+        season: 'autumn',
+        snowBuildup: 0,
+        viewTransitionFlash: 0,
+      },
+      []
+    );
+    const db = (iso as unknown as { depthBuf: Float32Array }).depthBuf;
+    let unfilled = 0;
+    const total = term.cols * term.rows;
+    for (let i = 0; i < total; i++) {
+      if (db[i] < -999) unfilled++;
+    }
+    assert.equal(unfilled, 0, `2.5D Fuji slope at (${px}, ${py}) must have zero empty void gaps (got ${unfilled})`);
+  }
+});
+

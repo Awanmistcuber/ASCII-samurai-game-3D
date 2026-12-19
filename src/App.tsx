@@ -652,6 +652,7 @@ export default function App() {
         <WorldMapModal
           atlasData={engineRef.current.getWorldAtlasData()}
           shrines={engineRef.current.world.shrines}
+          sacredTreeShrines={engineRef.current.getSacredTreeShrines()}
           playerX={hud.playerX}
           playerY={hud.playerY}
           playerAngle={hud.playerAngle}

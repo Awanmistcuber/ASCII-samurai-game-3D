@@ -8,9 +8,18 @@ import {
   WorldAtlasData,
 } from '../engine/world';
 
+export interface SacredTreeShrineMarker {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  visited: boolean;
+}
+
 interface WorldMapModalProps {
   atlasData: WorldAtlasData;
   shrines: ShrinePoint[];
+  sacredTreeShrines?: SacredTreeShrineMarker[];
   playerX: number;
   playerY: number;
   playerAngle: number;
@@ -68,6 +77,7 @@ function getAtlasTerrainColor(code: AtlasTerrain, theme: string): string {
 export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   atlasData,
   shrines,
+  sacredTreeShrines = [],
   playerX,
   playerY,
   playerAngle,
@@ -79,11 +89,14 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [hoveredShrineId, setHoveredShrineId] = useState<number | null>(null);
   const [hoveredMonumentId, setHoveredMonumentId] = useState<string | null>(null);
+  const [hoveredSacredTreeId, setHoveredSacredTreeId] = useState<string | null>(null);
   const [selectedShrineId, setSelectedShrineId] = useState<number | null>(null);
   const [selectedMonumentId, setSelectedMonumentId] = useState<string | null>(null);
+  const [selectedSacredTreeId, setSelectedSacredTreeId] = useState<string | null>(null);
   const exploredPct = Math.round((exploredCount / 256) * 100);
 
   const activeMonumentId = hoveredMonumentId ?? selectedMonumentId;
+  const activeSacredTreeId = hoveredSacredTreeId ?? selectedSacredTreeId;
   const activeShrineId = hoveredShrineId ?? selectedShrineId;
 
   const targetMonument =
@@ -91,11 +104,16 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       ? atlasData.monuments.find((m) => m.id === activeMonumentId) ?? null
       : null;
 
+  const targetSacredTree =
+    activeSacredTreeId !== null && hoveredMonumentId === null
+      ? sacredTreeShrines.find((st) => st.id === activeSacredTreeId) ?? null
+      : null;
+
   // Pick highlighted shrine: hovered/tapped shrine, or nearest unattuned shrine
   let targetShrine: ShrinePoint | null = null;
-  if (activeShrineId !== null && hoveredMonumentId === null) {
+  if (activeShrineId !== null && hoveredMonumentId === null && hoveredSacredTreeId === null) {
     targetShrine = shrines.find((s) => s.id === activeShrineId) ?? null;
-  } else if (!targetMonument) {
+  } else if (!targetMonument && !targetSacredTree) {
     let bestDist = Infinity;
     for (const s of shrines) {
       if (s.attuned) continue;
@@ -210,7 +228,19 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     // 5. Dashed golden bearing line from Samurai to active/hovered Torii Shrine or Monument
     const px = toCanvasX(playerX);
     const py = toCanvasY(playerY);
-    if (targetMonument) {
+    if (targetSacredTree) {
+      const tx = toCanvasX(targetSacredTree.x + 0.5);
+      const ty = toCanvasY(targetSacredTree.y + 0.5);
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = 'rgba(74, 222, 128, 0.90)';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+      ctx.restore();
+    } else if (targetMonument) {
       const tx = toCanvasX(targetMonument.x + 0.5);
       const ty = toCanvasY(targetMonument.y + 0.5);
       ctx.save();
@@ -386,6 +416,72 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       ctx.fillText(shortTag, lx + tw * 0.5, ly + 7.5);
     }
 
+    // 7.9 Colossal 1,000-Year-Old Sacred Shinboku Cedar Tree Shrines (Radiant Emerald-Gold Tree Shrine Markers + Labels)
+    for (const st of sacredTreeShrines) {
+      const mx = toCanvasX(st.x + 0.5);
+      const my = toCanvasY(st.y + 0.5);
+      const isHighlighted = targetSacredTree?.id === st.id;
+
+      // Glowing golden-emerald sanctuary ring
+      ctx.save();
+      const glow = ctx.createRadialGradient(mx, my, 3, mx, my, isHighlighted ? 22 : 18);
+      glow.addColorStop(0, st.visited ? 'rgba(94, 234, 212, 0.55)' : 'rgba(253, 224, 71, 0.55)');
+      glow.addColorStop(1, 'rgba(34, 197, 94, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(mx, my, isHighlighted ? 22 : 18, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = isHighlighted ? '#fde047' : st.visited ? '#5eead4' : '#4ade80';
+      ctx.lineWidth = isHighlighted ? 2.2 : 1.7;
+      ctx.beginPath();
+      ctx.arc(mx, my, isHighlighted ? 14 : 11.5, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Dark backing badge + layered golden-emerald cedar tree shrine silhouette
+      ctx.translate(mx, my);
+      ctx.fillStyle = '#09140c';
+      ctx.beginPath();
+      ctx.arc(0, 0, 9.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(-1.5, 2.2, 3, 4.6);
+
+      ctx.fillStyle = st.visited ? '#2dd4bf' : '#4ade80';
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(0, -7.2);
+      ctx.lineTo(5.8, -0.8);
+      ctx.lineTo(3.2, -0.8);
+      ctx.lineTo(6.6, 3.4);
+      ctx.lineTo(-6.6, 3.4);
+      ctx.lineTo(-3.2, -0.8);
+      ctx.lineTo(-5.8, -0.8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // Crisp pinned shrine label directly underneath/above marker
+      const shortName = st.name.toUpperCase().replace(' MILLENNIAL CEDAR SHRINE', '').replace(' ELDER CEDAR SHRINE', '');
+      const tagText = `SHRINE: ${shortName} CEDAR`;
+      ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
+      const tw = ctx.measureText(tagText).width + 10;
+      const lx = Math.max(4, Math.min(CANVAS_PX - tw - 4, mx - tw * 0.5));
+      const ly = my > CANVAS_PX - 40 ? my - 28 : my + 14;
+      ctx.fillStyle = 'rgba(9, 20, 12, 0.94)';
+      ctx.fillRect(lx, ly, tw, 15);
+      ctx.strokeStyle = st.visited ? '#5eead4' : '#fde047';
+      ctx.lineWidth = 1.1;
+      ctx.strokeRect(lx, ly, tw, 15);
+      ctx.fillStyle = st.visited ? '#99f6e4' : '#fef08a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tagText, lx + tw * 0.5, ly + 8);
+    }
+
     // 8. Samurai directional arrowhead at player position (matching Minimap)
     ctx.save();
     ctx.translate(px, py);
@@ -402,7 +498,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     ctx.fill();
     ctx.stroke();
     ctx.restore();
-  }, [atlasData, shrines, playerX, playerY, playerAngle, targetShrine, targetMonument, portalsOpen]);
+  }, [atlasData, shrines, sacredTreeShrines, playerX, playerY, playerAngle, targetShrine, targetMonument, targetSacredTree, portalsOpen]);
 
   return (
     <div
@@ -555,6 +651,14 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     </span>
                     <span className="truncate">Monument</span>
                   </div>
+                  {sacredTreeShrines.length > 0 && (
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="inline-flex w-3 h-3 items-center justify-center text-[#4ade80] font-bold leading-none shrink-0">
+                        ♣
+                      </span>
+                      <span className="truncate text-[#bbf7d0]">Tree Shrine</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -613,6 +717,64 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 </div>
               )}
 
+              {sacredTreeShrines.length > 0 && (
+                <div className="border-t border-[#2d2623] pt-3">
+                  <h3 className="font-semibold text-[#86efac] mb-2">
+                    Sacred Tree Shrines (1,000-Year Cedars)
+                  </h3>
+                  <ul className="space-y-1.5 text-[11px]">
+                    {sacredTreeShrines.map((st) => {
+                      const dist = Math.round(Math.hypot(st.x - playerX, st.y - playerY));
+                      const isTarget = targetSacredTree?.id === st.id;
+                      return (
+                        <li
+                          key={st.id}
+                          onMouseEnter={() => setHoveredSacredTreeId(st.id)}
+                          onMouseLeave={() => setHoveredSacredTreeId(null)}
+                          onClick={() => {
+                            setSelectedShrineId(null);
+                            setSelectedMonumentId(null);
+                            setSelectedSacredTreeId((prev) => (prev === st.id ? null : st.id));
+                          }}
+                          className="px-2.5 py-2 sm:px-2 sm:py-1.5 border transition-colors cursor-pointer select-none"
+                          style={{
+                            backgroundColor: isTarget
+                              ? 'rgba(18, 42, 24, 0.96)'
+                              : 'rgba(14, 24, 18, 0.82)',
+                            borderColor: isTarget
+                              ? '#fde047'
+                              : st.visited
+                                ? '#2dd4bf'
+                                : '#2f6a44',
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className={st.visited ? 'text-[#5eead4]' : 'text-[#4ade80]'}>
+                                ♣
+                              </span>
+                              <span
+                                className={`font-semibold truncate ${
+                                  st.visited ? 'text-[#5eead4]' : 'text-[#fef08a]'
+                                }`}
+                              >
+                                {st.name}
+                              </span>
+                            </div>
+                            <span className="font-terminal tabular-nums text-[10px] text-[#bbf7d0] shrink-0">
+                              {st.visited ? 'VISITED' : `${dist}m`}
+                            </span>
+                          </div>
+                          <p className="text-[10px] font-terminal text-[#95b8a0] truncate mt-0.5 tabular-nums">
+                            Point of Shrine · Coords ({st.x}, {st.y})
+                          </p>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+
               <div className="border-t border-[#2d2623] pt-3">
                 <h3 className="font-semibold text-[#e5d8c5] mb-2">
                   {atlasData.realmId === 'red-canyon'
@@ -634,6 +796,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                         onMouseLeave={() => setHoveredShrineId(null)}
                         onClick={() => {
                           setSelectedMonumentId(null);
+                          setSelectedSacredTreeId(null);
                           setSelectedShrineId((prev) => (prev === s.id ? null : s.id));
                         }}
                         className="flex items-center justify-between gap-2 px-2.5 py-2 sm:px-2 sm:py-1.5 border transition-colors cursor-pointer select-none"

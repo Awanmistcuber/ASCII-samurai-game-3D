@@ -56,7 +56,14 @@ import {
   resolveActiveObjective,
 } from './progression';
 import { WolfensteinAsciiRenderer } from './raycaster3d';
-import { FUJI_STATION_PADS, getFujiAltitudeAtmosphere } from './fujiWorld';
+import {
+  BushDisturbance,
+  FUJI_SACRED_TREE_SHRINES,
+  FUJI_STATION_PADS,
+  bushTileKey,
+  getFujiAltitudeAtmosphere,
+  isBushFragile,
+} from './fujiWorld';
 import {
   ArmoryState,
   areAllMainRealmsCompleted,
@@ -350,6 +357,8 @@ export class SamuraiGameEngine {
   private summitViewpointActive = false;
   private fujiAttunedStations: Set<number> = new Set();
   private fujiWildlifeBonusClaimed = false;
+  private sacredTreesVisited: Set<string> = new Set();
+  private bushDisturbances: Map<number, BushDisturbance> = new Map();
   private readonly projectiles: Projectile[] = [];
 
   private readonly pActive = new Uint8Array(MAX_PARTICLES);
@@ -1174,6 +1183,8 @@ export class SamuraiGameEngine {
     this.fujiZoneLast = 'forest';
     this.curiousFishAnnounced = false;
     this.summitViewpointActive = false;
+    this.sacredTreesVisited.clear();
+    this.bushDisturbances.clear();
     if (isFuji) {
       for (const sh of this.world.shrines) {
         if (this.fujiAttunedStations.has(sh.id) && !sh.attuned) {
@@ -1351,6 +1362,8 @@ export class SamuraiGameEngine {
     this.fujiZoneLast = isFujiLoaded ? getFujiAltitudeAtmosphere(this.playerZ).zone : 'forest';
     this.curiousFishAnnounced = false;
     this.summitViewpointActive = false;
+    this.sacredTreesVisited.clear();
+    this.bushDisturbances.clear();
     if (isFujiLoaded) {
       for (const sh of this.world.shrines) {
         if (sh.attuned) {
@@ -1991,6 +2004,8 @@ export class SamuraiGameEngine {
     this.fujiZoneLast = 'forest';
     this.curiousFishAnnounced = false;
     this.summitViewpointActive = false;
+    this.sacredTreesVisited.clear();
+    this.bushDisturbances.clear();
     if (isFujiTarget) {
       for (const sh of this.world.shrines) {
         if (this.fujiAttunedStations.has(sh.id) && !sh.attuned) {
@@ -2168,6 +2183,17 @@ export class SamuraiGameEngine {
 
   public getWorldAtlasData() {
     return this.world.buildWorldAtlasData();
+  }
+
+  public getSacredTreeShrines() {
+    if (!this.isFujiRealm()) return [];
+    return FUJI_SACRED_TREE_SHRINES.map((st) => ({
+      id: st.id,
+      name: st.name,
+      x: st.x,
+      y: st.y,
+      visited: this.sacredTreesVisited.has(st.id),
+    }));
   }
 
   private clearPools(): void {
@@ -2653,6 +2679,7 @@ export class SamuraiGameEngine {
     this.updateProjectiles(dt);
     this.updateEnemies(dt);
     this.updateCrocodiles(dt);
+    this.updateBushDisturbances(dt);
     if (this.wildlife.length > 0) {
       const birdFollowProgress = Math.min(1, this.birdFollowSec / CANYON_BIRD_FOLLOW_TARGET_SEC);
       const playerInWaterNow = this.world.isWaterAt(this.playerX, this.playerY);
@@ -4936,6 +4963,30 @@ export class SamuraiGameEngine {
         return;
       }
     }
+    if (this.isFujiRealm()) {
+      for (const st of FUJI_SACRED_TREE_SHRINES) {
+        const distToSt = Math.hypot(st.x + 0.5 - this.playerX, st.y + 0.5 - this.playerY);
+        if (distToSt <= 5.2 && !this.sacredTreesVisited.has(st.id)) {
+          this.sacredTreesVisited.add(st.id);
+          this.playerHp = this.playerMaxHp;
+          this.playerTrailHp = this.playerMaxHp;
+          this.playerStamina = this.playerMaxStamina;
+          this.playerEnergy = this.playerMaxEnergy;
+          this.score += 1500;
+          this.audio.playShrineChime();
+          this.reactionBanner = {
+            text: `SACRED 1,000-YEAR CEDAR · ${st.name.toUpperCase()} (+1,500)`,
+            color: '#fde047',
+            timer: 3.4,
+          };
+          this.emitHud();
+        }
+        if (distToSt <= 5.4) {
+          this.interactPrompt = `[F] Pray at ${st.name}`;
+          return;
+        }
+      }
+    }
     for (const sh of this.world.shrines) {
       const distToSh = Math.hypot(sh.x + 0.5 - this.playerX, sh.y + 0.5 - this.playerY);
       if (this.isValleyRealm() || this.isFujiRealm()) {
@@ -5073,6 +5124,32 @@ export class SamuraiGameEngine {
         };
         this.emitHud();
         return;
+      }
+    }
+
+    if (this.isFujiRealm()) {
+      for (const st of FUJI_SACRED_TREE_SHRINES) {
+        if (Math.hypot(st.x + 0.5 - this.playerX, st.y + 0.5 - this.playerY) <= 5.4) {
+          const firstVisit = !this.sacredTreesVisited.has(st.id);
+          if (firstVisit) {
+            this.sacredTreesVisited.add(st.id);
+            this.score += 1500;
+          }
+          this.playerHp = this.playerMaxHp;
+          this.playerTrailHp = this.playerMaxHp;
+          this.playerStamina = this.playerMaxStamina;
+          this.playerEnergy = this.playerMaxEnergy;
+          this.audio.playShrineChime();
+          this.reactionBanner = {
+            text: firstVisit
+              ? `SACRED 1,000-YEAR CEDAR · ${st.name.toUpperCase()} (+1,500)`
+              : `BLESSED BY ${st.name.toUpperCase()} · VITALITY RESTORED`,
+            color: '#fde047',
+            timer: 2.8,
+          };
+          this.emitHud();
+          return;
+        }
       }
     }
 
@@ -5291,6 +5368,91 @@ export class SamuraiGameEngine {
             archetype: p.sourceArchetype,
           });
           p.active = false;
+        }
+      }
+    }
+  }
+
+  private updateBushDisturbances(dt: number): void {
+    if (!this.isFujiRealm()) return;
+    const ptx = Math.floor(this.playerX);
+    const pty = Math.floor(this.playerY);
+    const touchRadius = 1.24;
+
+    // 1. Part & selectively crush nearby linear ForestBush tiles as the samurai pushes through
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const tx = ptx + dx;
+        const ty = pty + dy;
+        if (this.world.getTileIfLoaded(tx, ty) !== TileType.ForestBush) continue;
+        const cx = tx + 0.5;
+        const cy = ty + 0.5;
+        const d = Math.hypot(this.playerX - cx, this.playerY - cy);
+        if (d > touchRadius) continue;
+        const key = bushTileKey(tx, ty);
+        let state = this.bushDisturbances.get(key);
+        if (!state) {
+          state = {
+            tx,
+            ty,
+            openAmount: 0,
+            crushed: 0,
+            crushBurstPlayed: false,
+            biasX: this.playerX < cx ? 1 : -1,
+            lastTouchSec: this.elapsedSec,
+          };
+          this.bushDisturbances.set(key, state);
+        }
+        const push = Math.max(0, Math.min(1, 1 - d / touchRadius));
+        state.openAmount = Math.max(state.openAmount, Math.min(1, push * 1.28));
+        state.biasX = Math.max(-1, Math.min(1, (cx - this.playerX) * 1.6));
+        state.lastTouchSec = this.elapsedSec;
+
+        // Fragile stalks get crushed flat when stepped through squarely!
+        if (d < 0.72 && isBushFragile(tx, ty)) {
+          const prevCrushed = state.crushed;
+          state.crushed = Math.min(1, state.crushed + dt * 3.8);
+          if (!state.crushBurstPlayed && state.crushed >= 0.48 && prevCrushed < 0.48) {
+            state.crushBurstPlayed = true;
+            const gZ = this.getGroundElevationAt(cx, cy);
+            for (let p = 0; p < 5; p++) {
+              const ang = (p / 5) * Math.PI * 2 + this.elapsedSec * 3.1;
+              const spd = 0.75 + (p % 3) * 0.42;
+              this.spawnParticle(
+                cx + (p - 2) * 0.08,
+                cy,
+                Math.cos(ang) * spd,
+                Math.sin(ang) * spd,
+                0.55 + (p % 2) * 0.2,
+                p % 2 === 0 ? 47 : 44, // '/' ','
+                72 + (p % 3) * 18,
+                148 + (p % 2) * 28,
+                68,
+                gZ + 0.34,
+                1.05 + (p % 2) * 0.4,
+                3.4,
+                1.6
+              );
+            }
+          }
+        }
+      }
+    }
+
+    // 2. Smoothly spring back uncrushed stalks once the player passes; keep crushed stalks flattened
+    for (const [key, state] of this.bushDisturbances) {
+      const idleSec = this.elapsedSec - state.lastTouchSec;
+      if (idleSec > 0.08) {
+        if (state.crushed >= 0.55) {
+          // Crushed bushes stay permanently trampled low with a tiny lingering settle
+          state.openAmount = Math.max(0.28, state.openAmount - dt * 0.32);
+        } else {
+          // Resilient linear stalks spring gracefully back upright
+          state.openAmount = Math.max(0, state.openAmount - dt * 0.85);
+          state.crushed = Math.max(0, state.crushed - dt * 0.14);
+          if (state.openAmount <= 0.01 && state.crushed <= 0.01) {
+            this.bushDisturbances.delete(key);
+          }
         }
       }
     }
@@ -5614,6 +5776,7 @@ export class SamuraiGameEngine {
         portalsOpen: this.isPortalsOpenNow(),
         valleyDeath: this.valleyDeath,
         summitViewpoint: this.summitViewpointActive,
+        bushDisturbances: this.isFujiRealm() ? this.bushDisturbances : undefined,
         viewTransitionFlash: this.viewTransitionFlash,
       };
 
@@ -5717,6 +5880,7 @@ export class SamuraiGameEngine {
           portalsOpen: this.isPortalsOpenNow(),
           valleyDeath: this.valleyDeath,
           summitViewpoint: this.summitViewpointActive,
+          bushDisturbances: this.isFujiRealm() ? this.bushDisturbances : undefined,
         },
         this.visibleLightsScratch,
         this.phase === 'title' ? [] : this.enemies,
@@ -5794,6 +5958,21 @@ export class SamuraiGameEngine {
         ),
       });
     }
+    if (this.isFujiRealm()) {
+      FUJI_SACRED_TREE_SHRINES.forEach((st, idx) => {
+        const worldAngle = Math.atan2(st.y + 0.5 - this.playerY, st.x + 0.5 - this.playerX);
+        let rel = (worldAngle - this.playerAngle) % (Math.PI * 2);
+        if (rel >= Math.PI) rel -= Math.PI * 2;
+        if (rel < -Math.PI) rel += Math.PI * 2;
+        shrineBearings.push({
+          id: 901 + idx,
+          label: 'S',
+          attuned: this.sacredTreesVisited.has(st.id),
+          relativeAngle: rel,
+          dist: Math.round(Math.hypot(st.x + 0.5 - this.playerX, st.y + 0.5 - this.playerY)),
+        });
+      });
+    }
     const guidingBird = this.isCanyonRealm()
       ? (this.wildlife.find((w) => w.kind === 'giant-bird' && (w.state === 'guide' || w.id === 3)) ?? null)
       : null;
@@ -5819,7 +5998,8 @@ export class SamuraiGameEngine {
             this.world.relicAltars,
             this.world.monuments,
             this.isCanyonRealm() && this.secretCaveUnlocked ? this.world.secretCave : null,
-            guidingBird
+            guidingBird,
+            this.isFujiRealm() ? FUJI_SACRED_TREE_SHRINES : []
           )
         : null;
 

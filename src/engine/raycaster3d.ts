@@ -14,9 +14,13 @@ import {
   sampleMonumentWallTexture,
 } from './monuments';
 import {
+  BushDisturbance,
   FUJI_TREE_SPECS,
+  FujiTreeWeatherStyle,
+  bushTileKey,
   getFujiAltitudeAtmosphere,
   getFujiTreeSizeTier,
+  getFujiTreeWeatherStyle,
 } from './fujiWorld';
 import { PortalPoint, REALMS, RealmId, RealmVisualTheme, RelicAltarPoint, SWORDS, SwordId } from './realms';
 import {
@@ -263,6 +267,7 @@ export interface FirstPersonViewState {
   secretCaveUnlocked?: boolean;
   valleyDeath?: ValleyDeathAnimState | null;
   summitViewpoint?: boolean;
+  bushDisturbances?: ReadonlyMap<number, BushDisturbance>;
 }
 
 /**
@@ -375,6 +380,9 @@ export class WolfensteinAsciiRenderer {
     const fujiAtmo = isFuji3D ? getFujiAltitudeAtmosphere(alpinePlayerZ) : null;
     const isFujiWhiteout = !view.summitViewpoint && fujiAtmo?.zone === 'whiteout';
     const isFujiSummit = fujiAtmo?.zone === 'summit' || Boolean(view.summitViewpoint);
+    const fujiTreeStyle = isFuji3D
+      ? getFujiTreeWeatherStyle(weather, weatherIntensity, snowBuildup, season)
+      : undefined;
     const isDenseFog3D = isFujiWhiteout || (weather === 'fog' && weatherIntensity > 0.04);
     const fogK3D = isFujiWhiteout
       ? Math.max(0.78, fujiAtmo?.fogIntensity ?? 0.88)
@@ -1452,15 +1460,29 @@ export class WolfensteinAsciiRenderer {
                     bg = 176;
                     bb = 208;
                   } else {
-                    // Lush ancient cedar forest mossy carpet & fern litter
-                    const fern = ((wxI * 31 + wyI * 17 + Math.floor(fx * 3) * 7) >>> 0) % 7 === 0;
-                    ch = fern ? 34 : ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0 ? 44 : 46;
-                    fr = fern ? 112 : 72;
-                    fg = fern ? 204 : 168;
-                    fb = fern ? 94 : 84;
-                    br = 22;
-                    bg = 72;
-                    bb = 36;
+                    // Lush ancient cedar forest mossy carpet & organic winter snow-dust patches
+                    const cellH = ((wxI * 31 + wyI * 17 + Math.floor(fx * 4) * 13 + Math.floor(fy * 4) * 7) >>> 0);
+                    const snowMix = Math.min(1, snowBuildup + (weather === 'snow' ? weatherIntensity * 0.65 : 0));
+                    const isSnowPatch = snowMix > 0.14 && (cellH % 100) < snowMix * 78;
+                    if (isSnowPatch) {
+                      const glint = (cellH % 11) === 0;
+                      ch = glint ? 42 : (cellH & 1) === 0 ? 46 : 44; // '*' '.' ','
+                      fr = glint ? 250 : 216;
+                      fg = glint ? 252 : 228;
+                      fb = 244;
+                      br = Math.round(22 + snowMix * 96);
+                      bg = Math.round(68 + snowMix * 72);
+                      bb = Math.round(36 + snowMix * 124);
+                    } else {
+                      const fern = (cellH % 7) === 0;
+                      ch = fern ? 34 : ((Math.floor(fx * 3) + Math.floor(fy * 3)) & 1) === 0 ? 44 : 46;
+                      fr = fern ? 112 : 72;
+                      fg = fern ? 204 : 168;
+                      fb = fern ? 94 : 84;
+                      br = 22;
+                      bg = 72;
+                      bb = 36;
+                    }
                   }
                 } else if (isWaterPlat) {
                   const ripple = Math.sin(wxF * 4.5 + tSec * 3.8 + Math.sin(wyF * 3.2));
@@ -3133,8 +3155,11 @@ export class WolfensteinAsciiRenderer {
       const transformX = invDet * (dirY * relX - dirX * relY);
       const transformY = invDet * (-planeY * relX + planeX * relY); // Depth Z
       const objMaxDist =
-        obj.kind === 'monument'
-          ? Math.max(effectiveMaxDist, 42)
+        obj.kind === 'monument' ||
+        (obj.kind === 'prop' &&
+          obj.tile === TileType.FujiTree &&
+          getFujiTreeSizeTier(obj.variant) === 'sacred')
+          ? Math.max(effectiveMaxDist, 48)
           : obj.kind === 'wildlife' && obj.wildlife?.kind === 'giant-bird'
             ? Math.max(effectiveMaxDist, 36)
             : effectiveMaxDist;
@@ -3178,6 +3203,10 @@ export class WolfensteinAsciiRenderer {
       }
 
       if (obj.kind === 'prop' && obj.tile !== undefined) {
+        const objBushState =
+          obj.tile === TileType.ForestBush && view.bushDisturbances
+            ? view.bushDisturbances.get(bushTileKey(Math.floor(obj.x), Math.floor(obj.y)))
+            : undefined;
         this.draw3DProp(
           terminal,
           obj.tile,
@@ -3201,7 +3230,9 @@ export class WolfensteinAsciiRenderer {
           view.unlockedRealms,
           obj.monument,
           Boolean(view.secretCaveUnlocked),
-          view.portalsOpen !== false
+          view.portalsOpen !== false,
+          fujiTreeStyle,
+          objBushState
         );
       } else if (obj.kind === 'monument' && obj.monument) {
         const insideInterior = isPointInsideMonumentInterior(view.camX, view.camY, obj.monument);
@@ -3555,7 +3586,9 @@ export class WolfensteinAsciiRenderer {
     unlockedRealms?: readonly RealmId[],
     monument?: MonumentPoint,
     secretCaveUnlocked = false,
-    portalsOpen = true
+    portalsOpen = true,
+    fujiTreeStyle?: FujiTreeWeatherStyle,
+    bushState?: BushDisturbance
   ): void {
     const baseH = rows / depth;
     const baseW = (cols * 0.56) / depth; // Account for micro-ASCII cell aspect ratio (~5:9)
@@ -3619,8 +3652,8 @@ export class WolfensteinAsciiRenderer {
       heightScale = 2.42;
       widthScale = 1.65;
     } else if (tile === TileType.ForestBush) {
-      heightScale = 0.78;
-      widthScale = 1.24;
+      heightScale = 0.68;
+      widthScale = 1.66;
       bottomLift = 0.01;
     } else if (tile === TileType.FujiTree) {
       const fSpec = FUJI_TREE_SPECS[getFujiTreeSizeTier(variant)];
@@ -3679,6 +3712,7 @@ export class WolfensteinAsciiRenderer {
         let bb = 30;
         let bold = 0;
         let emissive = false;
+        let keepBg = false;
 
         if (tile === TileType.Bamboo) {
           // 3 staggered cylindrical bamboo culms with horizontal rings and top leaf fronds
@@ -4155,71 +4189,259 @@ export class WolfensteinAsciiRenderer {
             }
           }
         } else if (tile === TileType.ForestBush) {
-          // Walkable lush forest shrub & wild woodland undergrowth
-          const uS = u + sway * (1 - v) * 0.75;
-          const b1 = Math.hypot((uS - 0.50) * 1.1, (v - 0.46) * 1.4);
-          const b2 = Math.hypot((uS - 0.26) * 1.3, (v - 0.58) * 1.6);
-          const b3 = Math.hypot((uS - 0.74) * 1.3, (v - 0.58) * 1.6);
-          const dBush = Math.min(b1, b2, b3);
-          const ruff = Math.sin(uS * 20 + v * 15 + variant) * 0.05;
-          if (dBush < 0.44 + ruff && v > 0.14) {
-            hit = true;
-            const isBerry = ((Math.floor(uS * 14) * 11 + Math.floor(v * 14) * 7 + variant) % 11) === 0;
-            if (isBerry) {
-              bold = 1;
-              ch = 42;
-              fr = variant % 2 === 0 ? 255 : 254;
-              fg = variant % 2 === 0 ? 122 : 216;
-              fb = variant % 2 === 0 ? 148 : 88;
-              br = 22; bg = 82; bb = 38;
-            } else {
-              const shade = Math.max(0.46, 1.12 - v * 0.68);
-              const l = (Math.floor(uS * 18) + Math.floor(v * 16)) % 3;
-              ch = l === 0 ? 38 : l === 1 ? 64 : 34; // '&' '@' '"'
-              fr = 84 * shade;
-              fg = 214 * shade;
-              fb = 104 * shade;
-              br = 18 * shade;
-              bg = 78 * shade;
-              bb = 38 * shade;
+          // Lush medium-thin woodland blade bunches (22 curved stems, sturdy 2-col lower base tapering to crisp 1-col tip)
+          const openAmt = bushState?.openAmount ?? 0;
+          const crushAmt = bushState?.crushed ?? 0;
+          const baseRgb = fujiTreeStyle?.bushBaseRgb ?? [28, 128, 56];
+          const tipRgb = fujiTreeStyle?.bushTipRgb ?? [92, 206, 108];
+          const trampledMix = crushAmt * 0.65;
+          const snowAmt = fujiTreeStyle?.snowCapAlpha ?? 0;
+          const bladeCount = 22;
+          const localCol = col - startX;
+
+          // Iterate front layer first so closer sunlit blades naturally overlap deeper shadow blades
+          for (let bIdx = bladeCount - 1; bIdx >= 0; bIdx--) {
+            const isFrontLayer = (bIdx & 1) === 1;
+            const hSeed = ((bIdx * 37 + variant * 19 + 7) >>> 0) % 23;
+            const baseU = 0.04 + (bIdx / (bladeCount - 1)) * 0.92 + ((hSeed % 5) - 2) * 0.008;
+            const side = baseU < 0.5 ? -1 : 1;
+            const distFromCenter = Math.abs(baseU - 0.5);
+            const baseHeight = (isFrontLayer ? 0.92 : 0.72) * (0.76 + (hSeed / 23) * 0.30);
+            const stalkH = Math.max(0.14, baseHeight * (1 - crushAmt * 0.72));
+            const topV = 1.0 - stalkH;
+            if (v < topV) continue;
+
+            const hFrac = (1.0 - v) / Math.max(0.06, stalkH); // 0 root -> 1 tapered tip
+            // Graceful natural outward arch + dynamic parting corridor + trampled collapse
+            const naturalCurve = side * (0.04 + distFromCenter * 0.16) * hFrac * hFrac;
+            const partPush = side * openAmt * (0.16 + (0.5 - distFromCenter) * 0.42) * hFrac * hFrac;
+            const crushLean = side * crushAmt * (0.28 + (hSeed % 3) * 0.08) * hFrac;
+            const breeze = sway * (isFrontLayer ? 0.65 : 0.42) * hFrac;
+            const bladeU = baseU + naturalCurve + partPush + crushLean + breeze;
+            const targetCol = Math.round(bladeU * sprW);
+
+            // Medium-thin taper: lower 62% forms a rich 2-column blade, upper 38% tapers to a feathered 1-column tip
+            const isLowerStem = hFrac < 0.62 && crushAmt < 0.55;
+            const hitBlade = isLowerStem
+              ? Math.abs(u - bladeU) <= 0.022 || localCol === targetCol
+              : localCol === targetCol;
+
+            if (hitBlade) {
+              hit = true;
+              const isInnerCore = isLowerStem && localCol === targetCol;
+              // Solid shaded emerald core on lower blades gives real tactile volume while tips stay airy over the scene
+              keepBg = !isInnerCore;
+              const rgbBaseR = baseRgb[0] * (1 - trampledMix) + 86 * trampledMix;
+              const rgbBaseG = baseRgb[1] * (1 - trampledMix) + 74 * trampledMix;
+              const rgbBaseB = baseRgb[2] * (1 - trampledMix) + 42 * trampledMix;
+              const rgbTipR = tipRgb[0] * (1 - trampledMix) + 128 * trampledMix;
+              const rgbTipG = tipRgb[1] * (1 - trampledMix) + 106 * trampledMix;
+              const rgbTipB = tipRgb[2] * (1 - trampledMix) + 56 * trampledMix;
+              const depthShade = (isFrontLayer ? 1.04 : 0.78) * (0.58 + hFrac * 0.48);
+              const tipDust = snowAmt > 0.25 && crushAmt < 0.5 && hFrac > 0.85 && (hSeed % 3 !== 0);
+
+              if (tipDust) {
+                ch = hSeed % 2 === 0 ? 46 : 39; // '.' ''' frost tip
+                fr = 236; fg = 244; fb = 254;
+                bold = 0;
+              } else if (crushAmt > 0.55) {
+                ch = hFrac > 0.55 ? 95 : side < 0 ? 44 : 47; // '_' ',' '/'
+                fr = rgbTipR * 0.78; fg = rgbTipG * 0.74; fb = rgbTipB * 0.68;
+                bold = 0;
+              } else {
+                const leanMag = naturalCurve + partPush + crushLean;
+                if (hFrac > 0.84) {
+                  ch = side < 0 ? 96 : 39; // '`' ''' feathery tip
+                } else if (Math.abs(leanMag) > 0.10) {
+                  ch = leanMag < 0 ? 92 : 47; // '\' '/'
+                } else if (isInnerCore && hFrac < 0.36) {
+                  ch = 73; // 'I' fuller lower reed core
+                } else if (hFrac < 0.35) {
+                  ch = 124; // '|'
+                } else {
+                  ch = side < 0 ? 40 : 41; // '(' ')' softly bowed blade
+                }
+                fr = (rgbBaseR * (1 - hFrac) + rgbTipR * hFrac) * depthShade;
+                fg = (rgbBaseG * (1 - hFrac) + rgbTipG * hFrac) * depthShade;
+                fb = (rgbBaseB * (1 - hFrac) + rgbTipB * hFrac) * depthShade;
+                br = rgbBaseR * depthShade * 0.38;
+                bg = rgbBaseG * depthShade * 0.42;
+                bb = rgbBaseB * depthShade * 0.36;
+                bold = isFrontLayer && hFrac > 0.55 && openAmt > 0.2 ? 1 : 0;
+              }
+              break;
             }
           }
         } else if (tile === TileType.FujiTree) {
-          // 4-Scale Mount Fuji Ancient Forest Trees (Small / Medium / Big / Huge Cedar!)
+          // 5-Scale Mount Fuji Ancient Cedar Trees including colossal 1,000-year-old Sacred Shinboku Shrines!
           const tier = getFujiTreeSizeTier(variant);
-          const uSway = u + sway * (1 - v) * (tier === 'huge' ? 0.35 : 0.6);
-          const dxTree = Math.abs(uSway - 0.5);
-          const tierCount = tier === 'small' ? 3 : tier === 'medium' ? 4 : 5;
-          const foliageBot = tier === 'small' ? 0.78 : tier === 'huge' ? 0.86 : 0.82;
-          if (v < foliageBot) {
-            const tSpan = foliageBot / tierCount;
-            const tIdx = Math.min(tierCount - 1, Math.floor(v / tSpan));
-            const localV = (v - tIdx * tSpan) / tSpan;
-            const maxW = 0.07 + tIdx * (0.32 / tierCount) + localV * 0.16;
-            const notch = Math.sin(uSway * 22 + tIdx * 3.1 + variant) * 0.03;
-            if (dxTree < maxW + notch) {
-              hit = true;
-              const needleShade = Math.max(0.45, 1.06 - dxTree * 1.1 - localV * 0.22);
-              const litEdge = localV < 0.28 || v < 0.08;
-              ch = uSway < 0.5 ? 47 : 92; // '/' '\'
-              fr = (litEdge ? 76 : 42) * needleShade;
-              fg = (litEdge ? 196 : 148) * needleShade;
-              fb = (litEdge ? 108 : 76) * needleShade;
-              br = 16 * needleShade;
-              bg = 56 * needleShade;
-              bb = 28 * needleShade;
-              bold = litEdge && (tier === 'big' || tier === 'huge') ? 1 : 0;
+          const isSacred = tier === 'sacred';
+          const fStyle = fujiTreeStyle ?? getFujiTreeWeatherStyle('clear', 0, 0, 'spring');
+          const uSway = u + sway * (1 - v) * (isSacred ? 0.14 : tier === 'huge' ? 0.26 : 0.45);
+          const dxSigned = uSway - 0.5;
+          const dxTree = Math.abs(dxSigned);
+          const tierCount = isSacred ? 6 : tier === 'small' ? 3 : tier === 'medium' ? 4 : 5;
+          const foliageBot = isSacred ? 0.72 : tier === 'small' ? 0.80 : tier === 'huge' ? 0.87 : 0.83;
+          const trunkHalf = isSacred ? 0.165 : tier === 'huge' ? 0.105 : tier === 'big' ? 0.085 : 0.062;
+          const snowAmt = fStyle.snowCapAlpha;
+
+          // Subtle fine-grain needle fringe modulation (NO coarse 4x4 checkerboard blocks!)
+          const fineFringe =
+            Math.sin(uSway * 54 + v * 28 + variant * 1.9) * (isSacred ? 0.028 : 0.022) +
+            Math.cos(uSway * 33 - variant * 3.1) * 0.016;
+
+          if (v < foliageBot + 0.04) {
+            for (let tIdx = tierCount - 1; tIdx >= 0; tIdx--) {
+              const tFrac = tIdx / Math.max(1, tierCount - 1);
+              const tTop = tIdx * (foliageBot / tierCount) * (isSacred ? 0.82 : 0.86);
+              const tHeight = (foliageBot / tierCount) * (isSacred ? 1.52 : 1.38);
+              const maxSpan = (isSacred ? 0.20 : 0.16) + tFrac * (isSacred ? 0.30 : 0.30);
+              if (dxTree > maxSpan + Math.max(0, fineFringe)) continue;
+
+              const spanRatio = dxTree / Math.max(0.05, maxSpan); // 0 center spine -> 1 drooping bough tip
+              // Graceful parabolic drooping cedar curve!
+              const upperEdge = tTop + spanRatio * spanRatio * tHeight * 0.62 + fineFringe * 0.35;
+              const lowerEdge =
+                tTop + tHeight * (0.58 + spanRatio * 0.36) + fineFringe * 0.85;
+
+              if (v >= upperEdge && v <= lowerEdge) {
+                const depthInBough = (v - upperEdge) / Math.max(0.04, lowerEdge - upperEdge); // 0 crest -> 1 lower fringe
+                const fringeGap =
+                  (1 - fStyle.foliageDensity) * 0.65 * Math.pow(spanRatio, 1.3) *
+                  (0.5 + 0.5 * Math.sin(uSway * 72 + tIdx * 5.7 + v * 41));
+                if (depthInBough > 0.72 && fringeGap > 0.24) continue;
+
+                hit = true;
+                const sunSide = dxSigned >= 0 ? 1.06 : 0.86;
+                const fineTex = ((Math.round(uSway * 96) * 13 + Math.round(v * 96) * 29 + variant) >>> 0) % 7;
+
+                // Twinkling sacred golden spirit motes drifting through the 1,000-year-old Shinboku crown
+                const spiritWave =
+                  isSacred &&
+                  Math.sin(uSway * 37 + v * 29 + tSec * 2.4 + tIdx * 2.1) > 0.94 &&
+                  Math.cos(uSway * 23 - tSec * 1.7 + v * 41) > 0.62;
+
+                if (spiritWave) {
+                  ch = fineTex % 2 === 0 ? 42 : 46; // '*' '.' sacred golden mote
+                  fr = 255; fg = 228; fb = 128;
+                  br = fStyle.leafBgRgb[0]; bg = fStyle.leafBgRgb[1]; bb = fStyle.leafBgRgb[2];
+                  bold = 1;
+                  emissive = true;
+                  keepBg = true;
+                  break;
+                }
+
+                // Continuous smooth snow pillow hugging the top sloped curve of each drooping cedar bough!
+                const snowThickness = snowAmt > 0.15 ? (0.16 + 0.28 * snowAmt) * (0.85 + 0.25 * Math.sin(uSway * 19 + tIdx * 2.3)) : 0;
+                if (snowAmt > 0.15 && depthInBough < snowThickness) {
+                  const sNorm = depthInBough / Math.max(0.04, snowThickness);
+                  if (sNorm < 0.36) {
+                    keepBg = true;
+                    ch = fineTex % 3 === 0 ? 126 : fineTex % 2 === 0 ? 94 : 46;
+                    fr = Math.min(255, 246 * sunSide);
+                    fg = Math.min(255, 250 * sunSide);
+                    fb = 255;
+                    bold = 1;
+                  } else if (sNorm < 0.78) {
+                    ch = fineTex % 2 === 0 ? 126 : 45;
+                    fr = 228 * sunSide;
+                    fg = 238 * sunSide;
+                    fb = 252;
+                    br = 152 * sunSide;
+                    bg = 176 * sunSide;
+                    bb = 204;
+                    bold = 0;
+                  } else {
+                    ch = 44;
+                    fr = 174 * sunSide;
+                    fg = 198 * sunSide;
+                    fb = 222;
+                    br = fStyle.leafShadowRgb[0] * 1.15;
+                    bg = fStyle.leafShadowRgb[1] * 1.25;
+                    bb = fStyle.leafShadowRgb[2] * 1.35;
+                    bold = 0;
+                  }
+                } else {
+                  const isEdge = depthInBough > 0.84 || spanRatio > 0.88;
+                  if (isEdge) keepBg = true;
+                  const sacredGlow = isSacred ? 1.12 : 1.0;
+                  const shade = Math.max(0.46, (1.04 - spanRatio * 0.24 - depthInBough * 0.34) * sunSide * sacredGlow);
+                  const srcRgb =
+                    depthInBough < 0.26
+                      ? fStyle.leafHighlightRgb
+                      : depthInBough > 0.68
+                        ? fStyle.leafShadowRgb
+                        : fStyle.leafPrimaryRgb;
+                  if (isEdge) {
+                    ch = dxSigned < 0 ? 47 : 92;
+                  } else {
+                    ch = fineTex === 0 ? 42 : fineTex < 3 ? (dxSigned < 0 ? 47 : 92) : 34;
+                  }
+                  fr = srcRgb[0] * shade + (isSacred && depthInBough < 0.22 ? 18 : 0);
+                  fg = srcRgb[1] * shade + (isSacred && depthInBough < 0.22 ? 14 : 0);
+                  fb = srcRgb[2] * shade;
+                  br = fStyle.leafBgRgb[0] * shade;
+                  bg = fStyle.leafBgRgb[1] * shade;
+                  bb = fStyle.leafBgRgb[2] * shade;
+                  bold = !isEdge && depthInBough < 0.24 && (isSacred || tier === 'big' || tier === 'huge') ? 1 : 0;
+                }
+                break;
+              }
             }
           }
-          if (!hit && v >= 0.68) {
-            const trunkHalf = tier === 'huge' ? 0.115 : tier === 'big' ? 0.095 : 0.068;
-            const td = (u - 0.5) / (trunkHalf + Math.max(0, v - 0.88) * 0.2);
+
+          // Smooth tapering ancient cedar trunk (colossal gnarled buttressed trunk + sacred shimenawa rope & shide zigzags!)
+          const trunkTopV = isSacred ? 0.56 : fStyle.foliageDensity < 0.68 ? 0.34 : 0.68;
+          if (!hit && v >= trunkTopV) {
+            const rootFlare = isSacred
+              ? 1.0 + Math.max(0, v - 0.80) * 3.6 + Math.sin(u * 26 + v * 12) * 0.05
+              : 1.0 + Math.max(0, v - 0.88) * 1.6;
+            const taper = v < 0.68 ? 0.54 + ((v - 0.34) / 0.34) * 0.46 : rootFlare;
+            const td = (u - 0.5) / (trunkHalf * taper);
             if (Math.abs(td) <= 1.0) {
               hit = true;
-              const cyl = 0.55 + Math.cos((td + 0.25) * 1.3) * 0.45;
-              ch = Math.abs(td) > 0.6 ? 124 : 35;
-              fr = 112 * cyl; fg = 74 * cyl; fb = 52 * cyl;
-              br = 42 * cyl; bg = 26 * cyl; bb = 18 * cyl;
+              const cyl = 0.58 + Math.cos((td + 0.25) * 1.3) * 0.42;
+
+              if (isSacred && v >= 0.72 && v <= 0.768) {
+                // Braided golden sacred shimenawa rope wrapped majestically around the colossal trunk!
+                const ropeWave = Math.sin(td * 9.5 + v * 160);
+                ch = ropeWave > 0.25 ? 61 : ropeWave < -0.25 ? 126 : 35; // '=' '~' '#'
+                fr = 246 * cyl + 14;
+                fg = 204 * cyl + 10;
+                fb = 96 * cyl;
+                br = 122 * cyl;
+                bg = 86 * cyl;
+                bb = 26 * cyl;
+                bold = 1;
+                emissive = true;
+              } else if (
+                isSacred &&
+                v > 0.768 &&
+                v <= 0.845 &&
+                (Math.abs(td - -0.62) < 0.095 ||
+                  Math.abs(td - -0.22) < 0.095 ||
+                  Math.abs(td - 0.22) < 0.095 ||
+                  Math.abs(td - 0.62) < 0.095)
+              ) {
+                // Crisp hanging white shide paper zigzags swaying beneath the shimenawa rope!
+                const zigRow = Math.floor((v - 0.768) * 75);
+                ch = zigRow % 2 === 0 ? 92 : 47; // '\' '/'
+                fr = 250; fg = 248; fb = 240;
+                br = 192; bg = 188; bb = 176;
+                bold = 1;
+                emissive = true;
+              } else {
+                const barkRib = isSacred && Math.abs(Math.sin(td * 11 + v * 8)) > 0.82;
+                ch = barkRib ? 124 : Math.abs(td) > 0.62 ? 124 : isSacred && v > 0.89 ? 34 : 35;
+                // Aged deep reddish-brown mossy cedar bark on 1,000-year-old Shinboku
+                const mossLift = isSacred && v > 0.90 ? 1 : 0;
+                fr = (mossLift ? 78 : fStyle.barkRgb[0] * (isSacred ? 1.18 : 1.08)) * cyl;
+                fg = (mossLift ? 116 : fStyle.barkRgb[1] * (isSacred ? 1.02 : 1.08)) * cyl;
+                fb = (mossLift ? 62 : fStyle.barkRgb[2] * (isSacred ? 0.92 : 1.08)) * cyl;
+                br = fStyle.barkRgb[0] * 0.36 * cyl;
+                bg = fStyle.barkRgb[1] * 0.36 * cyl;
+                bb = fStyle.barkRgb[2] * 0.36 * cyl;
+              }
             }
           }
         } else if (tile === TileType.SecretCave) {
@@ -4534,9 +4756,22 @@ export class WolfensteinAsciiRenderer {
         const outFr = emissive ? fr * fog + fogR * (1 - fog) : fr * lr * fog + fogR * (1 - fog);
         const outFg = emissive ? fg * fog + fogG * (1 - fog) : fg * lg * fog + fogG * (1 - fog);
         const outFb = emissive ? fb * fog + fogB * (1 - fog) : fb * lb * fog + fogB * (1 - fog);
-        const outBr = emissive ? br * fog + fogR * 0.7 * (1 - fog) : br * lr * fog + fogR * 0.7 * (1 - fog);
-        const outBg = emissive ? bg * fog + fogG * 0.7 * (1 - fog) : bg * lg * fog + fogG * 0.7 * (1 - fog);
-        const outBb = emissive ? bb * fog + fogB * 0.7 * (1 - fog) : bb * lb * fog + fogB * 0.7 * (1 - fog);
+        const cellIdx = row * cols + col;
+        const outBr = keepBg
+          ? terminal.back.bgR[cellIdx]
+          : emissive
+            ? br * fog + fogR * 0.7 * (1 - fog)
+            : br * lr * fog + fogR * 0.7 * (1 - fog);
+        const outBg = keepBg
+          ? terminal.back.bgG[cellIdx]
+          : emissive
+            ? bg * fog + fogG * 0.7 * (1 - fog)
+            : bg * lg * fog + fogG * 0.7 * (1 - fog);
+        const outBb = keepBg
+          ? terminal.back.bgB[cellIdx]
+          : emissive
+            ? bb * fog + fogB * 0.7 * (1 - fog)
+            : bb * lb * fog + fogB * 0.7 * (1 - fog);
 
         terminal.setCell(col, row, ch, outFr, outFg, outFb, outBr, outBg, outBb, bold);
       }

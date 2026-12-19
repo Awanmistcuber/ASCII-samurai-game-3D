@@ -106,7 +106,8 @@ export function sampleMinimapSnapshot(
   relicAltars: readonly RelicAltarPoint[] = [],
   monuments: readonly MonumentPoint[] = [],
   secretCave: { x: number; y: number } | null = null,
-  guidingBird: { x: number; y: number } | null = null
+  guidingBird: { x: number; y: number } | null = null,
+  sacredTrees: readonly { x: number; y: number }[] = []
 ): MinimapSnapshot {
   const centerTileX = Math.floor(playerX);
   const centerTileY = Math.floor(playerY);
@@ -197,6 +198,15 @@ export function sampleMinimapSnapshot(
     const dy = guidingBird.y - playerY;
     if (Math.abs(dx) <= MINIMAP_RADIUS + 0.5 && Math.abs(dy) <= MINIMAP_RADIUS + 0.5) {
       blips.push({ dx, dy, kind: 'bird-guide' });
+    }
+  }
+
+  for (let i = 0; i < sacredTrees.length; i++) {
+    const st = sacredTrees[i];
+    const dx = st.x + 0.5 - playerX;
+    const dy = st.y + 0.5 - playerY;
+    if (Math.abs(dx) <= MINIMAP_RADIUS + 0.5 && Math.abs(dy) <= MINIMAP_RADIUS + 0.5) {
+      blips.push({ dx, dy, kind: 'monument' });
     }
   }
 

@@ -17,10 +17,13 @@ import {
   isPointInsideMonumentInterior,
 } from './monuments';
 import {
+  BushDisturbance,
   FUJI_TIMBERLINE_Z,
   FUJI_TREE_SPECS,
+  bushTileKey,
   getFujiAltitudeAtmosphere,
   getFujiTreeSizeTier,
+  getFujiTreeWeatherStyle,
 } from './fujiWorld';
 import { REALMS, RealmVisualTheme, SWORDS, SwordId } from './realms';
 import {
@@ -94,6 +97,7 @@ export interface IsometricViewParams {
   portalsOpen?: boolean;
   valleyDeath?: ValleyDeathAnimState | null;
   summitViewpoint?: boolean;
+  bushDisturbances?: ReadonlyMap<number, BushDisturbance>;
   viewTransitionFlash: number;
 }
 
@@ -506,8 +510,8 @@ export class IsometricHybridRenderer {
     const baseTileX = Math.floor(view.camX);
     const baseTileY = Math.floor(view.camY);
 
-    // Cover full viewport diamond with safe overdraw margin for tall walls & snow mountains
-    const radius = 19;
+    // Cover full viewport diamond with safe overdraw margin for tall walls, snow mountains & sloped Fuji flanks
+    const radius = isFujiTheme ? 23 : 19;
     const minX = baseTileX - radius;
     const maxX = baseTileX + radius;
     const minY = baseTileY - radius;
@@ -556,11 +560,12 @@ export class IsometricHybridRenderer {
           centerX,
           centerY
         );
+        const yCullPad = hScale * (isFujiTheme ? 28.0 : 5.5);
         if (
-          centerProj.x < -tileW * 2 ||
-          centerProj.x > cols + tileW * 2 ||
-          centerProj.y < -hScale * 5.5 ||
-          centerProj.y > rows + hScale * 5.5
+          centerProj.x < -tileW * 2.5 ||
+          centerProj.x > cols + tileW * 2.5 ||
+          centerProj.y < -yCullPad ||
+          centerProj.y > rows + yCullPad
         ) {
           continue;
         }
@@ -568,14 +573,30 @@ export class IsometricHybridRenderer {
         // Compute directional cast shadow from taller neighboring blocks to the NW (-x, -y)
         let shadowFactor = 1.0;
         if (!elev.isWall) {
-          const nw1 = getTileElevationInfo(getTile(tx - 1, ty), tx - 1, ty, getTile, getBaseElev).topZ;
-          const nw2 = getTileElevationInfo(getTile(tx, ty - 1), tx, ty - 1, getTile, getBaseElev).topZ;
-          const nw3 = getTileElevationInfo(getTile(tx - 1, ty - 1), tx - 1, ty - 1, getTile, getBaseElev).topZ;
-          const maxNeighbor = Math.max(nw1, nw2, nw3);
-          if (maxNeighbor > elev.groundZ + 0.85) {
-            shadowFactor = 0.44;
-          } else if (maxNeighbor > elev.groundZ + 0.25) {
-            shadowFactor = 0.72;
+          if (isFujiTheme) {
+            const g1 = world.getTerrainElevation(tx - 1, ty);
+            const g2 = world.getTerrainElevation(tx, ty - 1);
+            const g3 = world.getTerrainElevation(tx - 1, ty - 1);
+            const maxSlopeG = Math.max(g1, g2, g3);
+            const underTree =
+              getTile(tx - 1, ty) === TileType.FujiTree ||
+              getTile(tx, ty - 1) === TileType.FujiTree ||
+              getTile(tx - 1, ty - 1) === TileType.FujiTree;
+            if (maxSlopeG > elev.groundZ + 1.15) {
+              shadowFactor = 0.72;
+            } else if (underTree) {
+              shadowFactor = 0.82;
+            }
+          } else {
+            const nw1 = getTileElevationInfo(getTile(tx - 1, ty), tx - 1, ty, getTile, getBaseElev).topZ;
+            const nw2 = getTileElevationInfo(getTile(tx, ty - 1), tx, ty - 1, getTile, getBaseElev).topZ;
+            const nw3 = getTileElevationInfo(getTile(tx - 1, ty - 1), tx - 1, ty - 1, getTile, getBaseElev).topZ;
+            const maxNeighbor = Math.max(nw1, nw2, nw3);
+            if (maxNeighbor > elev.groundZ + 0.85) {
+              shadowFactor = 0.44;
+            } else if (maxNeighbor > elev.groundZ + 0.25) {
+              shadowFactor = 0.72;
+            }
           }
         }
 
@@ -848,26 +869,23 @@ export class IsometricHybridRenderer {
             canyonBaseZ = adjDeep ? elev.groundZ - 6.8 : elev.groundZ - 1.45;
           }
         }
-        let fujiBaseZ = elev.groundZ - 1.2;
+        let fujiBaseZ = elev.groundZ - 1.4;
         if (isFujiTheme) {
-          if (
-            tile === TileType.FujiTree ||
-            tile === TileType.ForestBush ||
-            tile === TileType.RockWall
-          ) {
-            fujiBaseZ = elev.groundZ - 0.55;
-          } else {
-            const minNeighborZ = Math.min(
-              world.getTerrainElevation(tx + 1, ty),
-              world.getTerrainElevation(tx, ty + 1),
-              world.getTerrainElevation(tx - 1, ty),
-              world.getTerrainElevation(tx, ty - 1)
-            );
-            fujiBaseZ = Math.max(
-              elev.groundZ - 2.6,
-              Math.min(elev.groundZ - 0.35, minNeighborZ - 0.2)
-            );
-          }
+          const minNeighborZ = Math.min(
+            world.getTerrainElevation(tx + 1, ty),
+            world.getTerrainElevation(tx, ty + 1),
+            world.getTerrainElevation(tx - 1, ty),
+            world.getTerrainElevation(tx, ty - 1),
+            world.getTerrainElevation(tx + 1, ty + 1),
+            world.getTerrainElevation(tx + 1, ty - 1),
+            world.getTerrainElevation(tx - 1, ty + 1),
+            world.getTerrainElevation(tx - 1, ty - 1)
+          );
+          // Deep continuous skirt across all Fuji slope tiles (including bushes & trees) so zero void gaps ever open!
+          fujiBaseZ = Math.max(
+            elev.groundZ - 8.0,
+            Math.min(elev.groundZ - 0.55, minNeighborZ - 0.75)
+          );
         }
         const baseZ =
           theme === 'alpine'
@@ -891,17 +909,17 @@ export class IsometricHybridRenderer {
             : wfSite.crestZ
           : isCaveCliff
             ? elev.groundZ + 3.8
-            : tile === TileType.TallPine ||
-                tile === TileType.RedHoodoo ||
-                tile === TileType.SaguaroCactus ||
-                tile === TileType.DesertFlora ||
-                tile === TileType.WildflowerMeadow ||
-                tile === TileType.EmeraldCanopyTree ||
-                tile === TileType.ForestBush ||
-                tile === TileType.FujiTree ||
-                tile === TileType.SecretCave
-              ? elev.groundZ + 0.14
-              : elev.topZ;
+            : tile === TileType.ForestBush || tile === TileType.FujiTree
+              ? elev.groundZ + (isFujiTheme ? 0.04 : 0.14)
+              : tile === TileType.TallPine ||
+                  tile === TileType.RedHoodoo ||
+                  tile === TileType.SaguaroCactus ||
+                  tile === TileType.DesertFlora ||
+                  tile === TileType.WildflowerMeadow ||
+                  tile === TileType.EmeraldCanopyTree ||
+                  tile === TileType.SecretCave
+                ? elev.groundZ + 0.14
+                : elev.topZ;
         const topZ =
           canyonRainWaterZ !== null && tile !== TileType.Water
             ? Math.max(baseTopZ, canyonRainWaterZ)
@@ -950,7 +968,8 @@ export class IsometricHybridRenderer {
             tile === TileType.Waterfall ||
             tile === TileType.GiantWaterfall ||
             (theme === 'alpine' && elev.groundZ > 0.08) ||
-            (isValleyTheme && elev.groundZ > -1.0));
+            (isValleyTheme && elev.groundZ > -1.0) ||
+            isFujiTheme);
         if (shouldExtrude) {
           const minC = Math.max(0, Math.floor(topPt.x - tileW));
           const maxC = Math.min(cols - 1, Math.ceil(topPt.x + tileW));
@@ -1100,7 +1119,7 @@ export class IsometricHybridRenderer {
 
           for (let col = minC; col <= maxC; col++) {
             const relX = (col - topPt.x) / tileW;
-            if (Math.abs(relX) + absY > 1.04) continue;
+            if (Math.abs(relX) + absY > (isFujiTheme ? 1.1 : 1.04)) continue;
 
             // Micro surface detail: stair treads, stone flagstones, water wave glints, bamboo canopy
             let micro = 1.0;
@@ -3025,6 +3044,12 @@ export class IsometricHybridRenderer {
       const cy0 = Math.floor(view.camY);
       const fujiAtmo25 = getFujiAltitudeAtmosphere(view.playerZ);
       const inHighSnowOrFog = fujiAtmo25.zone === 'whiteout';
+      const fujiWeatherStyle25 = getFujiTreeWeatherStyle(
+        view.weather,
+        view.weatherIntensity,
+        view.snowBuildup ?? 0,
+        view.season ?? 'spring'
+      );
 
       for (let ty = cy0 - scanR; ty <= cy0 + scanR; ty++) {
         for (let tx = cx0 - scanR; tx <= cx0 + scanR; tx++) {
@@ -3037,11 +3062,12 @@ export class IsometricHybridRenderer {
             const pyW = ty + 0.5;
             const { variant } = world.getBiomeAndVariant(tx, ty);
             const tier = getFujiTreeSizeTier(variant);
+            const isSacred = tier === 'sacred';
             const spec = FUJI_TREE_SPECS[tier];
             const scaleMul =
-              tier === 'small' ? 0.56 : tier === 'medium' ? 0.92 : tier === 'big' ? 1.38 : 1.94;
-            const sway = Math.sin(view.elapsedSec * 1.45 + tx * 0.5 + ty * 0.7) * (1.8 * scaleMul);
-            const frostTop = gZ >= FUJI_TIMBERLINE_Z - 8;
+              isSacred ? 3.0 : tier === 'small' ? 0.56 : tier === 'medium' ? 0.92 : tier === 'big' ? 1.38 : 1.94;
+            const sway = Math.sin(view.elapsedSec * 1.45 + tx * 0.5 + ty * 0.7) * (isSacred ? 1.2 : 1.8 * scaleMul);
+            const snowCapAlpha = Math.max(gZ >= FUJI_TIMBERLINE_Z - 8 ? 0.9 : 0, fujiWeatherStyle25.snowCapAlpha);
 
             items.push({
               depth: pxW + pyW + 0.08,
@@ -3052,48 +3078,170 @@ export class IsometricHybridRenderer {
               draw: () => {
                 const basePt = proj(pxW, pyW, gZ);
                 const s = (tileWPx / 42) * scaleMul;
-                const trunkH = 22 * s;
-                const tiersCount = tier === 'small' ? 3 : tier === 'medium' ? 4 : 5;
+                const trunkH = ((isSacred ? 30 : 22) + (fujiWeatherStyle25.branchVisibility > 0.35 ? 26 : 0)) * s;
+                const tiersCount = isSacred ? 6 : tier === 'small' ? 3 : tier === 'medium' ? 4 : 5;
                 ctx.save();
+                // Sacred golden shrine glow aura beneath and around 1,000-year-old Shinboku cedar
+                if (isSacred) {
+                  const aura = ctx.createRadialGradient(
+                    basePt.x,
+                    basePt.y - 36 * s,
+                    6 * s,
+                    basePt.x,
+                    basePt.y - 36 * s,
+                    64 * s
+                  );
+                  aura.addColorStop(0, 'rgba(255, 224, 130, 0.28)');
+                  aura.addColorStop(0.55, 'rgba(250, 204, 92, 0.10)');
+                  aura.addColorStop(1, 'rgba(250, 204, 92, 0)');
+                  ctx.fillStyle = aura;
+                  ctx.beginPath();
+                  ctx.arc(basePt.x, basePt.y - 36 * s, 64 * s, 0, Math.PI * 2);
+                  ctx.fill();
+                }
                 // Forest shadow
-                ctx.fillStyle = 'rgba(6, 20, 12, 0.36)';
+                ctx.fillStyle = isSacred ? 'rgba(6, 18, 10, 0.44)' : 'rgba(6, 20, 12, 0.34)';
                 ctx.beginPath();
-                ctx.ellipse(basePt.x + 3 * s, basePt.y + 2 * s, 15 * s, 6.5 * s, 0, 0, Math.PI * 2);
+                ctx.ellipse(basePt.x + 3 * s, basePt.y + 2 * s, (isSacred ? 18 : 10 + 5 * fujiWeatherStyle25.foliageDensity) * s, (isSacred ? 8.8 : 6.2) * s, 0, 0, Math.PI * 2);
                 ctx.fill();
-                // Cedar trunk (buttressed thicker on huge ancient trees)
-                const tw = tier === 'huge' ? 4.4 * s : 3.0 * s;
-                ctx.fillStyle = tier === 'huge' ? '#3e2719' : '#4e3322';
-                ctx.fillRect(basePt.x - tw, basePt.y - trunkH, tw * 2, trunkH + 2 * s);
+                // Weather-tinted cedar trunk (massive flared buttressed roots on 1,000-year-old sacred tree)
+                const tw = isSacred ? 7.2 * s : tier === 'huge' ? 4.4 * s : 3.0 * s;
+                ctx.fillStyle = fujiWeatherStyle25.barkHex;
+                if (isSacred) {
+                  ctx.beginPath();
+                  ctx.moveTo(basePt.x - tw * 1.48, basePt.y + 3 * s);
+                  ctx.quadraticCurveTo(basePt.x - tw * 1.05, basePt.y - trunkH * 0.4, basePt.x - tw * 0.85, basePt.y - trunkH);
+                  ctx.lineTo(basePt.x + tw * 0.85, basePt.y - trunkH);
+                  ctx.quadraticCurveTo(basePt.x + tw * 1.05, basePt.y - trunkH * 0.4, basePt.x + tw * 1.48, basePt.y + 3 * s);
+                  ctx.closePath();
+                  ctx.fill();
+                  // Bark ridge texture lines
+                  ctx.strokeStyle = 'rgba(42, 24, 14, 0.45)';
+                  ctx.lineWidth = Math.max(1.2, 1.3 * s);
+                  for (let bi = -2; bi <= 2; bi++) {
+                    ctx.beginPath();
+                    ctx.moveTo(basePt.x + bi * tw * 0.42, basePt.y + 2 * s);
+                    ctx.lineTo(basePt.x + bi * tw * 0.28, basePt.y - trunkH * 0.92);
+                    ctx.stroke();
+                  }
+                  // Sacred golden braided shimenawa rope + white shide paper zigzags
+                  const ropeY = basePt.y - trunkH * 0.48;
+                  ctx.strokeStyle = '#facc15';
+                  ctx.lineWidth = Math.max(2.5, 2.8 * s);
+                  ctx.beginPath();
+                  ctx.moveTo(basePt.x - tw * 1.12, ropeY);
+                  ctx.quadraticCurveTo(basePt.x, ropeY + 3.2 * s, basePt.x + tw * 1.12, ropeY);
+                  ctx.stroke();
+                  ctx.fillStyle = '#fafaf5';
+                  for (let zi = -1.5; zi <= 1.5; zi += 1) {
+                    const zx = basePt.x + zi * tw * 0.56;
+                    ctx.beginPath();
+                    ctx.moveTo(zx - 1.4 * s, ropeY + 1.8 * s);
+                    ctx.lineTo(zx + 1.6 * s, ropeY + 5.2 * s);
+                    ctx.lineTo(zx - 0.8 * s, ropeY + 8.0 * s);
+                    ctx.lineTo(zx + 1.8 * s, ropeY + 11.4 * s);
+                    ctx.lineTo(zx - 0.2 * s, ropeY + 11.4 * s);
+                    ctx.lineTo(zx - 2.2 * s, ropeY + 8.0 * s);
+                    ctx.lineTo(zx + 0.2 * s, ropeY + 5.2 * s);
+                    ctx.lineTo(zx - 2.4 * s, ropeY + 1.8 * s);
+                    ctx.closePath();
+                    ctx.fill();
+                  }
+                } else {
+                  ctx.fillRect(basePt.x - tw, basePt.y - trunkH, tw * 2, trunkH + 2 * s);
+                }
+                // Upper spine trunk & side skeleton limbs visibly revealed when rain/fog/snow thins the leaves!
+                if (fujiWeatherStyle25.branchVisibility > 0.14) {
+                  const fullSpineH = (20 + tiersCount * 18 + 8) * s;
+                  ctx.strokeStyle = fujiWeatherStyle25.barkHex;
+                  ctx.lineWidth = Math.max(1.4, tw * 0.85);
+                  ctx.beginPath();
+                  ctx.moveTo(basePt.x, basePt.y - 12 * s);
+                  ctx.lineTo(basePt.x + sway * 0.55, basePt.y - fullSpineH);
+                  ctx.stroke();
+                  ctx.lineWidth = Math.max(1.0, 1.8 * s);
+                  for (let ti = 0; ti < tiersCount; ti++) {
+                    const frac = ti / Math.max(1, tiersCount - 1);
+                    const yOff = (18 + ti * 18) * s;
+                    const limbW = (20 - frac * 11) * s;
+                    ctx.beginPath();
+                    ctx.moveTo(basePt.x + sway * frac * 0.4, basePt.y - yOff - 8 * s);
+                    ctx.lineTo(basePt.x - limbW, basePt.y - yOff + 2 * s);
+                    ctx.moveTo(basePt.x + sway * frac * 0.4, basePt.y - yOff - 8 * s);
+                    ctx.lineTo(basePt.x + limbW, basePt.y - yOff + 2 * s);
+                    ctx.stroke();
+                  }
+                }
+                // Draw each tier's individual leaf cluster fronds scaled by foliageDensity!
                 for (let ti = 0; ti < tiersCount; ti++) {
                   const frac = ti / Math.max(1, tiersCount - 1);
-                  const yOff = (16 + ti * 18) * s;
-                  const boughW = (24 - frac * 13) * s;
+                  const yOff = ((isSacred ? 22 : 16) + ti * (isSacred ? 15 : 18)) * s;
+                  const boughW = ((isSacred ? 28 : 24) - frac * 13) * s;
                   const boughH = (26 - frac * 4) * s;
                   const tipX = basePt.x + sway * (0.25 + frac * 0.75);
                   const tipY = basePt.y - yOff - boughH;
-                  // Deep cedar evergreen bough
-                  ctx.fillStyle = tier === 'huge' ? '#144526' : tier === 'big' ? '#16532d' : '#15803d';
-                  ctx.beginPath();
-                  ctx.moveTo(tipX, tipY);
-                  ctx.lineTo(basePt.x - boughW, basePt.y - yOff + 3 * s);
-                  ctx.lineTo(basePt.x + boughW, basePt.y - yOff + 3 * s);
-                  ctx.closePath();
-                  ctx.fill();
-                  // Sunlit jade rim or snow frosting near timberline
-                  ctx.fillStyle = frostTop ? '#e2f1ff' : '#22c55e';
-                  ctx.beginPath();
-                  ctx.moveTo(tipX, tipY);
-                  ctx.lineTo(basePt.x - boughW * 0.56, basePt.y - yOff - boughH * 0.34);
-                  ctx.lineTo(basePt.x + boughW * 0.56, basePt.y - yOff - boughH * 0.34);
-                  ctx.closePath();
-                  ctx.fill();
+                  const maxFronds = isSacred ? 9 : tier === 'huge' ? 7 : 5;
+                  const activeFronds = Math.max(
+                    1,
+                    Math.round(maxFronds * fujiWeatherStyle25.foliageDensity)
+                  );
+                  for (let fi = 0; fi < activeFronds; fi++) {
+                    const uF = activeFronds === 1 ? 0.5 : fi / (activeFronds - 1);
+                    const offsetW = (uF - 0.5) * boughW * 1.45;
+                    const frondW = (boughW * 0.46) * (0.68 + 0.34 * fujiWeatherStyle25.foliageDensity);
+                    const frondH = boughH * (0.62 + 0.38 * fujiWeatherStyle25.foliageDensity);
+                    ctx.fillStyle = fi % 2 === 0 ? fujiWeatherStyle25.leafPrimaryHex : fujiWeatherStyle25.leafShadowHex;
+                    ctx.beginPath();
+                    ctx.moveTo(tipX + offsetW * 0.32, tipY + (1 - Math.abs(uF - 0.5) * 2) * 2 * s);
+                    ctx.lineTo(basePt.x + offsetW - frondW * 0.55, basePt.y - yOff + 2 * s);
+                    ctx.lineTo(basePt.x + offsetW + frondW * 0.55, basePt.y - yOff - 1 * s + frondH * 0.12);
+                    ctx.closePath();
+                    ctx.fill();
+                  }
+                  if (fujiWeatherStyle25.foliageDensity > 0.36) {
+                    ctx.fillStyle = fujiWeatherStyle25.leafHighlightHex;
+                    ctx.globalAlpha = 0.55 + 0.45 * fujiWeatherStyle25.foliageDensity;
+                    ctx.beginPath();
+                    ctx.moveTo(tipX, tipY);
+                    ctx.lineTo(basePt.x - boughW * 0.48 * fujiWeatherStyle25.foliageDensity, basePt.y - yOff - boughH * 0.36);
+                    ctx.lineTo(basePt.x + boughW * 0.48 * fujiWeatherStyle25.foliageDensity, basePt.y - yOff - boughH * 0.36);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.globalAlpha = 1;
+                  }
+                  if (snowCapAlpha > 0.12) {
+                    ctx.save();
+                    ctx.globalAlpha = snowCapAlpha;
+                    ctx.fillStyle = '#e8f4ff';
+                    ctx.beginPath();
+                    ctx.moveTo(tipX, tipY - 0.8 * s);
+                    ctx.lineTo(basePt.x - boughW * 0.58, basePt.y - yOff - boughH * 0.42);
+                    ctx.lineTo(basePt.x + boughW * 0.58, basePt.y - yOff - boughH * 0.42);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.restore();
+                  }
+                }
+                // Floating golden spirit motes around sacred tree crown
+                if (isSacred) {
+                  ctx.fillStyle = '#fef08a';
+                  for (let mi = 0; mi < 8; mi++) {
+                    const ang = view.elapsedSec * 0.55 + mi * 0.785;
+                    const mx = basePt.x + Math.cos(ang) * (18 + (mi % 3) * 7) * s;
+                    const my = basePt.y - (26 + ((mi * 13 + view.elapsedSec * 6) % 72)) * s;
+                    ctx.globalAlpha = 0.45 + 0.45 * Math.sin(view.elapsedSec * 2.8 + mi * 1.9);
+                    ctx.beginPath();
+                    ctx.arc(mx, my, 1.55 * s, 0, Math.PI * 2);
+                    ctx.fill();
+                  }
+                  ctx.globalAlpha = 1;
                 }
                 ctx.restore();
-                const treeH = (20 + tiersCount * 18 + 24) * s;
+                const treeH = (20 + tiersCount * 18 + 28) * s;
                 return {
-                  minPxX: basePt.x - 28 * s,
-                  minPxY: basePt.y - treeH - 6 * s,
-                  maxPxX: basePt.x + 28 * s,
+                  minPxX: basePt.x - (isSacred ? 42 : 28) * s,
+                  minPxY: basePt.y - treeH - 8 * s,
+                  maxPxX: basePt.x + (isSacred ? 42 : 28) * s,
                   maxPxY: basePt.y + 10 * s,
                 };
               },
@@ -3102,10 +3250,13 @@ export class IsometricHybridRenderer {
             const gZ = world.getTerrainElevation(tx, ty);
             const pxW = tx + 0.5;
             const pyW = ty + 0.5;
-            const distPlayer = Math.hypot(view.playerX - pxW, view.playerY - pyW);
             const { variant } = world.getBiomeAndVariant(tx, ty);
-            const rustle = distPlayer < 1.15 ? Math.sin(view.elapsedSec * 11 + tx) * 2.8 : Math.sin(view.elapsedSec * 2 + tx) * 1.1;
-            const bKind = variant % 3;
+            const bushState = view.bushDisturbances?.get(bushTileKey(tx, ty));
+            const openAmt = bushState?.openAmount ?? 0;
+            const crushAmt = bushState?.crushed ?? 0;
+            const windSway = Math.sin(view.elapsedSec * 2.1 + tx * 0.8 + ty * 0.6) * 1.6;
+            const bladeCount = 30;
+            const frostTips = fujiWeatherStyle25.snowCapAlpha > 0.25 && crushAmt < 0.52;
 
             items.push({
               depth: pxW + pyW + 0.04,
@@ -3116,42 +3267,75 @@ export class IsometricHybridRenderer {
                 const pt = proj(pxW, pyW, gZ);
                 const s = tileWPx / 42;
                 ctx.save();
-                if (distPlayer < 1.0) {
-                  // Gently part & turn translucent as the samurai walks right through the bush!
-                  ctx.globalAlpha = 0.58;
-                }
-                ctx.fillStyle = 'rgba(8, 28, 14, 0.36)';
+                // Fuller woodland base shadow under lush medium-thin tuft
+                ctx.fillStyle = 'rgba(6, 22, 12, 0.32)';
                 ctx.beginPath();
-                ctx.ellipse(pt.x, pt.y + 2 * s, 12 * s, 5 * s, 0, 0, Math.PI * 2);
+                ctx.ellipse(pt.x, pt.y + 1.5 * s, (21 + openAmt * 7) * s, 6.0 * s, 0, 0, Math.PI * 2);
                 ctx.fill();
-                const leafBase = bKind === 0 ? '#15803d' : bKind === 1 ? '#166534' : '#0f766e';
-                const leafTop = bKind === 0 ? '#4ade80' : bKind === 1 ? '#22c55e' : '#34d399';
-                // Clustered leafy domes
-                ctx.fillStyle = leafBase;
-                ctx.beginPath();
-                ctx.arc(pt.x - 5.5 * s + rustle * 0.5, pt.y - 4 * s, 6.2 * s, 0, Math.PI * 2);
-                ctx.arc(pt.x + 5.5 * s + rustle * 0.5, pt.y - 4 * s, 6.2 * s, 0, Math.PI * 2);
-                ctx.arc(pt.x + rustle, pt.y - 8 * s, 7.0 * s, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.fillStyle = leafTop;
-                ctx.beginPath();
-                ctx.arc(pt.x - 2 * s + rustle, pt.y - 9.5 * s, 4.4 * s, 0, Math.PI * 2);
-                ctx.arc(pt.x + 4 * s + rustle * 0.7, pt.y - 6.5 * s, 3.6 * s, 0, Math.PI * 2);
-                ctx.fill();
-                // Forest blossoms / crimson berries tucked in bushes
-                if (bKind !== 2) {
-                  ctx.fillStyle = bKind === 0 ? '#fb7185' : '#facc15';
-                  ctx.beginPath();
-                  ctx.arc(pt.x - 4 * s + rustle, pt.y - 7 * s, 1.4 * s, 0, Math.PI * 2);
-                  ctx.arc(pt.x + 3 * s + rustle, pt.y - 9 * s, 1.4 * s, 0, Math.PI * 2);
-                  ctx.fill();
+
+                const trampled = crushAmt > 0.52;
+                const backHex = trampled ? '#463d24' : fujiWeatherStyle25.leafShadowHex;
+                const frontHex = trampled ? '#625634' : fujiWeatherStyle25.bushBaseHex;
+                const tipHex = frostTips
+                  ? '#eef6ff'
+                  : trampled
+                    ? '#8d7a4a'
+                    : fujiWeatherStyle25.bushTipHex;
+
+                ctx.lineCap = 'round';
+                // Two overlapping depth passes: back darker shorter blades, then front brighter medium-thin blades
+                for (let pass = 0; pass < 2; pass++) {
+                  const isFront = pass === 1;
+                  for (let si = pass; si < bladeCount; si += 2) {
+                    const seed = ((si * 43 + variant * 17 + pass * 11) >>> 0) % 29;
+                    const uNorm = si / (bladeCount - 1) - 0.5;
+                    const side = uNorm < 0 ? -1 : 1;
+                    const depthJitterY = (isFront ? 2.4 : -2.6) * s + ((seed % 5) - 2) * 0.9 * s;
+                    const rootX = pt.x + uNorm * 40 * s + ((seed % 3) - 1) * 1.1 * s;
+                    const rootY = pt.y + depthJitterY;
+                    const baseH = (isFront ? 14.8 : 11.4) * s + (seed / 29) * 6.8 * s;
+                    const h = baseH * (1 - crushAmt * 0.72);
+                    const fanCurve = side * (3.5 + Math.abs(uNorm) * 13) * s;
+                    const partX = side * openAmt * (11 + (0.5 - Math.abs(uNorm)) * 18) * s;
+                    const crushX = side * crushAmt * (12 + (seed % 4) * 2.2) * s;
+                    const swayPx = windSway * (isFront ? 1.1 : 0.65) * s * (1 - crushAmt * 0.78);
+                    const totalDx = fanCurve + partX + crushX + swayPx;
+                    const tipX = rootX + totalDx;
+                    const tipY = rootY - h;
+
+                    // Medium-thin tapered blade stem (1.75px–2.5px scaled) — lush, visible & natural!
+                    ctx.strokeStyle = isFront ? frontHex : backHex;
+                    ctx.lineWidth = Math.max(1.5, (isFront ? 2.35 : 1.85) * s);
+                    ctx.beginPath();
+                    ctx.moveTo(rootX, rootY);
+                    ctx.quadraticCurveTo(
+                      rootX + totalDx * 0.28,
+                      rootY - h * 0.68,
+                      tipX,
+                      tipY
+                    );
+                    ctx.stroke();
+
+                    // Tapered lighter / snow-frosted tip
+                    if (isFront || (frostTips && seed % 2 === 0)) {
+                      ctx.strokeStyle = tipHex;
+                      ctx.lineWidth = Math.max(1.1, 1.38 * s);
+                      ctx.beginPath();
+                      ctx.moveTo(
+                        rootX + totalDx * 0.66,
+                        rootY - h * 0.72
+                      );
+                      ctx.lineTo(tipX, tipY);
+                      ctx.stroke();
+                    }
+                  }
                 }
                 ctx.restore();
                 return {
-                  minPxX: pt.x - 15 * s,
-                  minPxY: pt.y - 18 * s,
-                  maxPxX: pt.x + 15 * s,
-                  maxPxY: pt.y + 8 * s,
+                  minPxX: pt.x - 30 * s,
+                  minPxY: pt.y - 26 * s,
+                  maxPxX: pt.x + 30 * s,
+                  maxPxY: pt.y + 10 * s,
                 };
               },
             });

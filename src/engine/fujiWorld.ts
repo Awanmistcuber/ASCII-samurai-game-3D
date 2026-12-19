@@ -14,7 +14,35 @@ export const FUJI_TIMBERLINE_Z = 36.0;
 export const FUJI_WHITEOUT_MIN_Z = 56.0;
 export const FUJI_SUMMIT_CLEAR_Z = 92.0;
 
-export type FujiTreeSizeTier = 'small' | 'medium' | 'big' | 'huge';
+export type FujiTreeSizeTier = 'small' | 'medium' | 'big' | 'huge' | 'sacred';
+
+export const SACRED_TREE_VARIANT = 15;
+
+export interface FujiSacredTreeShrine {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  radius: number;
+}
+
+/** Colossal 1,000-year-old Sacred Shinboku Cedar Shrines placed far inside the forest from spawn (128, 186). */
+export const FUJI_SACRED_TREE_SHRINES: readonly FujiSacredTreeShrine[] = [
+  {
+    id: 'west-shinboku',
+    name: 'Okusama Millennial Cedar Shrine',
+    x: 74,
+    y: 152,
+    radius: 5.8,
+  },
+  {
+    id: 'east-shinboku',
+    name: 'Aokigahara Elder Cedar Shrine',
+    x: 184,
+    y: 148,
+    radius: 5.8,
+  },
+];
 
 export interface FujiTreeScaleSpec {
   tier: FujiTreeSizeTier;
@@ -58,23 +86,32 @@ export const FUJI_TREE_SPECS: Record<FujiTreeSizeTier, FujiTreeScaleSpec> = {
     isoHeightPx: 148,
     isoRadiusPx: 30,
   },
+  sacred: {
+    tier: 'sacred',
+    label: '1,000-Year Sacred Shinboku Cedar',
+    heightScale3D: 7.4,
+    widthScale3D: 4.25,
+    isoHeightPx: 236,
+    isoRadiusPx: 54,
+  },
 };
 
 export function getFujiTreeSizeTier(variant: number): FujiTreeSizeTier {
   const v = ((variant | 0) % 16 + 16) % 16;
+  if (v === SACRED_TREE_VARIANT) return 'sacred';
   if (v < 5) return 'small';
   if (v < 10) return 'medium';
-  if (v < 14) return 'big';
+  if (v < 13) return 'big';
   return 'huge';
 }
 
 export function pickFujiTreeVariant(ix: number, iy: number, seed: number): number {
   const r = hash2D(ix + 37, iy - 19, seed ^ 0x4f91a2);
-  // Rich distribution across small (0..4), medium (5..9), big (10..13), huge (14..15)
+  // Rich distribution across small (0..4), medium (5..9), big (10..12), huge (13..14); 15 reserved for sacred shrines
   if (r < 0.30) return Math.floor(r * 16) % 5; // small (0..4)
   if (r < 0.62) return 5 + (Math.floor(r * 31) % 5); // medium (5..9)
-  if (r < 0.86) return 10 + (Math.floor(r * 53) % 4); // big (10..13)
-  return 14 + (Math.floor(r * 97) % 2); // huge (14..15)
+  if (r < 0.86) return 10 + (Math.floor(r * 53) % 3); // big (10..12)
+  return 13 + (Math.floor(r * 97) % 2); // huge (13..14)
 }
 
 export interface FujiStationPad {
@@ -447,3 +484,175 @@ export function getFujiAltitudeAtmosphere(playerZ: number): FujiAtmosphereInfo {
     label: z >= 1 ? `${storeys}F Foothills` : 'Ancient Forest Floor',
   };
 }
+
+export interface FujiTreeWeatherStyle {
+  /** 0.28 (sparse winter/snow bare limbs) .. 1.0 (lush full clear canopy) */
+  foliageDensity: number;
+  leafPrimaryRgb: [number, number, number];
+  leafHighlightRgb: [number, number, number];
+  leafShadowRgb: [number, number, number];
+  leafBgRgb: [number, number, number];
+  leafPrimaryHex: string;
+  leafHighlightHex: string;
+  leafShadowHex: string;
+  barkRgb: [number, number, number];
+  barkHex: string;
+  /** 0..1 crisp white snow accumulation sitting along upper bough edges */
+  snowCapAlpha: number;
+  /** 0..1 exposed inner skeleton branch visibility as leaves thin out */
+  branchVisibility: number;
+  /** Tint for linear ForestBush stalks so undergrowth harmonizes with weather */
+  bushBaseRgb: [number, number, number];
+  bushTipRgb: [number, number, number];
+  bushBaseHex: string;
+  bushTipHex: string;
+}
+
+function lerpRgb(
+  a: [number, number, number],
+  b: [number, number, number],
+  t: number
+): [number, number, number] {
+  const k = Math.max(0, Math.min(1, t));
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * k),
+    Math.round(a[1] + (b[1] - a[1]) * k),
+    Math.round(a[2] + (b[2] - a[2]) * k),
+  ];
+}
+
+function rgbToHex(rgb: [number, number, number]): string {
+  return `#${rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/**
+ * Computes Mount Fuji tree leaf color, leaf density, branch exposure, snow frosting,
+ * and undergrowth bush tint driven by the active weather state and intensity.
+ */
+export function getFujiTreeWeatherStyle(
+  weather: 'clear' | 'rain' | 'snow' | 'fog' = 'clear',
+  weatherIntensity = 0,
+  snowBuildup = 0,
+  season: 'spring' | 'summer' | 'autumn' | 'winter' = 'spring'
+): FujiTreeWeatherStyle {
+  // Base lush clear palette (warm golden-momiji edge accent in autumn, vibrant jade otherwise)
+  const clearPrimary: [number, number, number] =
+    season === 'autumn' ? [184, 96, 44] : season === 'summer' ? [34, 142, 66] : [44, 154, 78];
+  const clearHighlight: [number, number, number] =
+    season === 'autumn' ? [238, 168, 72] : season === 'summer' ? [86, 206, 98] : [96, 214, 118];
+  const clearShadow: [number, number, number] =
+    season === 'autumn' ? [108, 48, 24] : [18, 78, 40];
+  const clearBg: [number, number, number] =
+    season === 'autumn' ? [68, 32, 16] : [14, 56, 28];
+  const clearBark: [number, number, number] = [96, 64, 44];
+  const clearBushBase: [number, number, number] =
+    season === 'autumn' ? [132, 88, 38] : [30, 134, 62];
+  const clearBushTip: [number, number, number] =
+    season === 'autumn' ? [228, 162, 74] : [96, 218, 112];
+
+  // Ensure switching weather produces a clearly visible shift immediately even during ramp-up
+  const wAmt = weather === 'clear' ? 0 : Math.max(0.58, Math.min(1, weatherIntensity));
+  const lingerSnow = weather === 'snow' ? Math.max(wAmt, snowBuildup) : snowBuildup * 0.65;
+
+  let density = 1.0;
+  let primary = clearPrimary;
+  let highlight = clearHighlight;
+  let shadow = clearShadow;
+  let bg = clearBg;
+  let bark = clearBark;
+  let snowCap = 0;
+  let bushBase = clearBushBase;
+  let bushTip = clearBushTip;
+
+  if (weather === 'rain') {
+    density = 1.0 - 0.24 * wAmt; // Heavy rain thins fringes & darkens wet needles
+    primary = lerpRgb(clearPrimary, [22, 98, 76], wAmt);
+    highlight = lerpRgb(clearHighlight, [66, 164, 146], wAmt);
+    shadow = lerpRgb(clearShadow, [12, 46, 38], wAmt);
+    bg = lerpRgb(clearBg, [10, 34, 30], wAmt);
+    bark = lerpRgb(clearBark, [54, 38, 28], wAmt);
+    bushBase = lerpRgb(clearBushBase, [18, 86, 62], wAmt);
+    bushTip = lerpRgb(clearBushTip, [64, 166, 128], wAmt);
+  } else if (weather === 'fog') {
+    density = 1.0 - 0.34 * wAmt; // Misty airy blue-sage foliage revealing limbs
+    primary = lerpRgb(clearPrimary, [88, 118, 108], wAmt);
+    highlight = lerpRgb(clearHighlight, [162, 186, 180], wAmt);
+    shadow = lerpRgb(clearShadow, [48, 66, 62], wAmt);
+    bg = lerpRgb(clearBg, [38, 52, 50], wAmt);
+    bark = lerpRgb(clearBark, [72, 64, 62], wAmt);
+    bushBase = lerpRgb(clearBushBase, [58, 92, 78], wAmt);
+    bushTip = lerpRgb(clearBushTip, [142, 174, 160], wAmt);
+  } else if (weather === 'snow') {
+    // Authentic snow-laden Mount Fuji cedar: rich muted winter evergreen supporting continuous white snow pillows!
+    density = 1.0 - 0.28 * wAmt;
+    primary = lerpRgb(clearPrimary, [42, 78, 76], wAmt);
+    highlight = lerpRgb(clearHighlight, [196, 218, 236], wAmt);
+    shadow = lerpRgb(clearShadow, [22, 44, 48], wAmt);
+    bg = lerpRgb(clearBg, [18, 34, 40], wAmt);
+    bark = lerpRgb(clearBark, [72, 56, 48], wAmt);
+    snowCap = Math.min(1, 0.52 + 0.44 * wAmt);
+    bushBase = lerpRgb(clearBushBase, [38, 82, 68], wAmt);
+    bushTip = lerpRgb(clearBushTip, [198, 222, 236], wAmt);
+  }
+
+  if (lingerSnow > 0.08 && weather !== 'snow') {
+    snowCap = Math.max(snowCap, Math.min(0.82, lingerSnow));
+    primary = lerpRgb(primary, [46, 86, 78], lingerSnow * 0.55);
+    highlight = lerpRgb(highlight, [228, 240, 252], lingerSnow * 0.62);
+    bushBase = lerpRgb(bushBase, [38, 88, 68], lingerSnow * 0.55);
+    bushTip = lerpRgb(bushTip, [218, 234, 248], lingerSnow * 0.58);
+    density = Math.max(0.62, density - lingerSnow * 0.14);
+  }
+
+  const branchVisibility = Math.max(0, Math.min(1, (1 - density) * 1.65));
+
+  return {
+    foliageDensity: Number(Math.max(0.28, Math.min(1, density)).toFixed(3)),
+    leafPrimaryRgb: primary,
+    leafHighlightRgb: highlight,
+    leafShadowRgb: shadow,
+    leafBgRgb: bg,
+    leafPrimaryHex: rgbToHex(primary),
+    leafHighlightHex: rgbToHex(highlight),
+    leafShadowHex: rgbToHex(shadow),
+    barkRgb: bark,
+    barkHex: rgbToHex(bark),
+    snowCapAlpha: Number(snowCap.toFixed(3)),
+    branchVisibility: Number(branchVisibility.toFixed(3)),
+    bushBaseRgb: bushBase,
+    bushTipRgb: bushTip,
+    bushBaseHex: rgbToHex(bushBase),
+    bushTipHex: rgbToHex(bushTip),
+  };
+}
+
+/**
+ * Dynamic interaction state for a linear ForestBush tile when the player walks through it.
+ */
+export interface BushDisturbance {
+  tx: number;
+  ty: number;
+  /** 0 (closed upright hedge) .. 1 (wide corridor parted aside left/right) */
+  openAmount: number;
+  /** 0 (healthy springy stalks) .. 1 (crushed flat & snapped down on the trail) */
+  crushed: number;
+  /** Whether this tile already burst crush twig particles */
+  crushBurstPlayed: boolean;
+  /** Lateral direction bias (-1..1) based on player entry */
+  biasX: number;
+  lastTouchSec: number;
+}
+
+export function bushTileKey(tx: number, ty: number): number {
+  return (ty & 0xffff) * 512 + (tx & 0xffff);
+}
+
+/**
+ * Deterministic check for whether walking squarely through this linear bush crushes it flat
+ * (approx. 45% fragile brittle reeds get crushed; 55% resilient spring back upright after parting).
+ */
+export function isBushFragile(tx: number, ty: number): boolean {
+  const h = (((tx * 73856093) ^ (ty * 19349663) ^ 0x5bd1e995) >>> 0) % 100;
+  return h < 45;
+}
+

@@ -19,9 +19,11 @@ import {
   FUJI_BASE_RADIUS,
   FUJI_CENTER_X,
   FUJI_CENTER_Y,
+  FUJI_SACRED_TREE_SHRINES,
   FUJI_SPAWN_X,
   FUJI_SPAWN_Y,
   FUJI_STATION_PADS,
+  SACRED_TREE_VARIANT,
   computeFujiElevation,
   fujiSpiralRadius,
   isFujiApproachRoad,
@@ -2454,6 +2456,75 @@ export class ProceduralWorld {
             continue;
           }
 
+          // Colossal 1,000-year-old Sacred Shinboku Cedar Shrines placed far inside the forest
+          let inSacredGlade = false;
+          for (let si = 0; si < FUJI_SACRED_TREE_SHRINES.length; si++) {
+            const sh = FUJI_SACRED_TREE_SHRINES[si];
+            const shDx = wx - sh.x;
+            const shDy = wy - sh.y;
+            const shDist = Math.hypot(shDx, shDy);
+            if (shDist <= sh.radius) {
+              inSacredGlade = true;
+              if (wx === sh.x && wy === sh.y) {
+                tiles[idx] = TileType.FujiTree;
+                biomes[idx] = ((SACRED_TREE_VARIANT & 0x0f) << 4) | (biome & 0x0f);
+                lights.push({
+                  x: wx + 0.5,
+                  y: wy + 0.5,
+                  radius: 17,
+                  r: 255,
+                  g: 214,
+                  b: 124,
+                  intensity: 1.65,
+                  flicker: 0.1,
+                });
+              } else if (wx === sh.x && wy === sh.y + 3) {
+                tiles[idx] = TileType.Brazier;
+                lights.push({
+                  x: wx + 0.5,
+                  y: wy + 0.5,
+                  radius: 10.5,
+                  r: 255,
+                  g: 190,
+                  b: 98,
+                  intensity: 1.35,
+                  flicker: 0.18,
+                });
+              } else if ((wx === sh.x - 2 || wx === sh.x + 2) && wy === sh.y + 3) {
+                tiles[idx] = TileType.Lantern;
+                lights.push({
+                  x: wx + 0.5,
+                  y: wy + 0.5,
+                  radius: 9.5,
+                  r: 255,
+                  g: 218,
+                  b: 138,
+                  intensity: 1.25,
+                  flicker: 0.12,
+                });
+              } else if (shDist <= 4.1) {
+                if (Math.abs(shDx) <= 1 && shDy > 0 && shDy <= 4) {
+                  tiles[idx] = TileType.StoneRoad;
+                } else {
+                  tiles[idx] =
+                    shDist > 2.8 && hash2D(wx, wy, this.seed + 853) > 0.58
+                      ? TileType.ForestBush
+                      : TileType.Grass;
+                }
+              } else {
+                // Lush framing ring of medium-thin bushes around the sacred glade
+                tiles[idx] =
+                  Math.abs(shDx) <= 1 && shDy > 0
+                    ? TileType.StoneRoad
+                    : hash2D(wx, wy, this.seed + 863) > 0.25
+                      ? TileType.ForestBush
+                      : TileType.TallGrass;
+              }
+              break;
+            }
+          }
+          if (inSacredGlade) continue;
+
           if (isFujiBridgeAt(wx, wy, this.seed)) {
             tiles[idx] = TileType.Bridge;
             continue;
@@ -2571,14 +2642,14 @@ export class ProceduralWorld {
 
           if (stairF.blendWeight < 0.25 && rollF < treeChance && (!nearRiver || rollF < treeChance * 0.45)) {
             tiles[idx] = TileType.FujiTree;
-          } else if (nearRiver && rollF > 0.70) {
-            tiles[idx] = rollF > 0.84 ? TileType.ForestBush : TileType.Reed;
-          } else if (bushNoise > 0.34 && rollF > 0.54) {
-            // Walkable lush undergrowth bushes — player walks cleanly through them!
+          } else if (nearRiver && rollF > 0.62) {
+            tiles[idx] = rollF > 0.72 ? TileType.ForestBush : TileType.Reed;
+          } else if (bushNoise > 0.24 && rollF > 0.36) {
+            // Walkable lush undergrowth bush bunches — player parts & crushes right through them!
             tiles[idx] = TileType.ForestBush;
-          } else if (rollF > 0.52 && elevF < 12) {
+          } else if (rollF > 0.40 && elevF < 15) {
             tiles[idx] = TileType.ForestBush;
-          } else if (rollF > 0.24) {
+          } else if (rollF > 0.22) {
             tiles[idx] = TileType.TallGrass;
           } else {
             tiles[idx] = TileType.Grass;
@@ -3393,7 +3464,21 @@ export class ProceduralWorld {
             continue;
           }
           if (visualTheme === 'fuji') {
-            if (isFujiBridgeAt(wx, wy, this.seed)) {
+            let sacredCell: AtlasTerrain | null = null;
+            for (let si = 0; si < FUJI_SACRED_TREE_SHRINES.length; si++) {
+              const sh = FUJI_SACRED_TREE_SHRINES[si];
+              const sd = Math.hypot(wx - sh.x, wy - sh.y);
+              if (sd <= 2.6) {
+                sacredCell = AtlasTerrain.StoneRoad;
+                break;
+              } else if (sd <= 5.2) {
+                sacredCell = AtlasTerrain.BambooGrove;
+                break;
+              }
+            }
+            if (sacredCell !== null) {
+              terrain[rowOff + col] = sacredCell;
+            } else if (isFujiBridgeAt(wx, wy, this.seed)) {
               terrain[rowOff + col] = AtlasTerrain.Bridge;
             } else if (isFujiRiverAt(wx, wy, this.seed)) {
               terrain[rowOff + col] = AtlasTerrain.Water;
