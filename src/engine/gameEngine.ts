@@ -31,7 +31,12 @@ import {
 } from './crocodiles';
 import {
   getTileElevationInfo,
-  isometricDirectionalInput,
+  isometricDirectionalInputRad,
+  isoYawStepsToRadians,
+  normalizeIsoAngleRad,
+  rotateIsoGrid,
+  shortestIsoAngleDelta,
+  unrotateIsoGrid,
 } from './isometric25d';
 import { IsometricHybridRenderer } from './isometricRenderer';
 import {
@@ -58,6 +63,9 @@ import {
 import { WolfensteinAsciiRenderer } from './raycaster3d';
 import {
   BushDisturbance,
+  FUJI_CENTER_X,
+  FUJI_CENTER_Y,
+  FUJI_CRATER_RIM_R,
   FUJI_SACRED_TREE_SHRINES,
   FUJI_STATION_PADS,
   bushTileKey,
@@ -191,6 +199,11 @@ export class SamuraiGameEngine {
 
   private viewMode: CameraViewMode = 'first-person';
   private viewTransitionFlash = 0;
+  private isoYaw = 0;
+  private isoYawRad = 0;
+  private isoYawVel = 0;
+  private isoYawRingFade = 0;
+  private isoYawCooldown = 0;
 
   public world: ProceduralWorld;
   public settings: GameSettings;
@@ -1109,6 +1122,11 @@ export class SamuraiGameEngine {
     this.playerZ = this.getGroundElevationAt(this.playerX, this.playerY);
     this.playerVz = 0;
     this.isoCamZ = isValley || isFuji ? this.playerZ : this.playerZ * 0.45;
+    this.isoYaw = this.viewMode === 'isometric' ? this.computeOptimalIsoYaw(0, true) : 0;
+    this.isoYawRad = isoYawStepsToRadians(this.isoYaw);
+    this.isoYawVel = 0;
+    this.isoYawRingFade = 0;
+    this.isoYawCooldown = 0;
     const firstShrine = this.world.shrines[0];
     this.playerAngle = isFuji
       ? -Math.PI / 2
@@ -1329,6 +1347,11 @@ export class SamuraiGameEngine {
     const isSanctuaryLoaded = REALMS[realmId].visualTheme === 'sanctuary';
     const isFujiLoaded = REALMS[realmId].visualTheme === 'fuji';
     this.isoCamZ = isCanyonLoaded || isSanctuaryLoaded || isFujiLoaded ? this.playerZ : this.playerZ * 0.45;
+    this.isoYaw = this.viewMode === 'isometric' ? this.computeOptimalIsoYaw(0, true) : 0;
+    this.isoYawRad = isoYawStepsToRadians(this.isoYaw);
+    this.isoYawVel = 0;
+    this.isoYawRingFade = 0;
+    this.isoYawCooldown = 0;
     this.crocodiles = [];
     this.crocLeapOverlayTimer = 0;
     this.canyonAbyssFallTimer = 0;
@@ -1670,8 +1693,15 @@ export class SamuraiGameEngine {
     this.viewMode = this.viewMode === 'first-person' ? 'isometric' : 'first-person';
     this.viewTransitionFlash = 1.0;
     this.isDraggingLook = false;
-    if (this.viewMode === 'isometric' && document.pointerLockElement) {
-      document.exitPointerLock?.();
+    if (this.viewMode === 'isometric') {
+      if (document.pointerLockElement) {
+        document.exitPointerLock?.();
+      }
+      this.isoYaw = this.computeOptimalIsoYaw(this.isoYaw, true);
+      this.isoYawRad = isoYawStepsToRadians(this.isoYaw);
+      this.isoYawVel = 0;
+      this.isoYawRingFade = 0;
+      this.isoYawCooldown = 0.45;
     }
     this.terminal.invalidateAll();
     this.reactionBanner = {
@@ -1683,6 +1713,148 @@ export class SamuraiGameEngine {
       timer: 1.5,
     };
     this.emitHud();
+  }
+
+  private measureIsoOcclusion(yaw: number): number {
+    const px = this.playerX;
+    const py = this.playerY;
+    const pz = this.playerZ;
+    // Match exact isometric projection ratio (tileH / heightScale = 2.4 / 4.6 ≈ 0.52),
+    // tightened slightly (0.44 / 0.55 base) so the smooth orbit begins right as a slope starts hiding the hero.
+    const slopeRatio = 0.44;
+    let score = 0;
+    const samples: [number, number, number][] = [
+      [1, 0, 0.9],
+      [0, 1, 0.9],
+      [1, 1, 1.55],
+      [2, 1, 1.15],
+      [1, 2, 1.15],
+      [2, 2, 1.45],
+      [3, 2, 1.0],
+      [2, 3, 1.0],
+      [3, 3, 1.25],
+      [4, 3, 0.85],
+      [3, 4, 0.85],
+      [4, 4, 1.0],
+    ];
+    for (let i = 0; i < samples.length; i++) {
+      const [rx, ry, weight] = samples[i];
+      const off = unrotateIsoGrid(rx, ry, yaw);
+      const tx = Math.floor(px) + off.dx;
+      const ty = Math.floor(py) + off.dy;
+      const tile = this.world.getTile(tx, ty);
+      const elev = this.getGroundElevationAt(tx + 0.5, ty + 0.5);
+      // True screen-space line-of-sight occlusion threshold at foreground depth (rx + ry)
+      const occludeZ = pz + 0.55 + (rx + ry) * slopeRatio;
+      if (elev > occludeZ) {
+        score += (elev - occludeZ) * weight * 1.85;
+      }
+      // Solid tall walls/pillars directly between camera and hero
+      if (
+        (tile === TileType.MonumentWall ||
+          tile === TileType.ShrineWall ||
+          tile === TileType.RockWall ||
+          tile === TileType.RedHoodoo) &&
+        rx + ry <= 4
+      ) {
+        score += 2.6 * weight;
+      }
+    }
+    return score;
+  }
+
+  private computeOptimalIsoYaw(currentYaw: number, forceImmediate = false): number {
+    const normCur = ((currentYaw % 4) + 4) % 4;
+    const curOcc = this.measureIsoOcclusion(normCur);
+
+    // During live gameplay, stay steady while the hero is clearly visible!
+    // Only initiate the smooth orbital transition once a mountain slope or tall wall
+    // is actually starting to block the line of sight to the player.
+    if (!forceImmediate && curOcc < 2.2) {
+      return normCur;
+    }
+
+    const toCenterX = FUJI_CENTER_X - this.playerX;
+    const toCenterY = FUJI_CENTER_Y - this.playerY;
+    const useFujiTieBreak =
+      this.isFujiRealm() && Math.hypot(toCenterX, toCenterY) > FUJI_CRATER_RIM_R + 2;
+
+    if (forceImmediate && useFujiTieBreak && curOcc > 0.5) {
+      let bestQ = normCur;
+      let bestDepth = Infinity;
+      for (let q = 0; q < 4; q++) {
+        const rot = rotateIsoGrid(toCenterX, toCenterY, q);
+        const d = rot.rx + rot.ry;
+        if (d < bestDepth) {
+          bestDepth = d;
+          bestQ = q;
+        }
+      }
+      return bestQ;
+    }
+
+    let bestQ = normCur;
+    let bestOcc = curOcc;
+    let bestFujiDepth = useFujiTieBreak
+      ? rotateIsoGrid(toCenterX, toCenterY, normCur).rx +
+        rotateIsoGrid(toCenterX, toCenterY, normCur).ry
+      : 0;
+
+    for (let q = 0; q < 4; q++) {
+      if (q === normCur) continue;
+      const occ = this.measureIsoOcclusion(q);
+      const fujiDepth = useFujiTieBreak
+        ? rotateIsoGrid(toCenterX, toCenterY, q).rx +
+          rotateIsoGrid(toCenterX, toCenterY, q).ry
+        : 0;
+
+      const clearlyBetterOcc = occ + (forceImmediate ? 0.5 : 1.6) < bestOcc;
+      const equalClearBetterView =
+        useFujiTieBreak && Math.abs(occ - bestOcc) < 0.75 && occ < 1.2 && fujiDepth + 8 < bestFujiDepth;
+
+      if (clearlyBetterOcc || equalClearBetterView) {
+        bestOcc = occ;
+        bestFujiDepth = fujiDepth;
+        bestQ = q;
+      }
+    }
+    return bestQ;
+  }
+
+  private updateIsometricCameraYaw(dt: number): void {
+    if (this.isoYawCooldown > 0) {
+      this.isoYawCooldown = Math.max(0, this.isoYawCooldown - dt);
+    }
+    if (this.viewMode !== 'isometric' || this.valleyDeath) return;
+
+    // 1. Select optimal cardinal quadrant only when cooldown elapsed, previous orbit settled,
+    //    and foreground terrain/walls are actually starting to occlude the hero
+    const prevTargetRad = isoYawStepsToRadians(this.isoYaw);
+    const settled = Math.abs(shortestIsoAngleDelta(this.isoYawRad, prevTargetRad)) < 0.08;
+    if (this.isoYawCooldown <= 0 && settled) {
+      const nextYaw = this.computeOptimalIsoYaw(this.isoYaw, false);
+      if (nextYaw !== this.isoYaw) {
+        this.isoYaw = nextYaw;
+        this.isoYawCooldown = 0.75;
+      }
+    }
+
+    // 2. Critically damped smooth orbital glide (ease-in / ease-out, zero overshoot, zero screen flash)
+    const targetRad = isoYawStepsToRadians(this.isoYaw);
+    const delta = shortestIsoAngleDelta(this.isoYawRad, targetRad);
+    if (Math.abs(delta) < 0.0025 && Math.abs(this.isoYawVel) < 0.01) {
+      this.isoYawRad = targetRad;
+      this.isoYawVel = 0;
+      this.isoYawRingFade = Math.max(0, this.isoYawRingFade - dt * 2.2);
+    } else {
+      const omega = 5.0;
+      const exp = Math.exp(-omega * dt);
+      const err = -delta;
+      const temp = (this.isoYawVel + omega * err) * dt;
+      this.isoYawVel = (this.isoYawVel - omega * temp) * exp;
+      this.isoYawRad = normalizeIsoAngleRad(targetRad + (err + temp) * exp);
+      this.isoYawRingFade = Math.min(1, this.isoYawRingFade + dt * 5.0);
+    }
   }
 
   private isAlpineRealm(): boolean {
@@ -1979,6 +2151,11 @@ export class SamuraiGameEngine {
     this.playerZ = this.getGroundElevationAt(this.playerX, this.playerY);
     this.playerVz = 0;
     this.isoCamZ = isValleyTarget || isFujiTarget ? this.playerZ : this.playerZ * 0.45;
+    this.isoYaw = this.viewMode === 'isometric' ? this.computeOptimalIsoYaw(0, true) : 0;
+    this.isoYawRad = isoYawStepsToRadians(this.isoYaw);
+    this.isoYawVel = 0;
+    this.isoYawRingFade = 0;
+    this.isoYawCooldown = 0;
     const firstShrine = this.world.shrines[0];
     this.playerAngle = isFujiTarget
       ? -Math.PI / 2
@@ -3238,7 +3415,7 @@ export class SamuraiGameEngine {
 
       const rawMag = Math.hypot(screenRight, screenDown);
       inputMag = Math.min(1, rawMag);
-      const isoDir = isometricDirectionalInput(screenRight, screenDown);
+      const isoDir = isometricDirectionalInputRad(screenRight, screenDown, this.isoYawRad);
       ix = isoDir.dx;
       iy = isoDir.dy;
       iLen = Math.hypot(ix, iy);
@@ -3442,6 +3619,7 @@ export class SamuraiGameEngine {
     const desiredIsoCamZ =
       this.isValleyRealm() || this.isFujiRealm() ? targetGroundZ : targetGroundZ * 0.45;
     this.isoCamZ += (desiredIsoCamZ - this.isoCamZ) * Math.min(1, dt * 8);
+    this.updateIsometricCameraYaw(dt);
 
     // Underwater Submersion Lung / Breath Meter & Drowning Check
     const postWaterZ =
@@ -5777,6 +5955,9 @@ export class SamuraiGameEngine {
         valleyDeath: this.valleyDeath,
         summitViewpoint: this.summitViewpointActive,
         bushDisturbances: this.isFujiRealm() ? this.bushDisturbances : undefined,
+        isoYaw: this.isoYaw,
+        isoYawRad: this.isoYawRad,
+        isoRotating: this.isoYawRingFade,
         viewTransitionFlash: this.viewTransitionFlash,
       };
 

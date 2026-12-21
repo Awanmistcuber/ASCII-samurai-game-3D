@@ -27,9 +27,205 @@ export interface TileElevationInfo {
 }
 
 /**
- * Standard orthographic/axonometric 2.5D isometric projection centered on the camera/player.
- *   iso_x = (world_x - world_y) * tile_w
- *   iso_y = (world_x + world_y) * tile_h - world_z * height_scale
+ * Normalizes any integer yaw step count into one of the four 90-degree isometric camera orientations:
+ *   0 = Camera SE looking NW (default)
+ *   1 = Camera SW looking NE
+ *   2 = Camera NW looking SE
+ *   3 = Camera NE looking SW
+ */
+export function normalizeIsoYaw(yawSteps = 0): number {
+  return ((Math.trunc(yawSteps) % 4) + 4) % 4;
+}
+
+/**
+ * Rotates a relative world-space offset (dx, dy) into camera-aligned isometric grid space.
+ */
+export function rotateIsoGrid(
+  dx: number,
+  dy: number,
+  yawSteps = 0
+): { rx: number; ry: number } {
+  switch (normalizeIsoYaw(yawSteps)) {
+    case 1:
+      return { rx: dy, ry: -dx };
+    case 2:
+      return { rx: -dx, ry: -dy };
+    case 3:
+      return { rx: -dy, ry: dx };
+    default:
+      return { rx: dx, ry: dy };
+  }
+}
+
+/**
+ * Inverse-rotates a camera-aligned isometric grid offset (rx, ry) back into world space.
+ */
+export function unrotateIsoGrid(
+  rx: number,
+  ry: number,
+  yawSteps = 0
+): { dx: number; dy: number } {
+  switch (normalizeIsoYaw(yawSteps)) {
+    case 1:
+      return { dx: -ry, dy: rx };
+    case 2:
+      return { dx: -rx, dy: -ry };
+    case 3:
+      return { dx: ry, dy: -rx };
+    default:
+      return { dx: rx, dy: ry };
+  }
+}
+
+/**
+ * Computes back-to-front Painter's Algorithm depth for a world position in the given isometric yaw.
+ */
+export function isoDepth(worldX: number, worldY: number, yawSteps = 0): number {
+  const { rx, ry } = rotateIsoGrid(worldX, worldY, yawSteps);
+  return rx + ry;
+}
+
+/**
+ * Normalizes any continuous camera yaw angle (in radians) into [0, 2*PI).
+ */
+export function normalizeIsoAngleRad(angleRad = 0): number {
+  const twoPi = Math.PI * 2;
+  return ((angleRad % twoPi) + twoPi) % twoPi;
+}
+
+/**
+ * Converts a discrete 4-way yaw step (0..3) into its corresponding continuous camera angle in radians.
+ */
+export function isoYawStepsToRadians(yawSteps = 0): number {
+  return normalizeIsoYaw(yawSteps) * (Math.PI * 0.5);
+}
+
+/**
+ * Computes the shortest signed angular delta (in [-PI, PI]) from `fromRad` to `toRad`.
+ */
+export function shortestIsoAngleDelta(fromRad: number, toRad: number): number {
+  const twoPi = Math.PI * 2;
+  let d = (toRad - fromRad) % twoPi;
+  if (d > Math.PI) d -= twoPi;
+  if (d < -Math.PI) d += twoPi;
+  return d;
+}
+
+/**
+ * Rotates a relative world-space offset (dx, dy) into continuous camera-aligned isometric space.
+ */
+export function rotateIsoGridRad(
+  dx: number,
+  dy: number,
+  yawRad = 0
+): { rx: number; ry: number } {
+  const c = Math.cos(yawRad);
+  const s = Math.sin(yawRad);
+  return {
+    rx: dx * c + dy * s,
+    ry: -dx * s + dy * c,
+  };
+}
+
+/**
+ * Inverse-rotates a continuous camera-aligned offset (rx, ry) back into world space.
+ */
+export function unrotateIsoGridRad(
+  rx: number,
+  ry: number,
+  yawRad = 0
+): { dx: number; dy: number } {
+  const c = Math.cos(yawRad);
+  const s = Math.sin(yawRad);
+  return {
+    dx: rx * c - ry * s,
+    dy: rx * s + ry * c,
+  };
+}
+
+/**
+ * Computes continuous back-to-front Painter's Algorithm depth for any camera yaw angle in radians.
+ */
+export function isoDepthRad(worldX: number, worldY: number, yawRad = 0): number {
+  const { rx, ry } = rotateIsoGridRad(worldX, worldY, yawRad);
+  return rx + ry;
+}
+
+/**
+ * Continuous-angle orthographic 2.5D isometric projection supporting smooth animated camera orbiting.
+ */
+export function projectIsometricRad(
+  worldX: number,
+  worldY: number,
+  worldZ: number,
+  camX: number,
+  camY: number,
+  camZ: number,
+  tileW: number,
+  tileH: number,
+  heightScale: number,
+  centerX: number,
+  centerY: number,
+  yawRad = 0
+): IsoPoint {
+  const { rx, ry } = rotateIsoGridRad(worldX - camX, worldY - camY, yawRad);
+  const dz = worldZ - camZ;
+  return {
+    x: (rx - ry) * tileW + centerX,
+    y: (rx + ry) * tileH - dz * heightScale + centerY,
+    depth: isoDepthRad(worldX, worldY, yawRad),
+  };
+}
+
+/**
+ * Continuous-angle inverse isometric projection for mouse aiming during or after camera orbits.
+ */
+export function unprojectIsometricToWorldRad(
+  screenX: number,
+  screenY: number,
+  planeZ: number,
+  camX: number,
+  camY: number,
+  camZ: number,
+  tileW: number,
+  tileH: number,
+  heightScale: number,
+  centerX: number,
+  centerY: number,
+  yawRad = 0
+): { worldX: number; worldY: number } {
+  const sx = (screenX - centerX) / Math.max(0.0001, tileW);
+  const sy = (screenY - centerY + (planeZ - camZ) * heightScale) / Math.max(0.0001, tileH);
+  const rx = 0.5 * (sx + sy);
+  const ry = 0.5 * (sy - sx);
+  const { dx, dy } = unrotateIsoGridRad(rx, ry, yawRad);
+  return {
+    worldX: camX + dx,
+    worldY: camY + dy,
+  };
+}
+
+/**
+ * Converts screen-aligned directional inputs into normalized world-space movement for any continuous yaw angle.
+ */
+export function isometricDirectionalInputRad(
+  screenRight: number,
+  screenDown: number,
+  yawRad = 0
+): { dx: number; dy: number } {
+  const rrx = screenRight + screenDown;
+  const rry = screenDown - screenRight;
+  const { dx: wx, dy: wy } = unrotateIsoGridRad(rrx, rry, yawRad);
+  const len = Math.hypot(wx, wy);
+  if (len < 0.0001) return { dx: 0, dy: 0 };
+  return { dx: wx / len, dy: wy / len };
+}
+
+/**
+ * Standard orthographic/axonometric 2.5D isometric projection centered on the camera/player,
+ * with optional 90-degree 4-way camera orientation (`yawSteps`: 0..3).
+ *   iso_x = (rx - ry) * tile_w
+ *   iso_y = (rx + ry) * tile_h - dz * height_scale
  */
 export function projectIsometric(
   worldX: number,
@@ -42,21 +238,21 @@ export function projectIsometric(
   tileH: number,
   heightScale: number,
   centerX: number,
-  centerY: number
+  centerY: number,
+  yawSteps = 0
 ): IsoPoint {
-  const dx = worldX - camX;
-  const dy = worldY - camY;
+  const { rx, ry } = rotateIsoGrid(worldX - camX, worldY - camY, yawSteps);
   const dz = worldZ - camZ;
   return {
-    x: (dx - dy) * tileW + centerX,
-    y: (dx + dy) * tileH - dz * heightScale + centerY,
-    depth: worldX + worldY,
+    x: (rx - ry) * tileW + centerX,
+    y: (rx + ry) * tileH - dz * heightScale + centerY,
+    depth: isoDepth(worldX, worldY, yawSteps),
   };
 }
 
 /**
  * Inverse isometric projection from screen coordinates onto the plane z = planeZ,
- * enabling accurate mouse aiming and click-to-attack in Isometric 2.5D mode.
+ * enabling accurate mouse aiming and click-to-attack in any 4-way Isometric 2.5D orientation.
  */
 export function unprojectIsometricToWorld(
   screenX: number,
@@ -69,13 +265,15 @@ export function unprojectIsometricToWorld(
   tileH: number,
   heightScale: number,
   centerX: number,
-  centerY: number
+  centerY: number,
+  yawSteps = 0
 ): { worldX: number; worldY: number } {
   const sx = (screenX - centerX) / Math.max(0.0001, tileW);
   const sy = (screenY - centerY + (planeZ - camZ) * heightScale) / Math.max(0.0001, tileH);
-  // sx = dx - dy, sy = dx + dy  =>  dx = (sx + sy)/2, dy = (sy - sx)/2
-  const dx = 0.5 * (sx + sy);
-  const dy = 0.5 * (sy - sx);
+  // sx = rx - ry, sy = rx + ry  =>  rx = (sx + sy)/2, ry = (sy - sx)/2
+  const rx = 0.5 * (sx + sy);
+  const ry = 0.5 * (sy - sx);
+  const { dx, dy } = unrotateIsoGrid(rx, ry, yawSteps);
   return {
     worldX: camX + dx,
     worldY: camY + dy,
@@ -84,16 +282,19 @@ export function unprojectIsometricToWorld(
 
 /**
  * Converts screen-aligned directional inputs (screenRight: -1..1, screenDown: -1..1)
- * into normalized world-space movement aligned with the isometric camera axes.
+ * into normalized world-space movement aligned with the active isometric camera orientation.
  */
 export function isometricDirectionalInput(
   screenRight: number,
-  screenDown: number
+  screenDown: number,
+  yawSteps = 0
 ): { dx: number; dy: number } {
-  // Screen Right (+iso_x) => (+wx, -wy)
-  // Screen Down  (+iso_y) => (+wx, +wy)
-  const wx = screenRight + screenDown;
-  const wy = screenDown - screenRight;
+  // In rotated camera space:
+  //   Screen Right (+iso_x) => (+rx, -ry)
+  //   Screen Down  (+iso_y) => (+rx, +ry)
+  const rrx = screenRight + screenDown;
+  const rry = screenDown - screenRight;
+  const { dx: wx, dy: wy } = unrotateIsoGrid(rrx, rry, yawSteps);
   const len = Math.hypot(wx, wy);
   if (len < 0.0001) return { dx: 0, dy: 0 };
   return { dx: wx / len, dy: wy / len };

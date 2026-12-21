@@ -189,11 +189,19 @@ import {
   applySobelEdgePass,
   computeAtmosphericIsoColor,
   getTileElevationInfo,
+  isoDepth,
+  isoDepthRad,
   isometricDirectionalInput,
+  isometricDirectionalInputRad,
   mapLuminanceToAscii,
   projectIsometric,
+  projectIsometricRad,
+  rotateIsoGrid,
   selectSobelEdgeGlyph,
+  shortestIsoAngleDelta,
   unprojectIsometricToWorld,
+  unprojectIsometricToWorldRad,
+  unrotateIsoGrid,
 } from './isometric25d';
 import {
   ZERO_AMBIENT_MIX,
@@ -3672,4 +3680,252 @@ test('Mount Fuji 2.5D isometric mode extrudes continuous slope terrain with zero
     assert.equal(unfilled, 0, `2.5D Fuji slope at (${px}, ${py}) must have zero empty void gaps (got ${unfilled})`);
   }
 });
+
+test('2.5D isometric 4-way camera rotation keeps round-trip aiming, WASD direction, and Mount Fuji back slope (106, 26) unobstructed', () => {
+  const camX = 106.5;
+  const camY = 26.5;
+  const camZ = 13.0;
+  const wx = 112.25;
+  const wy = 31.75;
+  const wz = 14.5;
+
+  for (let yaw = 0; yaw < 4; yaw++) {
+    const rot = rotateIsoGrid(wx - camX, wy - camY, yaw);
+    const inv = unrotateIsoGrid(rot.rx, rot.ry, yaw);
+    assert.ok(Math.abs(inv.dx - (wx - camX)) < 1e-9, `yaw ${yaw} rotate/unrotate dx mismatch`);
+    assert.ok(Math.abs(inv.dy - (wy - camY)) < 1e-9, `yaw ${yaw} rotate/unrotate dy mismatch`);
+
+    const proj = projectIsometric(wx, wy, wz, camX, camY, camZ, 6.4, 2.4, 4.6, 110, 54, yaw);
+    const unproj = unprojectIsometricToWorld(
+      proj.x,
+      proj.y,
+      wz,
+      camX,
+      camY,
+      camZ,
+      6.4,
+      2.4,
+      4.6,
+      110,
+      54,
+      yaw
+    );
+    assert.ok(Math.abs(unproj.worldX - wx) < 1e-6, `yaw ${yaw} unproject worldX mismatch`);
+    assert.ok(Math.abs(unproj.worldY - wy) < 1e-6, `yaw ${yaw} unproject worldY mismatch`);
+
+    // Pressing Right must move strictly +screenX; pressing Up must move strictly -screenY
+    const rightDir = isometricDirectionalInput(1, 0, yaw);
+    const rightPt = projectIsometric(
+      camX + rightDir.dx,
+      camY + rightDir.dy,
+      camZ,
+      camX,
+      camY,
+      camZ,
+      6.4,
+      2.4,
+      4.6,
+      110,
+      54,
+      yaw
+    );
+    assert.ok(rightPt.x > 110 + 0.5 && Math.abs(rightPt.y - 54) < 1e-6, `yaw ${yaw} Right must move strictly +X on screen`);
+
+    const upDir = isometricDirectionalInput(0, -1, yaw);
+    const upPt = projectIsometric(
+      camX + upDir.dx,
+      camY + upDir.dy,
+      camZ,
+      camX,
+      camY,
+      camZ,
+      6.4,
+      2.4,
+      4.6,
+      110,
+      54,
+      yaw
+    );
+    assert.ok(upPt.y < 54 - 0.5 && Math.abs(upPt.x - 110) < 1e-6, `yaw ${yaw} Up must move strictly -Y on screen`);
+  }
+
+  // On Mount Fuji back slope (106, 26), camera yaw 2 (NW looking SE) places peak behind the player and downhill tiles in front
+  const world = new ProceduralWorld(774123, 'fuji-forest');
+  const px = 106.5;
+  const py = 26.5;
+  const playerZ = world.getTerrainElevation(Math.floor(px), Math.floor(py));
+  const peakDepthYaw0 = isoDepth(128, 74, 0) - isoDepth(px, py, 0);
+  const peakDepthYaw2 = isoDepth(128, 74, 2) - isoDepth(px, py, 2);
+  assert.ok(peakDepthYaw0 > 50, 'default yaw 0 places Mount Fuji peak far in front of player at (106, 26)');
+  assert.ok(peakDepthYaw2 < -50, 'rotated yaw 2 places Mount Fuji peak far behind player at (106, 26)');
+
+  // Check foreground line-of-sight tiles immediately toward camera in yaw 2 are NOT uphill of the player
+  for (let step = 1; step <= 4; step++) {
+    const off = unrotateIsoGrid(step, step, 2);
+    const fgZ = world.getTerrainElevation(Math.floor(px) + off.dx, Math.floor(py) + off.dy);
+    assert.ok(
+      fgZ <= playerZ + 0.5,
+      `yaw 2 foreground tile step ${step} at (${Math.floor(px) + off.dx}, ${Math.floor(py) + off.dy}) must not rise above player (${fgZ.toFixed(2)} vs ${playerZ.toFixed(2)})`
+    );
+  }
+
+  // Verify rendering back slope with yaw 2 has zero empty void gaps
+  const term = new AsciiTerminalBuffer();
+  const iso = new IsometricHybridRenderer();
+  iso.renderAsciiEnvironment(
+    term,
+    world,
+    {
+      camX: px,
+      camY: py,
+      camZ: playerZ,
+      playerX: px,
+      playerY: py,
+      playerZ,
+      playerGroundZ: playerZ,
+      playerAngle: 1.1,
+      walkDistance: 0,
+      timeOfDay: 0.5,
+      elapsedSec: 5,
+      stance: 'kaze',
+      slashProgress: 0,
+      slashComboStep: 0,
+      skillFlash: 0,
+      burstFlash: 0,
+      playerHitFlash: 0,
+      showHero: true,
+      equippedSword: SWORD_ORDER[0],
+      shieldActive: false,
+      shieldBlockFlash: 0,
+      parryActive: false,
+      parryFlash: 0,
+      riposteReady: false,
+      cycloneFlash: 0,
+      plungeFlash: 0,
+      dashTimer: 0,
+      weather: 'clear',
+      weatherIntensity: 0,
+      lightningFlash: 0,
+      season: 'winter',
+      snowBuildup: 0.67,
+      isoYaw: 2,
+      viewTransitionFlash: 0,
+    },
+    []
+  );
+  const db = (iso as unknown as { depthBuf: Float32Array }).depthBuf;
+  let unfilled = 0;
+  for (let i = 0; i < term.cols * term.rows; i++) {
+    if (db[i] < -999) unfilled++;
+  }
+  assert.equal(unfilled, 0, `2.5D Fuji back slope (yaw 2) must have zero empty void gaps (got ${unfilled})`);
+});
+
+test('2.5D continuous smooth isometric orbit keeps exact aiming, shortest-arc wrap, and zero void gaps across intermediate angles', () => {
+  const camX = 106.5;
+  const camY = 26.5;
+  const camZ = 13.0;
+  const wx = 110.4;
+  const wy = 31.2;
+  const wz = 14.1;
+
+  // Shortest-arc wrap across 0 / 2*PI boundary
+  assert.ok(Math.abs(shortestIsoAngleDelta(0.1, Math.PI * 2 - 0.1) + 0.2) < 1e-6);
+  assert.ok(Math.abs(shortestIsoAngleDelta(Math.PI * 2 - 0.1, 0.1) - 0.2) < 1e-6);
+
+  const testAngles = [0.27, Math.PI * 0.25, 1.31, Math.PI * 0.75, 3.92, 5.1];
+  for (const yawRad of testAngles) {
+    const p = projectIsometricRad(wx, wy, wz, camX, camY, camZ, 6.4, 2.4, 4.6, 110, 54, yawRad);
+    const u = unprojectIsometricToWorldRad(p.x, p.y, wz, camX, camY, camZ, 6.4, 2.4, 4.6, 110, 54, yawRad);
+    assert.ok(Math.abs(u.worldX - wx) < 1e-6, `yawRad ${yawRad} unproject worldX mismatch`);
+    assert.ok(Math.abs(u.worldY - wy) < 1e-6, `yawRad ${yawRad} unproject worldY mismatch`);
+    assert.ok(Number.isFinite(isoDepthRad(wx, wy, yawRad)));
+
+    const rightDir = isometricDirectionalInputRad(1, 0, yawRad);
+    const rightPt = projectIsometricRad(camX + rightDir.dx, camY + rightDir.dy, camZ, camX, camY, camZ, 6.4, 2.4, 4.6, 110, 54, yawRad);
+    assert.ok(rightPt.x > 110 + 0.5 && Math.abs(rightPt.y - 54) < 1e-6, `yawRad ${yawRad} Right must move strictly +X`);
+
+    const upDir = isometricDirectionalInputRad(0, -1, yawRad);
+    const upPt = projectIsometricRad(camX + upDir.dx, camY + upDir.dy, camZ, camX, camY, camZ, 6.4, 2.4, 4.6, 110, 54, yawRad);
+    assert.ok(upPt.y < 54 - 0.5 && Math.abs(upPt.x - 110) < 1e-6, `yawRad ${yawRad} Up must move strictly -Y`);
+  }
+
+  // Verify Mount Fuji renders seamlessly with zero internal seam holes throughout the entire animated orbit
+  // and zero total unfilled cells along the entire unobstructed downhill arc (150..255 deg).
+  const world = new ProceduralWorld(774123, 'fuji-forest');
+  const term = new AsciiTerminalBuffer();
+  const iso = new IsometricHybridRenderer();
+  const playerZ = world.getTerrainElevation(Math.floor(camX), Math.floor(camY));
+  for (const deg of [0, 22.5, 45, 67.5, 90, 135, 150, 165, 180, 195, 210, 225, 240, 255]) {
+    const yawRad = (deg * Math.PI) / 180;
+    iso.renderAsciiEnvironment(
+      term,
+      world,
+      {
+        camX,
+        camY,
+        camZ: playerZ,
+        playerX: camX,
+        playerY: camY,
+        playerZ,
+        playerGroundZ: playerZ,
+        playerAngle: 1.1,
+        walkDistance: 0,
+        timeOfDay: 0.5,
+        elapsedSec: 6,
+        stance: 'kaze',
+        slashProgress: 0,
+        slashComboStep: 0,
+        skillFlash: 0,
+        burstFlash: 0,
+        playerHitFlash: 0,
+        showHero: true,
+        equippedSword: SWORD_ORDER[0],
+        shieldActive: false,
+        shieldBlockFlash: 0,
+        parryActive: false,
+        parryFlash: 0,
+        riposteReady: false,
+        cycloneFlash: 0,
+        plungeFlash: 0,
+        dashTimer: 0,
+        weather: 'clear',
+        weatherIntensity: 0,
+        lightningFlash: 0,
+        season: 'winter',
+        snowBuildup: 0.67,
+        isoYawRad: yawRad,
+        isoRotating: deg % 90 === 0 ? 0 : 1,
+        viewTransitionFlash: 0,
+      },
+      []
+    );
+    const db = (iso as unknown as { depthBuf: Float32Array }).depthBuf;
+    let unfilled = 0;
+    let internalHoles = 0;
+    for (let r = 0; r < term.rows; r++) {
+      for (let c = 0; c < term.cols; c++) {
+        const i = r * term.cols + c;
+        if (db[i] < -999) {
+          unfilled++;
+          if (r > 0 && r < term.rows - 1 && c > 0 && c < term.cols - 1) {
+            if (
+              db[i - 1] > -999 &&
+              db[i + 1] > -999 &&
+              db[i - term.cols] > -999 &&
+              db[i + term.cols] > -999
+            ) {
+              internalHoles++;
+            }
+          }
+        }
+      }
+    }
+    assert.equal(internalHoles, 0, `2.5D Fuji smooth orbit at ${deg} deg must have zero internal seam holes`);
+    if (deg >= 150 && deg <= 255) {
+      assert.equal(unfilled, 0, `2.5D Fuji downhill orbit at ${deg} deg must have zero empty void gaps (got ${unfilled})`);
+    }
+  }
+});
+
 

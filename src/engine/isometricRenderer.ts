@@ -4,9 +4,15 @@ import {
   applySobelEdgePass,
   computeAtmosphericIsoColor,
   getTileElevationInfo,
+  isoDepth,
+  isoDepthRad,
+  isoYawStepsToRadians,
   mapLuminanceToAscii,
-  projectIsometric,
-  unprojectIsometricToWorld,
+  normalizeIsoAngleRad,
+  projectIsometricRad,
+  unprojectIsometricToWorldRad,
+  unrotateIsoGrid,
+  unrotateIsoGridRad,
 } from './isometric25d';
 import { drawCrispCrocodile25D, drawCrispEnemy25D } from './isometricEntities25d';
 import { getAmbientLight } from './lighting';
@@ -98,6 +104,9 @@ export interface IsometricViewParams {
   valleyDeath?: ValleyDeathAnimState | null;
   summitViewpoint?: boolean;
   bushDisturbances?: ReadonlyMap<number, BushDisturbance>;
+  isoYaw?: number;
+  isoYawRad?: number;
+  isoRotating?: number;
   viewTransitionFlash: number;
 }
 
@@ -363,6 +372,11 @@ export class IsometricHybridRenderer {
   private faceBuf = new Uint8Array(1);
   private lastCols = 220;
   private lastRows = 100;
+  private lastIsoYawRad = 0;
+  private rotTileX = new Int32Array(0);
+  private rotTileY = new Int32Array(0);
+  private rotTileD = new Float32Array(0);
+  private rotTileIdx = new Int32Array(0);
 
   private ensureBuffers(cols: number, rows: number): void {
     const size = cols * rows;
@@ -376,6 +390,15 @@ export class IsometricHybridRenderer {
     this.lastRows = rows;
   }
 
+  private ensureRotScratch(cap: number): void {
+    if (this.rotTileX.length < cap) {
+      this.rotTileX = new Int32Array(cap);
+      this.rotTileY = new Int32Array(cap);
+      this.rotTileD = new Float32Array(cap);
+      this.rotTileIdx = new Int32Array(cap);
+    }
+  }
+
   /**
    * Unprojects a canvas pixel (mouse hover / click) back into world (x, y) coordinates.
    */
@@ -387,11 +410,13 @@ export class IsometricHybridRenderer {
     camX: number,
     camY: number,
     camZ: number,
-    planeZ: number
+    planeZ: number,
+    isoYawRad?: number
   ): { worldX: number; worldY: number } {
     const scaleX = canvasW / Math.max(1, this.lastCols);
     const scaleY = canvasH / Math.max(1, this.lastRows);
-    return unprojectIsometricToWorld(
+    const yawRad = isoYawRad !== undefined ? isoYawRad : this.lastIsoYawRad;
+    return unprojectIsometricToWorldRad(
       canvasX,
       canvasY,
       planeZ,
@@ -402,7 +427,8 @@ export class IsometricHybridRenderer {
       this.tileHCells * scaleY,
       this.heightScaleCells * scaleY,
       canvasW * 0.5,
-      canvasH * 0.54
+      canvasH * 0.54,
+      yawRad
     );
   }
 
@@ -421,6 +447,14 @@ export class IsometricHybridRenderer {
     const cols = terminal.cols;
     const rows = terminal.rows;
     this.ensureBuffers(cols, rows);
+
+    const isoYawRad =
+      view.isoYawRad !== undefined
+        ? normalizeIsoAngleRad(view.isoYawRad)
+        : isoYawStepsToRadians(view.isoYaw ?? 0);
+    this.lastIsoYawRad = isoYawRad;
+    const isCardinal = Math.abs(Math.sin(2 * isoYawRad)) < 0.002;
+    const isoYaw = Math.round(isoYawRad / (Math.PI * 0.5)) & 3;
 
     this.heightBuf.fill(-4);
     this.depthBuf.fill(-9999);
@@ -512,30 +546,105 @@ export class IsometricHybridRenderer {
 
     // Cover full viewport diamond with safe overdraw margin for tall walls, snow mountains & sloped Fuji flanks
     const radius = isFujiTheme ? 23 : 19;
-    const minX = baseTileX - radius;
-    const maxX = baseTileX + radius;
-    const minY = baseTileY - radius;
-    const maxY = baseTileY + radius;
+    const minS = -2 * radius;
+    const maxS = 2 * radius;
 
-    // Back-to-Front Painter's Algorithm strictly ordered by isometric diagonal depth s = tx + ty
-    const minS = minX + minY;
-    const maxS = maxX + maxY;
+    // Continuous basis vectors for unit tile (+1,0) -> (ax, ay) and (0,+1) -> (bx, by) on screen
+    const yawCos = Math.cos(isoYawRad);
+    const yawSin = Math.sin(isoYawRad);
+    const ax = (yawCos + yawSin) * tileW;
+    const ay = (yawCos - yawSin) * tileH;
+    const bx = (yawSin - yawCos) * tileW;
+    const by = (yawSin + yawCos) * tileH;
+    const det = ax * by - ay * bx;
+    const invDet = Math.abs(det) > 0.0001 ? 1 / det : 0;
+    const halfSpanX = 0.5 * (Math.abs(ax) + Math.abs(bx));
+    const halfSpanY = 0.5 * (Math.abs(ay) + Math.abs(by));
+
+    // Screen-space upper-left light offsets mapped into world coordinates for consistent shading in all angles
+    const shOff1 = isCardinal
+      ? unrotateIsoGrid(-1, 0, isoYaw)
+      : (() => {
+          const r = unrotateIsoGridRad(-1, 0, isoYawRad);
+          return { dx: Math.round(r.dx), dy: Math.round(r.dy) };
+        })();
+    const shOff2 = isCardinal
+      ? unrotateIsoGrid(0, -1, isoYaw)
+      : (() => {
+          const r = unrotateIsoGridRad(0, -1, isoYawRad);
+          return { dx: Math.round(r.dx), dy: Math.round(r.dy) };
+        })();
+    const shOff3 = isCardinal
+      ? unrotateIsoGrid(-1, -1, isoYaw)
+      : (() => {
+          const r = unrotateIsoGridRad(-1, -1, isoYawRad);
+          return { dx: Math.round(r.dx), dy: Math.round(r.dy) };
+        })();
 
     const ambientLevel = Math.max(0.45, (ambient.r + ambient.g + ambient.b) / 3);
-    // When the player walks inside a monument hall, lower foreground (SE) MonumentWalls to a clean RPG cutaway height
+    // When the player walks inside a monument hall, lower foreground MonumentWalls to a clean RPG cutaway height
     const activeInteriorMon =
       world.monuments.find((m) => isPointInsideMonumentInterior(view.playerX, view.playerY, m)) ??
       null;
+    const activeMonDepth = activeInteriorMon
+      ? isoDepthRad(activeInteriorMon.x, activeInteriorMon.y, isoYawRad)
+      : 0;
 
-    for (let s = minS; s <= maxS; s++) {
-      const startX = Math.max(minX, s - maxY);
-      const endX = Math.min(maxX, s - minY);
+    // Build strict Back-to-Front Painter's Algorithm traversal list:
+    // - Fast integer diagonal loop when aligned on a cardinal angle
+    // - Exact continuous depth-sorted traversal while smoothly orbiting between cardinal angles
+    const spanDiam = 2 * radius + 1;
+    let rotCount = 0;
+    let rotSorted: number[] | null = null;
+    if (!isCardinal) {
+      this.ensureRotScratch(spanDiam * spanDiam);
+      const maxD = radius + 2.8;
+      for (let dy = -radius; dy <= radius; dy++) {
+        const ty0 = baseTileY + dy;
+        for (let dx = -radius; dx <= radius; dx++) {
+          const tx0 = baseTileX + dx;
+          if (Math.hypot(tx0 + 0.5 - view.camX, ty0 + 0.5 - view.camY) > maxD) continue;
+          this.rotTileX[rotCount] = tx0;
+          this.rotTileY[rotCount] = ty0;
+          this.rotTileD[rotCount] = isoDepthRad(tx0 + 0.5, ty0 + 0.5, isoYawRad);
+          this.rotTileIdx[rotCount] = rotCount;
+          rotCount++;
+        }
+      }
+      const order = Array.from(this.rotTileIdx.subarray(0, rotCount));
+      const depths = this.rotTileD;
+      order.sort((i, j) => depths[i] - depths[j]);
+      rotSorted = order;
+    }
 
-      for (let tx = startX; tx <= endX; tx++) {
-        const ty = s - tx;
-        const distFromCam = Math.hypot(tx + 0.5 - view.camX, ty + 0.5 - view.camY);
-        if (distFromCam > radius + 2.5) continue;
+    const totalIter = isCardinal ? spanDiam * spanDiam : rotCount;
+    let iterS = minS;
+    let iterRx = Math.max(-radius, iterS - radius);
 
+    for (let stepIdx = 0; stepIdx < totalIter; stepIdx++) {
+      let tx: number;
+      let ty: number;
+      if (isCardinal) {
+        const endRx = Math.min(radius, iterS + radius);
+        const ry = iterS - iterRx;
+        const wOff = unrotateIsoGrid(iterRx, ry, isoYaw);
+        tx = baseTileX + wOff.dx;
+        ty = baseTileY + wOff.dy;
+        iterRx++;
+        if (iterRx > endRx) {
+          iterS++;
+          iterRx = Math.max(-radius, iterS - radius);
+        }
+      } else {
+        const k = rotSorted![stepIdx];
+        tx = this.rotTileX[k];
+        ty = this.rotTileY[k];
+      }
+
+      const distFromCam = Math.hypot(tx + 0.5 - view.camX, ty + 0.5 - view.camY);
+      if (isCardinal && distFromCam > radius + 2.5) continue;
+
+      {
         const tile = getTile(tx, ty);
         const rawElev = getTileElevationInfo(tile, tx, ty, getTile, getBaseElev);
         const isCutawayWall =
@@ -543,11 +652,11 @@ export class IsometricHybridRenderer {
           tile === TileType.MonumentWall &&
           Math.abs(tx - activeInteriorMon.x) <= activeInteriorMon.interiorRadius + 1 &&
           Math.abs(ty - activeInteriorMon.y) <= activeInteriorMon.interiorRadius + 1 &&
-          tx + ty > activeInteriorMon.x + activeInteriorMon.y + 1;
+          isoDepthRad(tx, ty, isoYawRad) > activeMonDepth + 1;
         const elev = isCutawayWall ? { ...rawElev, topZ: 1.12 } : rawElev;
 
         // Quick screen frustum cull
-        const centerProj = projectIsometric(
+        const centerProj = projectIsometricRad(
           tx + 0.5,
           ty + 0.5,
           elev.topZ,
@@ -558,7 +667,8 @@ export class IsometricHybridRenderer {
           tileH,
           hScale,
           centerX,
-          centerY
+          centerY,
+          isoYawRad
         );
         const yCullPad = hScale * (isFujiTheme ? 28.0 : 5.5);
         if (
@@ -570,27 +680,45 @@ export class IsometricHybridRenderer {
           continue;
         }
 
-        // Compute directional cast shadow from taller neighboring blocks to the NW (-x, -y)
+        // Compute directional cast shadow from taller neighboring blocks to the screen upper-left
         let shadowFactor = 1.0;
         if (!elev.isWall) {
           if (isFujiTheme) {
-            const g1 = world.getTerrainElevation(tx - 1, ty);
-            const g2 = world.getTerrainElevation(tx, ty - 1);
-            const g3 = world.getTerrainElevation(tx - 1, ty - 1);
+            const g1 = world.getTerrainElevation(tx + shOff1.dx, ty + shOff1.dy);
+            const g2 = world.getTerrainElevation(tx + shOff2.dx, ty + shOff2.dy);
+            const g3 = world.getTerrainElevation(tx + shOff3.dx, ty + shOff3.dy);
             const maxSlopeG = Math.max(g1, g2, g3);
             const underTree =
-              getTile(tx - 1, ty) === TileType.FujiTree ||
-              getTile(tx, ty - 1) === TileType.FujiTree ||
-              getTile(tx - 1, ty - 1) === TileType.FujiTree;
+              getTile(tx + shOff1.dx, ty + shOff1.dy) === TileType.FujiTree ||
+              getTile(tx + shOff2.dx, ty + shOff2.dy) === TileType.FujiTree ||
+              getTile(tx + shOff3.dx, ty + shOff3.dy) === TileType.FujiTree;
             if (maxSlopeG > elev.groundZ + 1.15) {
               shadowFactor = 0.72;
             } else if (underTree) {
               shadowFactor = 0.82;
             }
           } else {
-            const nw1 = getTileElevationInfo(getTile(tx - 1, ty), tx - 1, ty, getTile, getBaseElev).topZ;
-            const nw2 = getTileElevationInfo(getTile(tx, ty - 1), tx, ty - 1, getTile, getBaseElev).topZ;
-            const nw3 = getTileElevationInfo(getTile(tx - 1, ty - 1), tx - 1, ty - 1, getTile, getBaseElev).topZ;
+            const nw1 = getTileElevationInfo(
+              getTile(tx + shOff1.dx, ty + shOff1.dy),
+              tx + shOff1.dx,
+              ty + shOff1.dy,
+              getTile,
+              getBaseElev
+            ).topZ;
+            const nw2 = getTileElevationInfo(
+              getTile(tx + shOff2.dx, ty + shOff2.dy),
+              tx + shOff2.dx,
+              ty + shOff2.dy,
+              getTile,
+              getBaseElev
+            ).topZ;
+            const nw3 = getTileElevationInfo(
+              getTile(tx + shOff3.dx, ty + shOff3.dy),
+              tx + shOff3.dx,
+              ty + shOff3.dy,
+              getTile,
+              getBaseElev
+            ).topZ;
             const maxNeighbor = Math.max(nw1, nw2, nw3);
             if (maxNeighbor > elev.groundZ + 0.85) {
               shadowFactor = 0.44;
@@ -819,7 +947,7 @@ export class IsometricHybridRenderer {
             basePalette.emissive ||
             (canyonRainWaterZ !== null && tile !== TileType.Water),
         };
-        const depth = tx + ty;
+        const depth = isCardinal ? isoDepth(tx, ty, isoYaw) : isoDepthRad(tx, ty, isoYawRad);
 
         const wfSite =
           tile === TileType.Waterfall || tile === TileType.GiantWaterfall || tile === TileType.RockWall
@@ -926,7 +1054,7 @@ export class IsometricHybridRenderer {
             : baseTopZ;
 
         // Project top diamond center and bottom base center
-        const topPt = projectIsometric(
+        const topPt = projectIsometricRad(
           tx + 0.5,
           ty + 0.5,
           topZ,
@@ -937,9 +1065,10 @@ export class IsometricHybridRenderer {
           tileH,
           hScale,
           centerX,
-          centerY
+          centerY,
+          isoYawRad
         );
-        const botPt = projectIsometric(
+        const botPt = projectIsometricRad(
           tx + 0.5,
           ty + 0.5,
           baseZ,
@@ -950,7 +1079,8 @@ export class IsometricHybridRenderer {
           tileH,
           hScale,
           centerX,
-          centerY
+          centerY,
+          isoYawRad
         );
 
         const extrudeRows = Math.max(0, Math.round(botPt.y - topPt.y));
@@ -971,32 +1101,27 @@ export class IsometricHybridRenderer {
             (isValleyTheme && elev.groundZ > -1.0) ||
             isFujiTheme);
         if (shouldExtrude) {
-          const minC = Math.max(0, Math.floor(topPt.x - tileW));
-          const maxC = Math.min(cols - 1, Math.ceil(topPt.x + tileW));
           const hasWallBlood =
             elev.isWall && battleDecals !== undefined && battleDecals.hasWallDecalsOnTile(tx, ty);
           const isWaterfallTile = tile === TileType.Waterfall || tile === TileType.GiantWaterfall;
 
-          for (let col = minC; col <= maxC; col++) {
-            const relX = (col - topPt.x) / tileW; // -1..+1
-            if (Math.abs(relX) > 1.0) continue;
-
-            const isLeftFace = relX < 0;
-            const wallU = isLeftFace ? Math.max(0, Math.min(1, relX + 1)) : Math.max(0, Math.min(1, 1 - relX));
-            // Lower edge of the top diamond at this column: y_rim = topPt.y + tileH * (1 - |relX|)
-            const rimY = topPt.y + tileH * (1 - Math.abs(relX));
+          const drawExtrudeCol = (
+            col: number,
+            rimY: number,
+            isLeftFace: boolean,
+            wallU: number,
+            faceLightScale: number
+          ) => {
+            if (col < 0 || col >= cols) return;
             const rStart = Math.max(0, Math.ceil(rimY));
             const rEnd = Math.min(rows - 1, Math.floor(rimY + extrudeRows));
-
-            // Directional shading: Left SW face catches ice-blue/amber light; Right SE face falls into deep teal shadow
             const faceLight = isWaterfallTile
               ? (isLeftFace ? 1.18 : 0.92) * ambientLevel
-              : (isLeftFace ? 0.94 : 0.36) * ambientLevel;
+              : faceLightScale * ambientLevel;
             const faceId = isLeftFace ? 2 : 3;
 
             for (let row = rStart; row <= rEnd; row++) {
               const fracV = (row - rimY) / Math.max(1, extrudeRows);
-              // Subtle vertical AO darkening near ground contact + horizontal stone mortar/plank bands
               const ao = isWaterfallTile ? 1.0 : 1.0 - fracV * 0.28;
               const brickBand = elev.isWall && Math.floor(fracV * 5) % 2 === 0 ? 1.06 : 0.94;
               const stairBand = elev.isStair && Math.floor(fracV * 3) % 2 === 0 ? 1.18 : 0.85;
@@ -1024,11 +1149,10 @@ export class IsometricHybridRenderer {
               let bold = colShaded.luminance > 0.72 ? 1 : 0;
 
               if (isWaterfallTile) {
-                // Animated downward-rushing glacial waterfall curtain + churning white foam base!
                 const streamPhase = (fracV * 3.5 - view.elapsedSec * 2.8 + Math.sin(col * 0.9) * 0.35) % 1;
                 const sWrap = streamPhase < 0 ? streamPhase + 1 : streamPhase;
                 if (fracV > 0.78) {
-                  ch = (col + Math.floor(view.elapsedSec * 12)) % 2 === 0 ? 42 : 126; // '*' '~' foam mist
+                  ch = (col + Math.floor(view.elapsedSec * 12)) % 2 === 0 ? 42 : 126;
                   fr = 246 * distAtten;
                   fg = 252 * distAtten;
                   fb = 255 * distAtten;
@@ -1038,7 +1162,7 @@ export class IsometricHybridRenderer {
                   bold = 1;
                 } else {
                   const bright = sWrap < 0.34;
-                  ch = bright ? (sWrap < 0.16 ? 33 : 124) : 58; // '!' '|' ':'
+                  ch = bright ? (sWrap < 0.16 ? 33 : 124) : 58;
                   fr = (bright ? 236 : 128) * distAtten;
                   fg = (bright ? 250 : 216) * distAtten;
                   fb = 255 * distAtten;
@@ -1079,14 +1203,60 @@ export class IsometricHybridRenderer {
               this.depthBuf[idx] = depth + (elev.isWall ? 0.45 : 0.05);
               this.faceBuf[idx] = faceId;
             }
+          };
+
+          if (isCardinal) {
+            const minC = Math.max(0, Math.floor(topPt.x - tileW));
+            const maxC = Math.min(cols - 1, Math.ceil(topPt.x + tileW));
+            for (let col = minC; col <= maxC; col++) {
+              const relX = (col - topPt.x) / tileW;
+              if (Math.abs(relX) > 1.0) continue;
+              const isLeftFace = relX < 0;
+              const wallU = isLeftFace ? Math.max(0, Math.min(1, relX + 1)) : Math.max(0, Math.min(1, 1 - relX));
+              const rimY = topPt.y + tileH * (1 - Math.abs(relX));
+              drawExtrudeCol(col, rimY, isLeftFace, wallU, isLeftFace ? 0.94 : 0.36);
+            }
+          } else {
+            // Exact continuous-angle front-facing edges of the rotated square (clockwise order)
+            const c0x = topPt.x + (-ax - bx) * 0.5;
+            const c0y = topPt.y + (-ay - by) * 0.5;
+            const c1x = topPt.x + (ax - bx) * 0.5;
+            const c1y = topPt.y + (ay - by) * 0.5;
+            const c2x = topPt.x + (ax + bx) * 0.5;
+            const c2y = topPt.y + (ay + by) * 0.5;
+            const c3x = topPt.x + (-ax + bx) * 0.5;
+            const c3y = topPt.y + (-ay + by) * 0.5;
+            const corners: [number, number, number, number][] = [
+              [c0x, c0y, c1x, c1y],
+              [c1x, c1y, c2x, c2y],
+              [c2x, c2y, c3x, c3y],
+              [c3x, c3y, c0x, c0y],
+            ];
+            for (let e = 0; e < 4; e++) {
+              const [ex0, ey0, ex1, ey1] = corners[e];
+              const edx = ex1 - ex0;
+              if (edx >= -0.001) continue; // Only bottom (front-facing) edges visible from camera
+              const edy = ey1 - ey0;
+              // Smooth screen-normal shading: edge leaning down-right (left face) catches upper-left light
+              const slopeN = -edy / Math.max(0.01, Math.hypot(edx, edy));
+              const isLeftFace = slopeN > 0;
+              const faceLightScale = 0.65 + slopeN * 0.32;
+              const colMin = Math.max(0, Math.floor(ex1 - 0.35));
+              const colMax = Math.min(cols - 1, Math.ceil(ex0 + 0.35));
+              for (let col = colMin; col <= colMax; col++) {
+                const t = Math.max(0, Math.min(1, (col - ex0) / edx));
+                const rimY = ey0 + edy * t;
+                drawExtrudeCol(col, rimY, isLeftFace, t, faceLightScale);
+              }
+            }
           }
         }
 
-        // 2. Isometric Top Diamond Surface (Floor, Terrace, Stepped Stairs, Wall Roof, Water)
-        const minC = Math.max(0, Math.floor(topPt.x - tileW));
-        const maxC = Math.min(cols - 1, Math.ceil(topPt.x + tileW));
-        const minR = Math.max(0, Math.floor(topPt.y - tileH));
-        const maxR = Math.min(rows - 1, Math.ceil(topPt.y + tileH));
+        // 2. Isometric Top Diamond / Rotated Parallelogram Surface
+        const minC = Math.max(0, Math.floor(topPt.x - (isCardinal ? tileW : halfSpanX + 0.8)));
+        const maxC = Math.min(cols - 1, Math.ceil(topPt.x + (isCardinal ? tileW : halfSpanX + 0.8)));
+        const minR = Math.max(0, Math.floor(topPt.y - (isCardinal ? tileH : halfSpanY + 0.8)));
+        const maxR = Math.min(rows - 1, Math.ceil(topPt.y + (isCardinal ? tileH : halfSpanY + 0.8)));
 
         // Warm sacred radiance lift on enclosed monument interior floors & archways vs darker outdoors
         let sanctumGlowStrength = 0;
@@ -1111,15 +1281,26 @@ export class IsometricHybridRenderer {
         const floorPointScale = elev.isWall || palette.emissive ? 1.0 : isMonInteriorTile ? 0.82 : 0.52;
         const hasGroundBlood =
           !elev.isWall && battleDecals !== undefined && battleDecals.hasGroundDecalsOnTile(tx, ty);
+        const rotPad = isFujiTheme ? 0.57 : 0.54;
 
         for (let row = minR; row <= maxR; row++) {
-          const relY = (row - topPt.y) / tileH; // -1..+1
+          const dyPx = row - topPt.y;
+          const relY = dyPx / tileH;
           const absY = Math.abs(relY);
-          if (absY > 1.0) continue;
+          if (isCardinal && absY > 1.0) continue;
 
           for (let col = minC; col <= maxC; col++) {
-            const relX = (col - topPt.x) / tileW;
-            if (Math.abs(relX) + absY > (isFujiTheme ? 1.1 : 1.04)) continue;
+            const dxPx = col - topPt.x;
+            const relX = dxPx / tileW;
+            let localU = 0;
+            let localV = 0;
+            if (isCardinal) {
+              if (Math.abs(relX) + absY > (isFujiTheme ? 1.1 : 1.04)) continue;
+            } else {
+              localU = (dxPx * by - dyPx * bx) * invDet;
+              localV = (-dxPx * ay + dyPx * ax) * invDet;
+              if (Math.abs(localU) > rotPad || Math.abs(localV) > rotPad) continue;
+            }
 
             // Micro surface detail: stair treads, stone flagstones, water wave glints, bamboo canopy
             let micro = 1.0;
@@ -1130,10 +1311,12 @@ export class IsometricHybridRenderer {
               const ripple = Math.sin(relX * 5 + relY * 4 + view.elapsedSec * 3.4 + tx + ty);
               micro = 0.85 + ripple * 0.22;
             } else if (tile === TileType.StoneFloor || tile === TileType.StoneRoad) {
-              const checker = ((Math.floor(relX * 2) + Math.floor(relY * 2)) & 1) === 0;
+              const checker = isCardinal
+                ? ((Math.floor(relX * 2) + Math.floor(relY * 2)) & 1) === 0
+                : ((Math.floor(localU * 4) + Math.floor(localV * 4)) & 1) === 0;
               micro = checker ? 1.06 : 0.88;
             } else if (tile === TileType.SakuraTree || tile === TileType.Bamboo) {
-              const d = Math.hypot(relX, relY);
+              const d = isCardinal ? Math.hypot(relX, relY) : Math.hypot(localU * 2, localV * 2);
               micro = 1.12 - d * 0.32;
             }
 
@@ -1165,7 +1348,6 @@ export class IsometricHybridRenderer {
             let bb = colShaded.bb;
             let bold = lumBoost > 0.74 ? 1 : 0;
 
-            // Infuse warm sacred amber-gold light into interior monument floors so they contrast softly with cooler dark terrain
             if (sanctumGlowStrength > 0.01) {
               const wMix = Math.min(0.55, sanctumGlowStrength * 0.78) * distAtten;
               fr = Math.min(255, fr * (1 - wMix * 0.55) + sanctumGlowR * wMix * 0.88);
@@ -1177,8 +1359,16 @@ export class IsometricHybridRenderer {
             }
 
             if (hasGroundBlood && battleDecals) {
-              const fx = Math.max(0, Math.min(0.999, 0.5 + (relX + relY) * 0.5));
-              const fy = Math.max(0, Math.min(0.999, 0.5 + (relY - relX) * 0.5));
+              let fx: number;
+              let fy: number;
+              if (isCardinal) {
+                const decalOff = unrotateIsoGrid(0.5 * (relX + relY), 0.5 * (relY - relX), isoYaw);
+                fx = Math.max(0, Math.min(0.999, 0.5 + decalOff.dx));
+                fy = Math.max(0, Math.min(0.999, 0.5 + decalOff.dy));
+              } else {
+                fx = Math.max(0, Math.min(0.999, 0.5 + localU));
+                fy = Math.max(0, Math.min(0.999, 0.5 + localV));
+              }
               const splat = battleDecals.sampleGroundDecal(tx, ty, fx, fy);
               if (splat) {
                 const a = splat.alpha;
@@ -1269,7 +1459,7 @@ export class IsometricHybridRenderer {
       const petalsPerTree = Math.max(4, Math.round(14 * sakuraProximity));
       for (let ti = 0; ti < nearbyTrees.length; ti++) {
         const tree = nearbyTrees[ti];
-        const treePt = projectIsometric(
+        const treePt = projectIsometricRad(
           tree.x,
           tree.y,
           1.45,
@@ -1280,7 +1470,10 @@ export class IsometricHybridRenderer {
           tileH,
           hScale,
           centerX,
-          centerY
+          centerY,
+          view.isoYawRad !== undefined
+            ? normalizeIsoAngleRad(view.isoYawRad)
+            : isoYawStepsToRadians(view.isoYaw ?? 0)
         );
         const spreadX = tileW * 2.3;
         const spreadY = tileH * 2.8;
@@ -1564,8 +1757,15 @@ export class IsometricHybridRenderer {
     const centerPxX = canvasW * 0.5;
     const centerPxY = canvasH * 0.54;
 
+    const isoYawRad =
+      view.isoYawRad !== undefined
+        ? normalizeIsoAngleRad(view.isoYawRad)
+        : isoYawStepsToRadians(view.isoYaw ?? 0);
+    this.lastIsoYawRad = isoYawRad;
+    const depthOf = (wx: number, wy: number) => isoDepthRad(wx, wy, isoYawRad);
+
     const proj = (wx: number, wy: number, wz: number) =>
-      projectIsometric(
+      projectIsometricRad(
         wx,
         wy,
         wz,
@@ -1576,7 +1776,8 @@ export class IsometricHybridRenderer {
         tileHPx,
         heightScalePx,
         centerPxX,
-        centerPxY
+        centerPxY,
+        isoYawRad
       );
 
     const getTile = (x: number, y: number) => world.getTile(x, y);
@@ -1612,6 +1813,7 @@ export class IsometricHybridRenderer {
       wx: number;
       wy: number;
       wz: number;
+      isHero?: boolean;
       skipWallOcclusion?: boolean;
       waterfallOcclusion?: {
         topPxY: number;
@@ -1637,7 +1839,7 @@ export class IsometricHybridRenderer {
             const pyW = ty + 0.5;
             const sway = Math.sin(view.elapsedSec * 1.9 + tx * 0.7 + ty * 1.1) * 2.4;
             items.push({
-              depth: pxW + pyW + 0.08,
+              depth: depthOf(pxW, pyW) + 0.08,
               wx: pxW,
               wy: pyW,
               wz: gZ + 1.8,
@@ -1712,7 +1914,7 @@ export class IsometricHybridRenderer {
             const topPtPre = proj(pxW, pyW, gZ);
             const botPtPre = proj(pxW, pyW, botZ);
             items.push({
-              depth: pxW + pyW + 0.12,
+              depth: depthOf(pxW, pyW) + 0.12,
               wx: pxW,
               wy: pyW,
               wz: botZ,
@@ -1780,7 +1982,7 @@ export class IsometricHybridRenderer {
             const seed = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
             const spireScale = 0.88 + (seed % 32) / 100;
             items.push({
-              depth: pxW + pyW + 0.1,
+              depth: depthOf(pxW, pyW) + 0.1,
               wx: pxW,
               wy: pyW,
               wz: gZ + 1.9,
@@ -1846,7 +2048,7 @@ export class IsometricHybridRenderer {
             const leftArmH = 26 + ((seed >> 4) % 14);
             const rightArmH = 22 + ((seed >> 7) % 16);
             items.push({
-              depth: pxW + pyW + 0.12,
+              depth: depthOf(pxW, pyW) + 0.12,
               wx: pxW,
               wy: pyW,
               wz: gZ + 1.6,
@@ -1947,7 +2149,7 @@ export class IsometricHybridRenderer {
             const seed = ((tx * 73856093) ^ (ty * 19349663)) >>> 0;
             const species = seed % 3;
             items.push({
-              depth: pxW + pyW + 0.05,
+              depth: depthOf(pxW, pyW) + 0.05,
               wx: pxW,
               wy: pyW,
               wz: gZ + 0.4,
@@ -2050,7 +2252,7 @@ export class IsometricHybridRenderer {
             ];
             const [petalLit, petalDeep, centerCol] = petalColors[species];
             items.push({
-              depth: pxW + pyW + 0.04,
+              depth: depthOf(pxW, pyW) + 0.04,
               wx: pxW,
               wy: pyW,
               wz: gZ + 0.35,
@@ -2115,7 +2317,7 @@ export class IsometricHybridRenderer {
             const tScale = 0.92 + (seed % 28) / 100;
             const blossomCol = ['#f472b6', '#facc15', '#c084fc', '#fb7185'][seed % 4];
             items.push({
-              depth: pxW + pyW + 0.14,
+              depth: depthOf(pxW, pyW) + 0.14,
               wx: pxW,
               wy: pyW,
               wz: gZ + 2.2,
@@ -2203,7 +2405,7 @@ export class IsometricHybridRenderer {
             const botPtPre = proj(pxW, pyW, botZ);
             const poolPtPre = proj(pxW + fx * 0.62, pyW + fy * 0.62, botZ);
             items.push({
-              depth: pxW + pyW + 0.08,
+              depth: depthOf(pxW, pyW) + 0.08,
               wx: pxW,
               wy: pyW,
               wz: botZ,
@@ -2290,7 +2492,7 @@ export class IsometricHybridRenderer {
             const pyW = ty + 0.5;
             const unlocked = Boolean(view.secretCaveUnlocked);
             items.push({
-              depth: pxW + pyW + 0.25,
+              depth: depthOf(pxW, pyW) + 0.25,
               wx: pxW,
               wy: pyW,
               wz: gZ + 1.4,
@@ -2380,7 +2582,7 @@ export class IsometricHybridRenderer {
             if (edgeN || edgeS || edgeW || edgeE) {
               const hasDeckLamp = ((tx + ty) & 3) === 0;
               items.push({
-                depth: pxW + pyW + 0.35,
+                depth: depthOf(pxW, pyW) + 0.35,
                 wx: pxW,
                 wy: pyW,
                 wz: gZ + 0.72,
@@ -2484,7 +2686,7 @@ export class IsometricHybridRenderer {
             const activated = sh?.attuned ?? false;
             const label = sh?.name ?? 'Checkpoint';
             items.push({
-              depth: pxW + pyW + 0.25,
+              depth: depthOf(pxW, pyW) + 0.25,
               wx: pxW,
               wy: pyW,
               wz: gZ + 1.2,
@@ -2574,7 +2776,7 @@ export class IsometricHybridRenderer {
               const submergedByRain = rainWaterZ !== null && !isTallRock && rainWaterZ > propBaseZ + 0.65;
               if (!submergedByRain) {
                 items.push({
-                  depth: pxW + pyW + 0.04,
+                  depth: depthOf(pxW, pyW) + 0.04,
                   wx: pxW,
                   wy: pyW,
                   wz: propBaseZ + (isTallRock ? 1.0 : 0.35),
@@ -2719,7 +2921,7 @@ export class IsometricHybridRenderer {
             } else if (rainWaterZ !== null && roll % 5 === 0) {
               // Concentric rain ripples across rainwater pooled in the deep canyon gorge (ONLY when raining!)
               items.push({
-                depth: pxW + pyW + 0.02,
+                depth: depthOf(pxW, pyW) + 0.02,
                 wx: pxW,
                 wy: pyW,
                 wz: rainWaterZ + 0.04,
@@ -2757,7 +2959,7 @@ export class IsometricHybridRenderer {
               const pxW = tx + 0.5;
               const pyW = ty + 0.5;
               items.push({
-                depth: pxW + pyW + 0.02,
+                depth: depthOf(pxW, pyW) + 0.02,
                 wx: pxW,
                 wy: pyW,
                 wz: waterZ + 0.04,
@@ -2789,7 +2991,7 @@ export class IsometricHybridRenderer {
               const pxW = tx + 0.5;
               const pyW = ty + 0.5;
               items.push({
-                depth: pxW + pyW + 0.03,
+                depth: depthOf(pxW, pyW) + 0.03,
                 wx: pxW,
                 wy: pyW,
                 wz: gZ + 0.2,
@@ -2834,7 +3036,7 @@ export class IsometricHybridRenderer {
         const towerH = b.towerHeight;
 
         items.push({
-          depth: b.centerX + b.centerY + 1.1,
+          depth: depthOf(b.centerX, b.centerY) + 1.1,
           wx: b.centerX,
           wy: b.centerY,
           wz: deckZ + towerH * 0.5,
@@ -3070,7 +3272,7 @@ export class IsometricHybridRenderer {
             const snowCapAlpha = Math.max(gZ >= FUJI_TIMBERLINE_Z - 8 ? 0.9 : 0, fujiWeatherStyle25.snowCapAlpha);
 
             items.push({
-              depth: pxW + pyW + 0.08,
+              depth: depthOf(pxW, pyW) + 0.08,
               wx: pxW,
               wy: pyW,
               wz: gZ + spec.heightScale3D * 0.55,
@@ -3259,7 +3461,7 @@ export class IsometricHybridRenderer {
             const frostTips = fujiWeatherStyle25.snowCapAlpha > 0.25 && crushAmt < 0.52;
 
             items.push({
-              depth: pxW + pyW + 0.04,
+              depth: depthOf(pxW, pyW) + 0.04,
               wx: pxW,
               wy: pyW,
               wz: gZ + 0.35,
@@ -3349,7 +3551,7 @@ export class IsometricHybridRenderer {
       const w = wildlife[i];
       if (Math.hypot(w.x - view.camX, w.y - view.camY) > 22) continue;
       items.push({
-        depth: w.x + w.y + (w.kind === 'wild-cat' ? 0.05 : 0.45),
+        depth: depthOf(w.x, w.y) + (w.kind === 'wild-cat' ? 0.05 : 0.45),
         wx: w.x,
         wy: w.y,
         wz: w.z,
@@ -3378,7 +3580,7 @@ export class IsometricHybridRenderer {
       const gZ = getTileElevationInfo(TileType.MonumentCore, m.x, m.y, getTile, getBaseElev).groundZ;
       const insideInterior = isPointInsideMonumentInterior(view.playerX, view.playerY, m);
       items.push({
-        depth: insideInterior ? m.x + m.y - 0.15 : m.x + m.y + 0.6,
+        depth: insideInterior ? depthOf(m.x, m.y) - 0.15 : depthOf(m.x, m.y) + 0.6,
         wx: m.x + 0.5,
         wy: m.y + 0.5,
         wz: insideInterior ? gZ + 0.4 : gZ + 3.2,
@@ -3406,7 +3608,7 @@ export class IsometricHybridRenderer {
           ? 0.25 + Math.sin(view.elapsedSec * 4 + e.id) * 0.1
           : 0;
       items.push({
-        depth: e.x + e.y,
+        depth: depthOf(e.x, e.y),
         wx: e.x,
         wy: e.y,
         wz: gZ + hoverZ,
@@ -3420,7 +3622,7 @@ export class IsometricHybridRenderer {
       if (Math.hypot(c.x - view.camX, c.y - view.camY) > 19) continue;
       const leapZ = c.state === 'leap' ? Math.sin(c.leapProgress * Math.PI) * 1.45 : 0;
       items.push({
-        depth: c.x + c.y,
+        depth: depthOf(c.x, c.y),
         wx: c.x,
         wy: c.y,
         wz: -0.18 + leapZ,
@@ -3431,16 +3633,17 @@ export class IsometricHybridRenderer {
     // 3. Samurai Player Hero (highest fidelity selective crisp foreground character — replaced by valley death sequence when falling/drowning!)
     if (view.showHero && !view.valleyDeath) {
       items.push({
-        depth: view.playerX + view.playerY,
+        depth: depthOf(view.playerX, view.playerY),
         wx: view.playerX,
         wy: view.playerY,
         wz: view.playerZ,
+        isHero: true,
         draw: () => this.drawCrispSamuraiHero(ctx, view, proj, tileWPx, heightScalePx),
       });
     } else if (view.valleyDeath) {
       const vd = view.valleyDeath;
       items.push({
-        depth: vd.x + vd.y + 0.35,
+        depth: depthOf(vd.x, vd.y) + 0.35,
         wx: vd.x,
         wy: vd.y,
         wz: vd.currentZ,
@@ -3457,7 +3660,7 @@ export class IsometricHybridRenderer {
       const gZ = getTileElevationInfo(getTile(p.x, p.y), p.x, p.y, getTile, getBaseElev).groundZ;
       const airZ = gZ + 0.58;
       items.push({
-        depth: p.x + p.y + 0.15,
+        depth: depthOf(p.x, p.y) + 0.15,
         wx: p.x,
         wy: p.y,
         wz: airZ,
@@ -3493,7 +3696,7 @@ export class IsometricHybridRenderer {
         );
       } else if (offCanvas && !item.skipWallOcclusion) {
         // Height-Based Wall Occlusion: re-blit any closer taller ASCII wall cells cleanly over this entity
-        this.applyWallOcclusionOverRect(
+        const occludedCells = this.applyWallOcclusionOverRect(
           ctx,
           offCanvas,
           terminal,
@@ -3506,7 +3709,15 @@ export class IsometricHybridRenderer {
           item.depth,
           item.wz
         );
+        if (item.isHero && occludedCells > 0) {
+          this.drawHeroOcclusionSilhouette(ctx, view, proj, tileWPx);
+        }
       }
+    }
+
+    // Subtle diegetic orbiting compass halo around the hero during smooth 2.5D camera rotations
+    if (view.showHero && view.isoRotating && view.isoRotating > 0.02) {
+      this.drawIsoOrbitCompassRing(ctx, view, proj, tileWPx, view.isoRotating);
     }
 
     // 5. Expanding Enemy Death Shockwave Rings (archetype-colored impact bursts on the isometric plane)
@@ -3921,7 +4132,7 @@ export class IsometricHybridRenderer {
     maxPxY: number,
     entityDepth: number,
     entityZ: number
-  ): void {
+  ): number {
     const cols = terminal.cols;
     const rows = terminal.rows;
     const cw = terminal.cellW;
@@ -3935,6 +4146,7 @@ export class IsometricHybridRenderer {
     const r1 = Math.min(rows - 1, Math.ceil(maxPxY / scaleY));
 
     ctx.imageSmoothingEnabled = false;
+    let occludedCount = 0;
 
     for (let r = r0; r <= r1; r++) {
       const rowOff = r * cols;
@@ -3952,9 +4164,108 @@ export class IsometricHybridRenderer {
             scaleX + 0.5,
             scaleY + 0.5
           );
+          occludedCount++;
         }
       }
     }
+    return occludedCount;
+  }
+
+  /**
+   * Subtle translucent X-ray silhouette rendered ONLY when foreground walls, trunks, or ridges
+   * momentarily cover the player in 2.5D mode, ensuring the samurai is always readable.
+   */
+  private drawHeroOcclusionSilhouette(
+    ctx: CanvasRenderingContext2D,
+    view: IsometricViewParams,
+    proj: (wx: number, wy: number, wz: number) => { x: number; y: number; depth: number },
+    tileWPx: number
+  ): void {
+    const groundPt = proj(view.playerX, view.playerY, view.playerGroundZ);
+    const bodyPt = proj(view.playerX, view.playerY, view.playerZ);
+    const s = Math.max(1.12, (tileWPx / 42) * 1.28);
+    const hx = bodyPt.x;
+    const hy = bodyPt.y;
+    const stanceColor = STANCES[view.stance].colorHex;
+    const pulse = 0.52 + Math.sin(view.elapsedSec * 5.2) * 0.14;
+
+    ctx.save();
+    ctx.globalAlpha = pulse;
+    ctx.strokeStyle = '#99f6e4';
+    ctx.fillStyle = 'rgba(45, 212, 191, 0.18)';
+    ctx.lineWidth = Math.max(1.4, 1.8 * s);
+
+    // Subtle glowing ground position ring
+    ctx.beginPath();
+    ctx.ellipse(groundPt.x, groundPt.y + 2 * s, 18 * s, 9 * s, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Haori cloak & torso outline
+    ctx.beginPath();
+    ctx.moveTo(hx - 10 * s, hy - 3 * s);
+    ctx.lineTo(hx - 8 * s, hy - 22 * s);
+    ctx.lineTo(hx + 8 * s, hy - 22 * s);
+    ctx.lineTo(hx + 10 * s, hy - 3 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Iconic conical bamboo kasa hat outline
+    ctx.strokeStyle = stanceColor;
+    ctx.fillStyle = 'rgba(253, 230, 138, 0.16)';
+    ctx.beginPath();
+    ctx.moveTo(hx - 15 * s, hy - 27 * s);
+    ctx.lineTo(hx, hy - 38 * s);
+    ctx.lineTo(hx + 15 * s, hy - 27 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  /**
+   * Diegetic rotating compass ring around the hero rendered softly while the 2.5D camera smoothly orbits,
+   * giving an unmistakable spatial cue (gold North marker + subtle cyan arc) with zero jarring flash.
+   */
+  private drawIsoOrbitCompassRing(
+    ctx: CanvasRenderingContext2D,
+    view: IsometricViewParams,
+    proj: (wx: number, wy: number, wz: number) => { x: number; y: number; depth: number },
+    tileWPx: number,
+    fade: number
+  ): void {
+    const groundPt = proj(view.playerX, view.playerY, view.playerGroundZ);
+    const northPt = proj(view.playerX, view.playerY - 1.55, view.playerGroundZ);
+    const s = Math.max(1.0, tileWPx / 42);
+    const alpha = Math.max(0, Math.min(1, fade)) * 0.85;
+    const rx = 46 * s;
+    const ry = 22 * s;
+    const northAng = Math.atan2(northPt.y - groundPt.y, northPt.x - groundPt.x);
+    const nx = groundPt.x + Math.cos(northAng) * rx;
+    const ny = groundPt.y + 2 * s + Math.sin(northAng) * ry;
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    // Faint orbital ring
+    ctx.strokeStyle = 'rgba(94, 234, 212, 0.58)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.ellipse(groundPt.x, groundPt.y + 2 * s, rx, ry, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Crisp North marker rotating in sync with world geometry
+    ctx.fillStyle = '#fde68a';
+    ctx.strokeStyle = 'rgba(12, 24, 32, 0.9)';
+    ctx.lineWidth = 2.4;
+    ctx.font = `bold ${Math.round(11 * Math.max(1, s * 0.92))}px ui-monospace, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.strokeText('N', nx, ny);
+    ctx.fillText('N', nx, ny);
+    ctx.restore();
   }
 
   /**
