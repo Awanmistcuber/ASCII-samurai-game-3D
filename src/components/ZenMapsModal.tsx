@@ -31,16 +31,9 @@ const ZEN_MAP_HIGHLIGHTS: Record<string, { tag: string; features: string[]; acti
     features: [
       'Deep red sandstone canyon abysses spanned by rope suspension bridges',
       'Passive canyon cougars, giant condors, bats & rain-fed valley basins',
+      'Contains a hidden Secret Cliff Cave leading to a secret blossom sanctuary',
     ],
     actionLabel: 'Enter Red Canyon',
-  },
-  'emerald-sanctuary': {
-    tag: 'RED CANYON CAVE GROTTO',
-    features: [
-      'Secret blossom sanctuary hidden beyond the Red Canyon cave cliff',
-      'Ten-storey crystal waterfalls, wildflower terraces, deer, cranes & butterflies',
-    ],
-    actionLabel: 'Enter Red Canyon Cave',
   },
 };
 
@@ -80,7 +73,7 @@ export const ZenMapsModal: React.FC<ZenMapsModalProps> = ({
               Zen Maps — Free Scenic Exploration
             </h2>
             <p className="text-[11px] sm:text-xs font-terminal text-[#a89a86] mt-0.5 truncate">
-              Four atmospheric sanctuaries to roam, climb, and explore at your own pace
+              Three atmospheric sanctuaries to roam, climb, and explore at your own pace
             </p>
           </div>
           <button
@@ -92,7 +85,7 @@ export const ZenMapsModal: React.FC<ZenMapsModalProps> = ({
           </button>
         </div>
 
-        {/* Scrollable 4-Card Zen Maps Grid */}
+        {/* Scrollable 3-Card Zen Maps Grid */}
         <div
           className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3.5 sm:p-5"
           style={{ WebkitOverflowScrolling: 'touch' }}

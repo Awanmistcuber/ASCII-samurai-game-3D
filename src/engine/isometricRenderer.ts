@@ -544,8 +544,9 @@ export class IsometricHybridRenderer {
     const baseTileX = Math.floor(view.camX);
     const baseTileY = Math.floor(view.camY);
 
-    // Cover full viewport diamond with safe overdraw margin for tall walls, snow mountains & sloped Fuji flanks
-    const radius = isFujiTheme ? 23 : 19;
+    // Cover full viewport diamond with safe overdraw margin for tall walls, snow mountains, canyon cliffs & sloped Fuji flanks
+    const hasContinuousSlope = isFujiTheme || isValleyTheme;
+    const radius = hasContinuousSlope ? 23 : 19;
     const minS = -2 * radius;
     const maxS = 2 * radius;
 
@@ -670,7 +671,7 @@ export class IsometricHybridRenderer {
           centerY,
           isoYawRad
         );
-        const yCullPad = hScale * (isFujiTheme ? 28.0 : 5.5);
+        const yCullPad = hScale * (hasContinuousSlope ? 28.0 : 5.5);
         if (
           centerProj.x < -tileW * 2.5 ||
           centerProj.x > cols + tileW * 2.5 ||
@@ -962,39 +963,42 @@ export class IsometricHybridRenderer {
           if (tile === TileType.CanyonAbyss) {
             canyonBaseZ = elev.groundZ - 0.15;
           } else if (theme === 'sanctuary' && tile === TileType.Water) {
-            canyonBaseZ = elev.groundZ - 0.25;
+            const minWaterNbrZ = Math.min(
+              world.getTerrainElevation(tx + 1, ty),
+              world.getTerrainElevation(tx, ty + 1),
+              world.getTerrainElevation(tx - 1, ty),
+              world.getTerrainElevation(tx, ty - 1)
+            );
+            canyonBaseZ = Math.max(
+              elev.groundZ - 8.0,
+              Math.min(elev.groundZ - 0.35, minWaterNbrZ - 0.55)
+            );
           } else if (tile === TileType.GiantWaterfall) {
             // Structured 10-storey waterfall plunging down the sheer cliff wall!
             canyonBaseZ = wfSite ? wfSite.baseZ - 0.4 : -1.2;
           } else if (wfSite && tile === TileType.RockWall) {
             canyonBaseZ = wfSite.baseZ - 0.4;
-          } else if (isCaveCliff) {
-            canyonBaseZ = elev.groundZ - 0.8;
           } else if (tile === TileType.Bridge) {
             // Luxury suspension bridge deck hovers over open chasm air!
             canyonBaseZ = elev.groundZ - 0.45;
-          } else if (
-            tile === TileType.RedHoodoo ||
-            tile === TileType.SaguaroCactus ||
-            tile === TileType.DesertFlora ||
-            tile === TileType.WildflowerMeadow ||
-            tile === TileType.EmeraldCanopyTree ||
-            tile === TileType.SecretCave
-          ) {
-            canyonBaseZ = elev.groundZ - 0.55;
           } else {
-            // Sheer vertical cliff drop whenever bordering the deep gorge!
-            const adjDeep =
-              theme === 'canyon'
-                ? getTile(tx + 1, ty) === TileType.CanyonAbyss ||
-                  getTile(tx, ty + 1) === TileType.CanyonAbyss ||
-                  getTile(tx - 1, ty) === TileType.CanyonAbyss ||
-                  getTile(tx, ty - 1) === TileType.CanyonAbyss
-                : getTile(tx + 1, ty) === TileType.Water ||
-                  getTile(tx, ty + 1) === TileType.Water ||
-                  getTile(tx - 1, ty) === TileType.Water ||
-                  getTile(tx, ty - 1) === TileType.Water;
-            canyonBaseZ = adjDeep ? elev.groundZ - 6.8 : elev.groundZ - 1.45;
+            // Continuous 8-neighbor deep skirt across all valley slopes, terraces, cliffs & flora tiles
+            // so zero empty void cracks ever open between stepped elevations!
+            const minNeighborZ = Math.min(
+              world.getTerrainElevation(tx + 1, ty),
+              world.getTerrainElevation(tx, ty + 1),
+              world.getTerrainElevation(tx - 1, ty),
+              world.getTerrainElevation(tx, ty - 1),
+              world.getTerrainElevation(tx + 1, ty + 1),
+              world.getTerrainElevation(tx + 1, ty - 1),
+              world.getTerrainElevation(tx - 1, ty + 1),
+              world.getTerrainElevation(tx - 1, ty - 1)
+            );
+            const maxSkirt = isCaveCliff ? 12.0 : 22.0;
+            canyonBaseZ = Math.max(
+              elev.groundZ - maxSkirt,
+              Math.min(elev.groundZ - 0.65, minNeighborZ - 0.85)
+            );
           }
         }
         let fujiBaseZ = elev.groundZ - 1.4;
@@ -1089,7 +1093,6 @@ export class IsometricHybridRenderer {
         const shouldExtrude =
           extrudeRows > 0 &&
           tile !== TileType.CanyonAbyss &&
-          !(theme === 'sanctuary' && tile === TileType.Water) &&
           (elev.isWall ||
             elev.isRaisedLedge ||
             tile === TileType.StoneRoad ||
@@ -1098,7 +1101,7 @@ export class IsometricHybridRenderer {
             tile === TileType.Waterfall ||
             tile === TileType.GiantWaterfall ||
             (theme === 'alpine' && elev.groundZ > 0.08) ||
-            (isValleyTheme && elev.groundZ > -1.0) ||
+            isValleyTheme ||
             isFujiTheme);
         if (shouldExtrude) {
           const hasWallBlood =
@@ -1281,7 +1284,7 @@ export class IsometricHybridRenderer {
         const floorPointScale = elev.isWall || palette.emissive ? 1.0 : isMonInteriorTile ? 0.82 : 0.52;
         const hasGroundBlood =
           !elev.isWall && battleDecals !== undefined && battleDecals.hasGroundDecalsOnTile(tx, ty);
-        const rotPad = isFujiTheme ? 0.57 : 0.54;
+        const rotPad = hasContinuousSlope ? 0.585 : 0.54;
 
         for (let row = minR; row <= maxR; row++) {
           const dyPx = row - topPt.y;
@@ -1295,7 +1298,7 @@ export class IsometricHybridRenderer {
             let localU = 0;
             let localV = 0;
             if (isCardinal) {
-              if (Math.abs(relX) + absY > (isFujiTheme ? 1.1 : 1.04)) continue;
+              if (Math.abs(relX) + absY > (hasContinuousSlope ? 1.12 : 1.04)) continue;
             } else {
               localU = (dxPx * by - dyPx * bx) * invDet;
               localV = (-dxPx * ay + dyPx * ax) * invDet;
@@ -1391,6 +1394,113 @@ export class IsometricHybridRenderer {
             this.depthBuf[idx] = depth + (elev.isWall ? 0.45 : 0);
             this.faceBuf[idx] = elev.isStair ? 4 : 1;
           }
+        }
+      }
+    }
+
+    // 2.5. Fast Atmospheric Horizon, Canyon Haze & Sea-of-Clouds Fill
+    // Replaces any far-edge unfilled viewport cells beyond terrain radius with theme-matched sky/mist
+    // while leaving depthBuf (-9999) and faceBuf (0) intact for crisp Sobel outlines & entity occlusion.
+    if (hasContinuousSlope) {
+      const driftT = view.elapsedSec * 0.28;
+      const yawPan = isoYawRad * 18;
+      for (let row = 0; row < rows; row++) {
+        const vNorm = row / Math.max(1, rows - 1);
+        const rowOff = row * cols;
+        const horizonBand = Math.max(0, 1 - Math.abs(vNorm - 0.34) * 2.6);
+        for (let col = 0; col < cols; col++) {
+          const idx = rowOff + col;
+          if (this.depthBuf[idx] > -999) continue;
+
+          const uNorm = col / Math.max(1, cols - 1);
+          const wx = col * 0.085 + yawPan + driftT * 0.85;
+          const wy = row * 0.16;
+          const wisp =
+            Math.sin(wx * 1.1 + Math.sin(wy * 1.8) * 1.4) * 0.5 +
+            Math.cos(wx * 0.52 - wy * 1.3 + driftT * 0.4) * 0.5;
+          const cloudMask = Math.max(0, Math.min(1, (wisp + 0.35 + horizonBand * 0.45) * 0.65));
+
+          let br: number;
+          let bg: number;
+          let bb: number;
+          let fr: number;
+          let fg: number;
+          let fb: number;
+          let ch = 32;
+
+          if (theme === 'canyon') {
+            // Sun-baked terracotta horizon haze & distant dusty mesa mist
+            const mesaRidge =
+              0.24 +
+              Math.sin((uNorm * 8.5 + isoYawRad * 1.7)) * 0.045 +
+              Math.cos((uNorm * 19.0 + isoYawRad * 3.1)) * 0.018;
+            const isDistantMesa = vNorm > mesaRidge;
+            const rBase = isDistantMesa ? 78 + vNorm * 28 : 112 - vNorm * 42 + horizonBand * 48;
+            const gBase = isDistantMesa ? 34 + vNorm * 12 : 52 - vNorm * 18 + horizonBand * 30;
+            const bBase = isDistantMesa ? 28 + vNorm * 8 : 36 - vNorm * 10 + horizonBand * 16;
+            br = rBase * ambientLevel;
+            bg = gBase * ambientLevel;
+            bb = bBase * ambientLevel;
+            fr = Math.min(255, (isDistantMesa ? 132 : 216) * ambientLevel);
+            fg = Math.min(255, (isDistantMesa ? 64 : 138) * ambientLevel);
+            fb = Math.min(255, (isDistantMesa ? 44 : 88) * ambientLevel);
+            if (isDistantMesa) {
+              ch = vNorm < mesaRidge + 0.03 ? 45 : ((col + row) & 3) === 0 ? 58 : 46;
+            } else if (cloudMask > 0.62) {
+              ch = cloudMask > 0.78 ? 126 : 45;
+            } else if (((col * 17 + row * 31) & 15) === 0) {
+              ch = 46;
+            }
+          } else if (theme === 'sanctuary') {
+            // Tranquil emerald-jade valley mist & distant sunlit waterfall-ridge haze
+            const ridge =
+              0.25 +
+              Math.sin(uNorm * 7.2 + isoYawRad * 1.9) * 0.055 +
+              Math.cos(uNorm * 15.5 + isoYawRad * 2.8) * 0.022;
+            const isDistantPeak = vNorm > ridge;
+            const rBase = isDistantPeak ? 18 + vNorm * 14 : 34 + horizonBand * 32;
+            const gBase = isDistantPeak ? 58 + vNorm * 24 : 92 - vNorm * 14 + horizonBand * 44;
+            const bBase = isDistantPeak ? 58 + vNorm * 22 : 96 - vNorm * 12 + horizonBand * 38;
+            br = rBase * ambientLevel;
+            bg = gBase * ambientLevel;
+            bb = bBase * ambientLevel;
+            fr = Math.min(255, (isDistantPeak ? 74 : 158) * ambientLevel);
+            fg = Math.min(255, (isDistantPeak ? 156 : 228) * ambientLevel);
+            fb = Math.min(255, (isDistantPeak ? 142 : 214) * ambientLevel);
+            if (isDistantPeak) {
+              ch = vNorm < ridge + 0.028 ? 94 : ((col + row) & 3) === 0 ? 58 : 46;
+            } else if (cloudMask > 0.58) {
+              ch = cloudMask > 0.76 ? 126 : 45;
+            } else if (((col * 13 + row * 29) & 15) === 0) {
+              ch = 46;
+            }
+          } else if (isFujiWhiteout) {
+            br = 204 + cloudMask * 26;
+            bg = 216 + cloudMask * 22;
+            bb = 228 + cloudMask * 18;
+            fr = 242;
+            fg = 248;
+            fb = 255;
+            ch = cloudMask > 0.62 ? 126 : 46;
+          } else {
+            // Mount Fuji distant indigo sky & sea-of-clouds wisps
+            const rBase = isFujiSummit ? 34 + horizonBand * 92 : 16 + horizonBand * 28;
+            const gBase = isFujiSummit ? 44 + horizonBand * 62 : 34 + horizonBand * 36;
+            const bBase = isFujiSummit ? 78 + horizonBand * 42 : 46 + horizonBand * 38;
+            br = rBase * ambientLevel + cloudMask * 26;
+            bg = gBase * ambientLevel + cloudMask * 32;
+            bb = bBase * ambientLevel + cloudMask * 38;
+            fr = Math.min(255, (isFujiSummit ? 242 : 138) * ambientLevel + 45);
+            fg = Math.min(255, (isFujiSummit ? 204 : 182) * ambientLevel + 45);
+            fb = Math.min(255, (isFujiSummit ? 178 : 206) * ambientLevel + 42);
+            if (cloudMask > 0.6) {
+              ch = cloudMask > 0.78 ? 126 : 45;
+            } else if (((col * 19 + row * 37) & 31) === 0) {
+              ch = 46;
+            }
+          }
+
+          terminal.setCell(col, row, ch, fr, fg, fb, br, bg, bb, 0);
         }
       }
     }

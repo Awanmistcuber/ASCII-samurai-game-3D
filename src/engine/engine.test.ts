@@ -3373,7 +3373,6 @@ test('Zen Maps registry, Mount Fuji 100-storey spiral climb, multi-scale forest 
   assert.deepEqual([...ZEN_REALM_IDS], [
     'himavat-peaks',
     'red-canyon',
-    'emerald-sanctuary',
     'fuji-forest',
   ]);
   assert.equal(REALMS['fuji-forest'].zen, true);
@@ -3924,6 +3923,92 @@ test('2.5D continuous smooth isometric orbit keeps exact aiming, shortest-arc wr
     assert.equal(internalHoles, 0, `2.5D Fuji smooth orbit at ${deg} deg must have zero internal seam holes`);
     if (deg >= 150 && deg <= 255) {
       assert.equal(unfilled, 0, `2.5D Fuji downhill orbit at ${deg} deg must have zero empty void gaps (got ${unfilled})`);
+    }
+  }
+});
+
+test('Red Canyon Abyss and Emerald Blossom Sanctuary render void-free in 2.5D mode and restrict sanctuary to Secret Cave access', () => {
+  assert.equal(ZEN_REALM_IDS.includes('emerald-sanctuary'), false);
+  assert.equal(SECRET_REALM_IDS.includes('emerald-sanctuary'), true);
+
+  const iso = new IsometricHybridRenderer();
+  const term = new AsciiTerminalBuffer();
+  const cases: { realmId: 'emerald-sanctuary' | 'red-canyon'; x: number; y: number; season: 'spring' | 'summer' }[] = [
+    { realmId: 'emerald-sanctuary', x: 97.5, y: 129.5, season: 'spring' },
+    { realmId: 'red-canyon', x: 66.5, y: 127.5, season: 'summer' },
+  ];
+
+  for (const tc of cases) {
+    const world = new ProceduralWorld(20260417, tc.realmId);
+    const pz = world.getTerrainElevation(tc.x, tc.y);
+    for (const deg of [0, 45, 90, 135, 180, 225, 270, 315]) {
+      const yawRad = (deg * Math.PI) / 180;
+      const yawStep = ((((Math.round(deg / 90) % 4) + 4) % 4) as 0 | 1 | 2 | 3);
+      iso.renderAsciiEnvironment(
+        term,
+        world,
+        {
+          camX: tc.x,
+          camY: tc.y,
+          camZ: pz,
+          playerX: tc.x,
+          playerY: tc.y,
+          playerZ: pz,
+          playerGroundZ: pz,
+          playerAngle: 0,
+          walkDistance: 0,
+          timeOfDay: 0.5,
+          elapsedSec: 1.0,
+          stance: 'kaze',
+          slashProgress: 0,
+          slashComboStep: 0,
+          skillFlash: 0,
+          burstFlash: 0,
+          playerHitFlash: 0,
+          showHero: true,
+          equippedSword: SWORD_ORDER[0],
+          shieldActive: false,
+          shieldBlockFlash: 0,
+          parryActive: false,
+          parryFlash: 0,
+          riposteReady: false,
+          cycloneFlash: 0,
+          plungeFlash: 0,
+          dashTimer: 0,
+          weather: 'clear',
+          weatherIntensity: 0,
+          lightningFlash: 0,
+          season: tc.season,
+          snowBuildup: 0,
+          canyonRainFill: 0,
+          isoYaw: yawStep,
+          isoYawRad: yawRad,
+          isoRotating: deg % 90 === 0 ? 0 : 1,
+          viewTransitionFlash: 0,
+        },
+        []
+      );
+      const db = (iso as unknown as { depthBuf: Float32Array }).depthBuf;
+      let internalHoles = 0;
+      for (let r = 1; r < term.rows - 1; r++) {
+        for (let c = 1; c < term.cols - 1; c++) {
+          const i = r * term.cols + c;
+          if (
+            db[i] < -999 &&
+            db[i - 1] > -999 &&
+            db[i + 1] > -999 &&
+            db[i - term.cols] > -999 &&
+            db[i + term.cols] > -999
+          ) {
+            internalHoles++;
+          }
+        }
+      }
+      assert.equal(
+        internalHoles,
+        0,
+        `${tc.realmId} 2.5D at (${tc.x}, ${tc.y}) yaw=${deg} must have zero internal seam holes`
+      );
     }
   }
 });

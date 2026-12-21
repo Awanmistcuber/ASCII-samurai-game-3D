@@ -143,7 +143,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
           }`}
         >
           Explore twelve realms rendered in dynamic-lit micro-ASCII. Wield Wind, Flame, and Thunder
-          stances — or visit Zen Maps to climb 100F Mount Fuji, Alpine Peaks, Red Canyon, and the hidden grotto.
+          stances — or visit Zen Maps to climb 100F Mount Fuji, Alpine Peaks, and Red Canyon Abyss.
         </p>
 
         {/* Primary CTA cluster (>= 44px touch targets) */}
@@ -163,7 +163,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             onClick={onOpenZenMaps}
             className="min-h-[44px] px-5 py-2.5 bg-[#0f291c] hover:bg-[#143a27] active:scale-[0.98] border border-[#4ade80] text-[#dcfce7] font-semibold text-sm tracking-wide rounded-sm transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#86efac]"
           >
-            Zen Maps (4)
+            Zen Maps (3)
           </button>
 
           {hasContinue && latestSave && (

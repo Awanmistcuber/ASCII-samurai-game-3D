@@ -93,7 +93,6 @@ export const SECRET_REALM_IDS: RealmId[] = ['emerald-sanctuary'];
 export const ZEN_REALM_IDS: readonly RealmId[] = [
   'himavat-peaks',
   'red-canyon',
-  'emerald-sanctuary',
   'fuji-forest',
 ];
 export const ALL_REALM_IDS: RealmId[] = [...REALM_ORDER, ...SECRET_REALM_IDS, 'fuji-forest'];

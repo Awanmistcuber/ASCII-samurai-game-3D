@@ -2103,8 +2103,17 @@ export class SamuraiGameEngine {
     this.emitHud();
   }
 
-  public warpToRealm(targetRealm: RealmId, allowZenAccess = false): void {
+  public warpToRealm(targetRealm: RealmId, allowZenAccess = false, viaSecretCave = false): void {
     if (targetRealm === this.world.realmId) return;
+    if (targetRealm === 'emerald-sanctuary' && !viaSecretCave) {
+      this.reactionBanner = {
+        text: 'ENTER EMERALD BLOSSOM SANCTUARY VIA THE SECRET CAVE IN RED CANYON ABYSS',
+        color: '#34d399',
+        timer: 2.6,
+      };
+      this.emitHud();
+      return;
+    }
     const canAccess =
       isRealmUnlocked(this.campaign, targetRealm) ||
       (allowZenAccess && ZEN_REALM_IDS.includes(targetRealm));
@@ -5243,7 +5252,7 @@ export class SamuraiGameEngine {
           this.campaign.unlockedRealms.push(target);
         }
         this.saveGameToSlot(0);
-        this.warpToRealm(target);
+        this.warpToRealm(target, false, true);
         return;
       }
     }

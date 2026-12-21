@@ -6,7 +6,6 @@ import {
   REALMS,
   REALM_ORDER,
   RealmId,
-  SECRET_REALM_IDS,
   SECRET_TASKS,
   SWORDS,
   SWORD_ORDER,
@@ -97,7 +96,6 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     return `${m}:${String(rem).padStart(2, '0')}`;
   };
   const unlockedCampaignCount = unlockedRealms.filter((id) => REALM_ORDER.includes(id)).length;
-  const discoveredSecrets = SECRET_REALM_IDS.filter((id) => unlockedRealms.includes(id));
 
   return (
     <div
@@ -115,8 +113,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
         <div className="shrink-0 flex items-center justify-between gap-2.5 border-b border-[#2e2724] px-3 py-2 sm:px-5 sm:py-3.5 bg-[#110f14]">
           <div className="min-w-0">
             <h2 className="font-display text-sm sm:text-lg md:text-xl font-bold tracking-wide text-[#f6eee0] truncate">
-              Campaign Realms ({unlockedCampaignCount}/{REALM_ORDER.length}
-              {discoveredSecrets.length > 0 ? ` + ${discoveredSecrets.length} Secret` : ''}) &amp; Armory
+              Campaign Realms ({unlockedCampaignCount}/{REALM_ORDER.length}) &amp; Armory
             </h2>
             <p className="text-[10px] sm:text-xs font-terminal text-[#a89a86] mt-0.5 truncate">
               Complete each realm&apos;s shrines &amp; battle trials to unlock the next map
@@ -185,7 +182,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                     Zen Maps ({ZEN_REALM_IDS.length}) — Scenic Exploration
                   </h3>
                   <span className="font-terminal text-[10px] text-[#9be7c4]">
-                    Alpine Peaks · Red Canyon · Red Canyon Cave · Mount Fuji Forest
+                    Alpine Peaks · Red Canyon · Mount Fuji Forest
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -325,63 +322,6 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                                 : `Unlock: Master Realm ${r.index - 1}`}
                       </span>
                       <span className="text-[#7f7364] shrink-0">Tier {r.difficultyTier.toFixed(1)}</span>
-                    </div>
-                  </div>
-                );
-              })}
-              {discoveredSecrets.map((rId) => {
-                const r = REALMS[rId];
-                const isCurrent = rId === realmId;
-                const isDone = completedRealms.includes(rId);
-                return (
-                  <div
-                    key={rId}
-                    className="sm:col-span-2 px-3 py-2.5 border flex flex-col justify-between gap-1.5 min-w-0"
-                    style={{
-                      backgroundColor: isCurrent ? 'rgba(10, 44, 34, 0.94)' : 'rgba(10, 32, 26, 0.88)',
-                      borderColor: '#34d399',
-                    }}
-                  >
-                    <div className="flex items-start justify-between gap-2 min-w-0">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="px-1.5 py-0.5 border border-[#34d399] bg-[#064e3b] font-terminal text-[9.5px] font-bold text-[#a7f3d0] shrink-0">
-                            SECRET REALM
-                          </span>
-                          <span className="text-xs sm:text-sm font-semibold truncate text-[#6ee7b7]">
-                            {r.name}
-                          </span>
-                        </div>
-                        <div className="text-[10px] font-terminal text-[#a7f3d0] mt-0.5 truncate">
-                          {r.regionTag} · {r.subtitle}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isCurrent}
-                        onClick={() => onWarpRealm(rId)}
-                        className="min-h-[30px] px-3 py-1 border font-terminal text-[10px] font-semibold cursor-pointer disabled:cursor-not-allowed shrink-0"
-                        style={{
-                          borderColor: isCurrent ? '#2d6a56' : '#34d399',
-                          color: isCurrent ? '#86efac' : '#ecfdf5',
-                          backgroundColor: isCurrent ? '#0a251d' : '#065f46',
-                        }}
-                      >
-                        {isCurrent ? 'HERE' : 'WARP'}
-                      </button>
-                    </div>
-                    <div className="text-[10px] font-terminal text-[#99f6e4] leading-snug">
-                      <span className="text-[#6ee7b7]">Sanctuary:</span> 10-Storey Waterfalls · 5 Wildflower Valleys · Songbirds, Butterflies, White Cranes &amp; Forest Deer (Peaceful)
-                    </div>
-                    <div className="flex items-center justify-between text-[10px] font-terminal pt-1 border-t border-[#14532d]">
-                      <span className="text-[#6ee7b7]">
-                        {isDone
-                          ? 'SANCTUARY EXPLORED'
-                          : isCurrent
-                            ? `Exploration: ${shrinesAttuned}/${r.requiredShrines} Overlooks`
-                            : `Discovered via Red Canyon Secret Cave`}
-                      </span>
-                      <span className="text-[#86efac]">Hidden Paradise</span>
                     </div>
                   </div>
                 );
