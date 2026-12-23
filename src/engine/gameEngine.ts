@@ -146,6 +146,7 @@ import {
   GameSettings,
   HudSnapshot,
   LightSource,
+  PerfMetricsSnapshot,
   Projectile,
   RunOutcomeSnapshot,
   STANCES,
@@ -182,6 +183,8 @@ const MAX_PROJECTILES = 36;
 const MAX_ACTIVE_ENEMIES = 28;
 const MAX_ACTIVE_ALPINE_ENEMIES = 5;
 const MAX_ATTACK_TOKENS = 3;
+const MAX_BUSH_DISTURBANCES = 256;
+const MAX_WATER_RIPPLES = 24;
 
 export class SamuraiGameEngine {
   private hostEl: HTMLElement | null = null;
@@ -412,6 +415,14 @@ export class SamuraiGameEngine {
   private readonly boundPointerMove: (e: PointerEvent) => void;
   private readonly boundPointerUp: (e: PointerEvent) => void;
   private readonly boundPagePersist: () => void;
+  private readonly boundCanvasPointerDown: (e: PointerEvent) => void;
+  private readonly boundCanvasContextMenu: (e: MouseEvent) => void;
+  private readonly boundCanvasWheel: (e: WheelEvent) => void;
+  private frameMsSmoothed = 16.6;
+  private simMsSmoothed = 0;
+  private renderMsSmoothed = 0;
+  private cachedQuestRealmId: RealmId | null = null;
+  private cachedRealmQuestIds: HiddenQuestId[] = [];
 
   constructor(onHudUpdate: (snapshot: HudSnapshot) => void) {
     this.onHudUpdate = onHudUpdate;
@@ -465,6 +476,68 @@ export class SamuraiGameEngine {
     };
     this.boundPointerMove = this.handleTouchLookMove.bind(this);
     this.boundPointerUp = this.handleTouchLookEnd.bind(this);
+    this.boundCanvasPointerDown = (e: PointerEvent) => {
+      this.unlockAllAudio();
+      if (
+        this.phase !== 'playing' ||
+        this.worldMapOpen ||
+        this.armoryOpen ||
+        this.orientationBlocked ||
+        this.overlayPaused
+      ) {
+        return;
+      }
+
+      if (e.pointerType === 'touch') {
+        if (this.viewMode === 'isometric') {
+          this.aimPlayerAtCanvasPoint(e.clientX, e.clientY);
+          return;
+        }
+        if (this.lookPointerId === null) {
+          this.lookPointerId = e.pointerId;
+          this.lastPointerX = e.clientX;
+        }
+        return;
+      }
+
+      if (this.viewMode === 'isometric') {
+        this.aimPlayerAtCanvasPoint(e.clientX, e.clientY);
+        if (e.button === 0) {
+          this.attackBufferTimer = 0.14;
+        } else if (e.button === 2) {
+          this.triggerPerfectParry();
+        }
+        return;
+      }
+      if (e.button === 0) {
+        this.isDraggingLook = true;
+        this.lastPointerX = e.clientX;
+        this.pointerDownMoved = false;
+        this.attackBufferTimer = 0.14;
+      } else if (e.button === 2) {
+        this.isDraggingLook = true;
+        this.lastPointerX = e.clientX;
+        this.triggerPerfectParry();
+      }
+    };
+    this.boundCanvasContextMenu = (e: MouseEvent) => e.preventDefault();
+    this.boundCanvasWheel = (e: WheelEvent) => {
+      if (
+        this.phase !== 'playing' ||
+        this.worldMapOpen ||
+        this.armoryOpen ||
+        this.orientationBlocked ||
+        this.overlayPaused
+      ) {
+        return;
+      }
+      if (Math.abs(e.deltaY) < 4) return;
+      e.preventDefault();
+      const now = performance.now();
+      if (now - this.lastWheelSwordAt < 160) return;
+      this.lastWheelSwordAt = now;
+      this.cycleSword();
+    };
   }
 
   private applyDeviceProfileToSession(profile = loadDeviceProfile()): void {
@@ -553,73 +626,9 @@ export class SamuraiGameEngine {
     });
     this.resizeObserver.observe(hostEl);
 
-    canvas.addEventListener('pointerdown', (e) => {
-      this.unlockAllAudio();
-      if (
-        this.phase !== 'playing' ||
-        this.worldMapOpen ||
-        this.armoryOpen ||
-        this.orientationBlocked ||
-        this.overlayPaused
-      ) {
-        return;
-      }
-
-      // Touch drag on open canvas: smooth 1P camera look (or 2.5D tap-to-aim) without interfering with multi-touch controls
-      if (e.pointerType === 'touch') {
-        if (this.viewMode === 'isometric') {
-          this.aimPlayerAtCanvasPoint(e.clientX, e.clientY);
-          return;
-        }
-        if (this.lookPointerId === null) {
-          this.lookPointerId = e.pointerId;
-          this.lastPointerX = e.clientX;
-        }
-        return;
-      }
-
-      if (this.viewMode === 'isometric') {
-        this.aimPlayerAtCanvasPoint(e.clientX, e.clientY);
-        if (e.button === 0) {
-          this.attackBufferTimer = 0.14;
-        } else if (e.button === 2) {
-          this.triggerPerfectParry();
-        }
-        return;
-      }
-      if (e.button === 0) {
-        this.isDraggingLook = true;
-        this.lastPointerX = e.clientX;
-        this.pointerDownMoved = false;
-        this.attackBufferTimer = 0.14;
-      } else if (e.button === 2) {
-        this.isDraggingLook = true;
-        this.lastPointerX = e.clientX;
-        this.triggerPerfectParry();
-      }
-    });
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-    canvas.addEventListener(
-      'wheel',
-      (e) => {
-        if (
-          this.phase !== 'playing' ||
-          this.worldMapOpen ||
-          this.armoryOpen ||
-          this.orientationBlocked ||
-          this.overlayPaused
-        ) {
-          return;
-        }
-        if (Math.abs(e.deltaY) < 4) return;
-        e.preventDefault();
-        const now = performance.now();
-        if (now - this.lastWheelSwordAt < 160) return;
-        this.lastWheelSwordAt = now;
-        this.cycleSword();
-      },
-      { passive: false }
-    );
+    canvas.addEventListener('pointerdown', this.boundCanvasPointerDown);
+    canvas.addEventListener('contextmenu', this.boundCanvasContextMenu);
+    canvas.addEventListener('wheel', this.boundCanvasWheel, { passive: false });
 
     window.addEventListener('keydown', this.boundKeyDown);
     window.addEventListener('keyup', this.boundKeyUp);
@@ -838,6 +847,11 @@ export class SamuraiGameEngine {
     if (this.resizeObserver) {
       this.resizeObserver.disconnect();
       this.resizeObserver = null;
+    }
+    if (this.canvas) {
+      this.canvas.removeEventListener('pointerdown', this.boundCanvasPointerDown);
+      this.canvas.removeEventListener('contextmenu', this.boundCanvasContextMenu);
+      this.canvas.removeEventListener('wheel', this.boundCanvasWheel);
     }
     window.removeEventListener('keydown', this.boundKeyDown);
     window.removeEventListener('keyup', this.boundKeyUp);
@@ -2416,7 +2430,11 @@ export class SamuraiGameEngine {
   private clearPools(): void {
     this.pActive.fill(0);
     this.battleDecals.clear();
-    for (const p of this.projectiles) p.active = false;
+    this.waterRipples.length = 0;
+    this.simAccumulator = 0;
+    for (let i = 0; i < this.projectiles.length; i++) {
+      this.projectiles[i].active = false;
+    }
   }
 
   private isCherryBlossomRealm(): boolean {
@@ -2671,12 +2689,15 @@ export class SamuraiGameEngine {
     const dt = Math.min(Math.max(rawDt, 0.0001), 0.05);
 
     if (rawDt > 0.0001) {
-      const instantFps = 1 / Math.max(0.004, rawDt);
+      const clampedMs = Math.min(rawDt * 1000, 250);
+      this.frameMsSmoothed = this.frameMsSmoothed * 0.9 + clampedMs * 0.1;
+      const instantFps = 1 / Math.max(0.001, rawDt);
       this.fpsSmoothed = this.fpsSmoothed * 0.9 + instantFps * 0.1;
     }
 
     this.elapsedSec += dt;
 
+    const simStart = performance.now();
     if (this.phase === 'title') {
       this.updateTitleBackdrop(dt);
     } else if (
@@ -2693,8 +2714,13 @@ export class SamuraiGameEngine {
         this.simAccumulator -= FIXED_STEP;
       }
     }
+    const simElapsed = performance.now() - simStart;
+    this.simMsSmoothed = this.simMsSmoothed * 0.9 + simElapsed * 0.1;
 
+    const renderStart = performance.now();
     this.renderFrame();
+    const renderElapsed = performance.now() - renderStart;
+    this.renderMsSmoothed = this.renderMsSmoothed * 0.9 + renderElapsed * 0.1;
 
     this.hudEmitTimer += dt;
     if (this.hudEmitTimer >= 0.08) {
@@ -2886,9 +2912,12 @@ export class SamuraiGameEngine {
     }
     if (this.waterRipples.length > 0) {
       for (let i = this.waterRipples.length - 1; i >= 0; i--) {
-        this.waterRipples[i].age += dt;
-        if (this.waterRipples[i].age >= this.waterRipples[i].maxAge) {
-          this.waterRipples.splice(i, 1);
+        const rp = this.waterRipples[i];
+        rp.age += dt;
+        if (rp.age >= rp.maxAge) {
+          const last = this.waterRipples.length - 1;
+          if (i !== last) this.waterRipples[i] = this.waterRipples[last];
+          this.waterRipples.pop();
         }
       }
     }
@@ -3914,16 +3943,35 @@ export class SamuraiGameEngine {
     strong: boolean,
     initialAge = 0
   ): void {
-    if (this.waterRipples.length >= 24) {
-      this.waterRipples.shift();
+    const maxAge = strong ? 1.35 : 1.05;
+    const maxRadius = strong ? 2.65 : 1.75;
+    if (this.waterRipples.length >= MAX_WATER_RIPPLES) {
+      // Reuse the oldest ripple object in-place instead of allocating & shifting
+      let oldestIdx = 0;
+      let oldestAge = -1;
+      for (let i = 0; i < this.waterRipples.length; i++) {
+        if (this.waterRipples[i].age > oldestAge) {
+          oldestAge = this.waterRipples[i].age;
+          oldestIdx = i;
+        }
+      }
+      const recycled = this.waterRipples[oldestIdx];
+      recycled.x = x;
+      recycled.y = y;
+      recycled.z = z;
+      recycled.age = initialAge;
+      recycled.maxAge = maxAge;
+      recycled.maxRadius = maxRadius;
+      recycled.strong = strong;
+      return;
     }
     this.waterRipples.push({
       x,
       y,
       z,
       age: initialAge,
-      maxAge: strong ? 1.35 : 1.05,
-      maxRadius: strong ? 2.65 : 1.75,
+      maxAge,
+      maxRadius,
       strong,
     });
   }
@@ -5668,13 +5716,20 @@ export class SamuraiGameEngine {
       }
     }
 
-    // 2. Smoothly spring back uncrushed stalks once the player passes; keep crushed stalks flattened
+    // 2. Smoothly spring back uncrushed stalks once the player passes; prune distant crushed records past cap
     for (const [key, state] of this.bushDisturbances) {
       const idleSec = this.elapsedSec - state.lastTouchSec;
       if (idleSec > 0.08) {
         if (state.crushed >= 0.55) {
-          // Crushed bushes stay permanently trampled low with a tiny lingering settle
+          // Crushed bushes stay trampled low near the player, and prune far away to prevent unbounded growth
           state.openAmount = Math.max(0.28, state.openAmount - dt * 0.32);
+          if (this.bushDisturbances.size > MAX_BUSH_DISTURBANCES) {
+            const dx = state.tx - ptx;
+            const dy = state.ty - pty;
+            if (dx * dx + dy * dy > 42 * 42) {
+              this.bushDisturbances.delete(key);
+            }
+          }
         } else {
           // Resilient linear stalks spring gracefully back upright
           state.openAmount = Math.max(0, state.openAmount - dt * 0.85);
@@ -5683,6 +5738,20 @@ export class SamuraiGameEngine {
             this.bushDisturbances.delete(key);
           }
         }
+      }
+    }
+    // Hard cap safety net: evict oldest touched entry if still over cap
+    if (this.bushDisturbances.size > MAX_BUSH_DISTURBANCES) {
+      let oldestKey: number | null = null;
+      let oldestTouch = Infinity;
+      for (const [key, state] of this.bushDisturbances) {
+        if (state.lastTouchSec < oldestTouch) {
+          oldestTouch = state.lastTouchSec;
+          oldestKey = key;
+        }
+      }
+      if (oldestKey !== null) {
+        this.bushDisturbances.delete(oldestKey);
       }
     }
   }
@@ -6253,8 +6322,30 @@ export class SamuraiGameEngine {
       kills: 0,
       questClaimed: false,
     };
-    const realmQuestIds = HIDDEN_QUESTS.filter((q) => q.realm === this.world.realmId).map((q) => q.id);
-    const realmQuestClaimed = realmQuestIds.some((qid) => this.armory.completedQuests.includes(qid));
+    if (this.cachedQuestRealmId !== this.world.realmId) {
+      this.cachedQuestRealmId = this.world.realmId;
+      this.cachedRealmQuestIds = HIDDEN_QUESTS.filter((q) => q.realm === this.world.realmId).map((q) => q.id);
+    }
+    const realmQuestIds = this.cachedRealmQuestIds;
+    let realmQuestClaimed = false;
+    for (let i = 0; i < realmQuestIds.length; i++) {
+      if (this.armory.completedQuests.includes(realmQuestIds[i])) {
+        realmQuestClaimed = true;
+        break;
+      }
+    }
+    let shrinesAttunedCount = 0;
+    for (let i = 0; i < this.world.shrines.length; i++) {
+      if (this.world.shrines[i].attuned) shrinesAttunedCount++;
+    }
+    let monumentsDiscoveredCount = 0;
+    for (let i = 0; i < this.world.monuments.length; i++) {
+      if (this.world.monuments[i].discovered) monumentsDiscoveredCount++;
+    }
+    let wildlifeSpottedCount = 0;
+    for (let i = 0; i < this.wildlife.length; i++) {
+      if (this.wildlife[i].discovered) wildlifeSpottedCount++;
+    }
 
     return {
       phase: this.phase,
@@ -6316,9 +6407,9 @@ export class SamuraiGameEngine {
       compassCardinal: compassCard,
       shrineBearings,
       minimap,
-      shrinesAttuned: this.world.shrines.filter((s) => s.attuned).length,
+      shrinesAttuned: shrinesAttunedCount,
       totalShrines: this.world.shrines.length,
-      monumentsDiscovered: this.world.monuments.filter((m) => m.discovered).length,
+      monumentsDiscovered: monumentsDiscoveredCount,
       totalMonuments: this.world.monuments.length,
       activeMonument: (() => {
         const m = this.activeMonumentId
@@ -6352,7 +6443,7 @@ export class SamuraiGameEngine {
       isoOrbitLocked: this.isoYawLocked,
       outcome: this.outcome,
       activeCheckpointName: this.activeCheckpoint?.name ?? null,
-      wildlifeSpotted: this.wildlife.filter((w) => w.discovered).length,
+      wildlifeSpotted: wildlifeSpottedCount,
       totalWildlife: this.wildlife.length,
       oxygen: Math.round(this.playerOxygen),
       maxOxygen: this.playerMaxOxygen,
@@ -6406,6 +6497,46 @@ export class SamuraiGameEngine {
         );
         return resolved ? JAPANESE_SOUNDSCAPES[resolved].label : 'Nature Only';
       })(),
+    };
+  }
+
+  public getPerfMetrics(): PerfMetricsSnapshot {
+    let activeParticles = 0;
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      if (this.pActive[i]) activeParticles++;
+    }
+    let activeProjectiles = 0;
+    for (let i = 0; i < this.projectiles.length; i++) {
+      if (this.projectiles[i].active) activeProjectiles++;
+    }
+    const perfWithMem =
+      typeof performance !== 'undefined'
+        ? (performance as Performance & {
+            memory?: { usedJSHeapSize: number; totalJSHeapSize: number };
+          })
+        : null;
+    const mem = perfWithMem?.memory;
+    return {
+      fps: Math.round(this.fpsSmoothed),
+      frameMs: Number(this.frameMsSmoothed.toFixed(1)),
+      simMs: Number(this.simMsSmoothed.toFixed(2)),
+      renderMs: Number(this.renderMsSmoothed.toFixed(1)),
+      enemies: this.enemies.length,
+      crocodiles: this.crocodiles.length,
+      wildlife: this.wildlife.length,
+      particles: activeParticles,
+      maxParticles: MAX_PARTICLES,
+      projectiles: activeProjectiles,
+      maxProjectiles: MAX_PROJECTILES,
+      ripples: this.waterRipples.length,
+      groundDecals: this.battleDecals.groundDecals.length,
+      wallDecals: this.battleDecals.wallDecals.length,
+      burstRings: this.battleDecals.burstRings.length,
+      bushDisturbances: this.bushDisturbances.size,
+      loadedChunks: this.world.getLoadedChunkCount(),
+      viewMode: this.viewMode,
+      heapUsedMb: mem ? Number((mem.usedJSHeapSize / 1048576).toFixed(1)) : null,
+      heapTotalMb: mem ? Number((mem.totalJSHeapSize / 1048576).toFixed(1)) : null,
     };
   }
 

@@ -626,3 +626,27 @@ export interface WaterRipple {
   strong: boolean;
 }
 
+export interface PerfMetricsSnapshot {
+  fps: number;
+  frameMs: number;
+  simMs: number;
+  renderMs: number;
+  enemies: number;
+  crocodiles: number;
+  wildlife: number;
+  particles: number;
+  maxParticles: number;
+  projectiles: number;
+  maxProjectiles: number;
+  ripples: number;
+  groundDecals: number;
+  wallDecals: number;
+  burstRings: number;
+  bushDisturbances: number;
+  loadedChunks: number;
+  viewMode: CameraViewMode;
+  heapUsedMb: number | null;
+  heapTotalMb: number | null;
+}
+
+

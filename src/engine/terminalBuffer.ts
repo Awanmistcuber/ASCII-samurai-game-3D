@@ -225,32 +225,6 @@ export class AsciiTerminalBuffer {
     return this.offCanvas;
   }
 
-  private packThemeAbgr(r: number, g: number, b: number): number {
-    const theme = TERMINAL_THEMES[this.themeId];
-    let tr: number;
-    let tg: number;
-    let tb: number;
-    if (theme.saturation >= 0.99) {
-      tr = (r * theme.tintRgb[0]) >> 8;
-      tg = (g * theme.tintRgb[1]) >> 8;
-      tb = (b * theme.tintRgb[2]) >> 8;
-    } else {
-      const lum = (77 * r + 150 * g + 29 * b) >> 8;
-      const monoR = (lum * theme.tintRgb[0]) >> 8;
-      const monoG = (lum * theme.tintRgb[1]) >> 8;
-      const monoB = (lum * theme.tintRgb[2]) >> 8;
-      const s = theme.saturation;
-      tr = (monoR * (1 - s) + r * s) | 0;
-      tg = (monoG * (1 - s) + g * s) | 0;
-      tb = (monoB * (1 - s) + b * s) | 0;
-    }
-    if (tr > 255) tr = 255;
-    if (tg > 255) tg = 255;
-    if (tb > 255) tb = 255;
-    // Little-endian ABGR packed pixel for ImageData Uint32Array
-    return (0xff << 24) | (tb << 16) | (tg << 8) | tr;
-  }
-
   private ensurePixelBuffer(): boolean {
     if (typeof document === 'undefined') return false;
     const bufW = this.cols * this.cellW;
@@ -295,16 +269,88 @@ export class AsciiTerminalBuffer {
       const stride = cols * cw;
       const pix = this.pixels32;
 
+      const theme = TERMINAL_THEMES[this.themeId];
+      const sat = theme.saturation;
+      const fullSat = sat >= 0.99;
+      const invSat = 1 - sat;
+      const tr0 = theme.tintRgb[0];
+      const tg0 = theme.tintRgb[1];
+      const tb0 = theme.tintRgb[2];
+
+      let lastBgKey = -1;
+      let lastBgCol = 0;
+      let lastFgKey = -1;
+      let lastFgCol = 0;
+
       for (let d = 0; d < dirtyCount; d++) {
         const idx = dirtyScratch[d];
         const row = (idx / cols) | 0;
         const col = idx - row * cols;
 
         const code = f.chars[idx];
-        const bgCol = this.packThemeAbgr(f.bgR[idx], f.bgG[idx], f.bgB[idx]);
-        const fgCol = code > 32
-          ? this.packThemeAbgr(f.fgR[idx], f.fgG[idx], f.fgB[idx])
-          : bgCol;
+        const br = f.bgR[idx];
+        const bg = f.bgG[idx];
+        const bb = f.bgB[idx];
+        const bgKey = (br << 16) | (bg << 8) | bb;
+        let bgCol: number;
+        if (bgKey === lastBgKey) {
+          bgCol = lastBgCol;
+        } else {
+          let tr: number;
+          let tg: number;
+          let tb: number;
+          if (fullSat) {
+            tr = (br * tr0) >> 8;
+            tg = (bg * tg0) >> 8;
+            tb = (bb * tb0) >> 8;
+          } else {
+            const lum = (77 * br + 150 * bg + 29 * bb) >> 8;
+            tr = (((lum * tr0) >> 8) * invSat + br * sat) | 0;
+            tg = (((lum * tg0) >> 8) * invSat + bg * sat) | 0;
+            tb = (((lum * tb0) >> 8) * invSat + bb * sat) | 0;
+          }
+          if (tr > 255) tr = 255;
+          if (tg > 255) tg = 255;
+          if (tb > 255) tb = 255;
+          bgCol = (0xff << 24) | (tb << 16) | (tg << 8) | tr;
+          lastBgKey = bgKey;
+          lastBgCol = bgCol;
+        }
+
+        let fgCol = bgCol;
+        if (code > 32) {
+          const fr = f.fgR[idx];
+          const fg = f.fgG[idx];
+          const fb = f.fgB[idx];
+          const fgKey = (fr << 16) | (fg << 8) | fb;
+          if (fgKey === lastFgKey) {
+            fgCol = lastFgCol;
+          } else if (fgKey === lastBgKey) {
+            fgCol = lastBgCol;
+            lastFgKey = fgKey;
+            lastFgCol = fgCol;
+          } else {
+            let tr: number;
+            let tg: number;
+            let tb: number;
+            if (fullSat) {
+              tr = (fr * tr0) >> 8;
+              tg = (fg * tg0) >> 8;
+              tb = (fb * tb0) >> 8;
+            } else {
+              const lum = (77 * fr + 150 * fg + 29 * fb) >> 8;
+              tr = (((lum * tr0) >> 8) * invSat + fr * sat) | 0;
+              tg = (((lum * tg0) >> 8) * invSat + fg * sat) | 0;
+              tb = (((lum * tb0) >> 8) * invSat + fb * sat) | 0;
+            }
+            if (tr > 255) tr = 255;
+            if (tg > 255) tg = 255;
+            if (tb > 255) tb = 255;
+            fgCol = (0xff << 24) | (tb << 16) | (tg << 8) | tr;
+            lastFgKey = fgKey;
+            lastFgCol = fgCol;
+          }
+        }
 
         const basePxX = col * cw;
         const basePxY = row * ch;

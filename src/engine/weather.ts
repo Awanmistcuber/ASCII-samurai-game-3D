@@ -360,16 +360,29 @@ export function createWeatherState(initial: WeatherType = 'clear'): WeatherState
   };
 }
 
+const seasonalPoolScratch: WeatherType[] = [];
+
 export function pickRealmWeather(
   preferredPool: readonly WeatherType[],
   current: WeatherType,
   roll: number
 ): WeatherType {
-  if (preferredPool.length === 0) return 'clear';
-  const filtered = preferredPool.filter((w) => w !== current);
-  const pool = filtered.length > 0 ? filtered : preferredPool;
-  const idx = Math.floor(Math.abs(roll) * pool.length) % pool.length;
-  return pool[idx];
+  const len = preferredPool.length;
+  if (len === 0) return 'clear';
+  let eligible = 0;
+  for (let i = 0; i < len; i++) {
+    if (preferredPool[i] !== current) eligible++;
+  }
+  if (eligible === 0) {
+    return preferredPool[Math.floor(Math.abs(roll) * len) % len];
+  }
+  let target = Math.floor(Math.abs(roll) * eligible) % eligible;
+  for (let i = 0; i < len; i++) {
+    if (preferredPool[i] === current) continue;
+    if (target === 0) return preferredPool[i];
+    target--;
+  }
+  return preferredPool[0];
 }
 
 export function cycleNextWeather(current: WeatherType): WeatherType {
@@ -405,10 +418,19 @@ export function stepWeatherState(
 
   state.timer -= dt;
   if (state.timer <= 0) {
-    const seasonalPool = season
-      ? [...preferredPool, ...getSeasonConfig(season).preferredWeathers]
-      : preferredPool;
-    state.current = pickRealmWeather(seasonalPool, state.current, randomFn());
+    let pool: readonly WeatherType[] = preferredPool;
+    if (season) {
+      seasonalPoolScratch.length = 0;
+      for (let i = 0; i < preferredPool.length; i++) {
+        seasonalPoolScratch.push(preferredPool[i]);
+      }
+      const sp = getSeasonConfig(season).preferredWeathers;
+      for (let i = 0; i < sp.length; i++) {
+        seasonalPoolScratch.push(sp[i]);
+      }
+      pool = seasonalPoolScratch;
+    }
+    state.current = pickRealmWeather(pool, state.current, randomFn());
     state.intensity = state.current === 'clear' ? 0.25 : 0.35;
     state.timer = 32 + randomFn() * 28;
   }

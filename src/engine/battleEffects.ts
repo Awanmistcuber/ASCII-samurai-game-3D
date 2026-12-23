@@ -659,7 +659,18 @@ export class BattleDecalSystem {
   ): void {
     const style = ARCHETYPE_DEATH_STYLES[archetype];
     if (this.burstRings.length >= MAX_BURST_RINGS) {
-      this.burstRings.shift();
+      const oldest = this.burstRings.shift()!;
+      oldest.x = x;
+      oldest.y = y;
+      oldest.z = z;
+      oldest.age = 0;
+      oldest.maxAge = 0.48;
+      oldest.maxRadius = style.ringRadius;
+      oldest.primaryRgb = style.primaryRgb;
+      oldest.accentRgb = style.accentRgb;
+      oldest.pattern = style.pattern;
+      this.burstRings.push(oldest);
+      return;
     }
     this.burstRings.push({
       x,
@@ -676,10 +687,8 @@ export class BattleDecalSystem {
 
   public addGroundDecal(decal: GroundBloodDecal): void {
     if (this.groundDecals.length >= MAX_GROUND_DECALS) {
-      this.groundDecals.shift();
-      this.groundDecals.push(decal);
-      this.rebuildGroundIndex();
-      return;
+      const evicted = this.groundDecals.shift();
+      if (evicted) this.unindexGroundDecal(evicted);
     }
     this.groundDecals.push(decal);
     this.indexGroundDecal(decal);
@@ -687,10 +696,8 @@ export class BattleDecalSystem {
 
   public addWallDecal(decal: WallBloodDecal): void {
     if (this.wallDecals.length >= MAX_WALL_DECALS) {
-      this.wallDecals.shift();
-      this.wallDecals.push(decal);
-      this.rebuildWallIndex();
-      return;
+      const evicted = this.wallDecals.shift();
+      if (evicted) this.unindexWallDecal(evicted);
     }
     this.wallDecals.push(decal);
     this.indexWallDecal(decal);
@@ -715,6 +722,30 @@ export class BattleDecalSystem {
     }
   }
 
+  private unindexGroundDecal(decal: GroundBloodDecal): void {
+    const pad = decal.radius * 1.25;
+    const minTx = Math.floor(decal.x - pad);
+    const maxTx = Math.floor(decal.x + pad);
+    const minTy = Math.floor(decal.y - pad);
+    const maxTy = Math.floor(decal.y + pad);
+    for (let ty = minTy; ty <= maxTy; ty++) {
+      for (let tx = minTx; tx <= maxTx; tx++) {
+        const key = tileKey(tx, ty);
+        const list = this.groundByTile.get(key);
+        if (!list) continue;
+        const idx = list.indexOf(decal);
+        if (idx !== -1) {
+          const last = list.length - 1;
+          if (idx !== last) list[idx] = list[last];
+          list.pop();
+          if (list.length === 0) {
+            this.groundByTile.delete(key);
+          }
+        }
+      }
+    }
+  }
+
   private indexWallDecal(decal: WallBloodDecal): void {
     const key = tileKey(decal.tileX, decal.tileY);
     let list = this.wallByTile.get(key);
@@ -725,17 +756,18 @@ export class BattleDecalSystem {
     list.push(decal);
   }
 
-  private rebuildGroundIndex(): void {
-    this.groundByTile.clear();
-    for (let i = 0; i < this.groundDecals.length; i++) {
-      this.indexGroundDecal(this.groundDecals[i]);
-    }
-  }
-
-  private rebuildWallIndex(): void {
-    this.wallByTile.clear();
-    for (let i = 0; i < this.wallDecals.length; i++) {
-      this.indexWallDecal(this.wallDecals[i]);
+  private unindexWallDecal(decal: WallBloodDecal): void {
+    const key = tileKey(decal.tileX, decal.tileY);
+    const list = this.wallByTile.get(key);
+    if (!list) return;
+    const idx = list.indexOf(decal);
+    if (idx !== -1) {
+      const last = list.length - 1;
+      if (idx !== last) list[idx] = list[last];
+      list.pop();
+      if (list.length === 0) {
+        this.wallByTile.delete(key);
+      }
     }
   }
 
@@ -905,37 +937,35 @@ export class BattleDecalSystem {
   }
 
   public step(dt: number): void {
-    let groundPruned = false;
     for (let i = this.groundDecals.length - 1; i >= 0; i--) {
       const d = this.groundDecals[i];
       d.age += dt;
       if (d.age >= d.maxAge) {
-        this.groundDecals.splice(i, 1);
-        groundPruned = true;
+        this.unindexGroundDecal(d);
+        const last = this.groundDecals.length - 1;
+        if (i !== last) this.groundDecals[i] = this.groundDecals[last];
+        this.groundDecals.pop();
       }
     }
-    if (groundPruned) {
-      this.rebuildGroundIndex();
-    }
 
-    let wallPruned = false;
     for (let i = this.wallDecals.length - 1; i >= 0; i--) {
       const d = this.wallDecals[i];
       d.age += dt;
       if (d.age >= d.maxAge) {
-        this.wallDecals.splice(i, 1);
-        wallPruned = true;
+        this.unindexWallDecal(d);
+        const last = this.wallDecals.length - 1;
+        if (i !== last) this.wallDecals[i] = this.wallDecals[last];
+        this.wallDecals.pop();
       }
-    }
-    if (wallPruned) {
-      this.rebuildWallIndex();
     }
 
     for (let i = this.burstRings.length - 1; i >= 0; i--) {
       const ring = this.burstRings[i];
       ring.age += dt;
       if (ring.age >= ring.maxAge) {
-        this.burstRings.splice(i, 1);
+        const last = this.burstRings.length - 1;
+        if (i !== last) this.burstRings[i] = this.burstRings[last];
+        this.burstRings.pop();
       }
     }
   }

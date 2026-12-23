@@ -8,6 +8,16 @@ export interface AmbientLight {
   label: string;
 }
 
+const AMBIENT_KEYFRAMES: ReadonlyArray<readonly [number, number, number, number]> = [
+  [0.0, 0.28, 0.31, 0.44], // Midnight indigo (atmospheric yet legible)
+  [0.22, 0.34, 0.32, 0.45], // Pre-dawn
+  [0.32, 0.82, 0.62, 0.52], // Sakura dawn
+  [0.50, 0.96, 0.94, 0.90], // Crisp midday
+  [0.72, 0.88, 0.58, 0.46], // Crimson sunset dusk
+  [0.84, 0.36, 0.32, 0.46], // Twilight
+  [1.0, 0.28, 0.31, 0.44], // Midnight wrap
+];
+
 /**
  * Computes smooth day / dusk / night / dawn ambient light tint
  * from normalized timeOfDay in [0, 1), modulated by active weather.
@@ -22,28 +32,17 @@ export function getAmbientLight(
 ): AmbientLight {
   const t = ((timeOfDay % 1) + 1) % 1;
 
-  // Keyframes: [time, r, g, b]
-  const keys: Array<[number, number, number, number]> = [
-    [0.0, 0.28, 0.31, 0.44], // Midnight indigo (atmospheric yet legible)
-    [0.22, 0.34, 0.32, 0.45], // Pre-dawn
-    [0.32, 0.82, 0.62, 0.52], // Sakura dawn
-    [0.50, 0.96, 0.94, 0.90], // Crisp midday
-    [0.72, 0.88, 0.58, 0.46], // Crimson sunset dusk
-    [0.84, 0.36, 0.32, 0.46], // Twilight
-    [1.0, 0.28, 0.31, 0.44], // Midnight wrap
-  ];
-
   let r = 0.3;
   let g = 0.3;
   let b = 0.42;
-  for (let i = 0; i < keys.length - 1; i++) {
-    const [t0, r0, g0, b0] = keys[i];
-    const [t1, r1, g1, b1] = keys[i + 1];
-    if (t >= t0 && t <= t1) {
-      const f = (t - t0) / Math.max(0.0001, t1 - t0);
-      r = r0 + (r1 - r0) * f;
-      g = g0 + (g1 - g0) * f;
-      b = b0 + (b1 - b0) * f;
+  for (let i = 0; i < AMBIENT_KEYFRAMES.length - 1; i++) {
+    const k0 = AMBIENT_KEYFRAMES[i];
+    const k1 = AMBIENT_KEYFRAMES[i + 1];
+    if (t >= k0[0] && t <= k1[0]) {
+      const f = (t - k0[0]) / Math.max(0.0001, k1[0] - k0[0]);
+      r = k0[1] + (k1[1] - k0[1]) * f;
+      g = k0[2] + (k1[2] - k0[2]) * f;
+      b = k0[3] + (k1[3] - k0[3]) * f;
       break;
     }
   }

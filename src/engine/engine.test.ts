@@ -182,6 +182,7 @@ import {
   getSeasonConfig,
   getWeatherModifiers,
   hasNearbySakuraTree,
+  pickRealmWeather,
   stepSeasonState,
   stepWeatherState,
 } from './weather';
@@ -197,6 +198,7 @@ import {
   mapLuminanceToAscii,
   projectIsometric,
   projectIsometricRad,
+  projectIsometricRadInto,
   rotateIsoGrid,
   selectSobelEdgeGlyph,
   shortestIsoAngleDelta,
@@ -4104,6 +4106,116 @@ test('Pressing L in 2.5D mode locks and unlocks orbital transition without trigg
     if (prevSelect === undefined) delete g.HTMLSelectElement; else g.HTMLSelectElement = prevSelect;
   }
 });
+
+test('Perf fixes: BattleDecalSystem incremental eviction & expiry leave zero stale tile buckets', () => {
+  const decals = new BattleDecalSystem();
+  for (let i = 0; i < 160; i++) {
+    decals.addGroundDecal({
+      x: 10 + (i % 40) * 3,
+      y: 20 + Math.floor(i / 40) * 3,
+      radius: 0.9,
+      age: 0,
+      maxAge: 2,
+      seed: i + 1,
+      r: 180,
+      g: 24,
+      b: 32,
+      intensity: 0.9,
+    });
+    decals.addWallDecal({
+      tileX: 50 + i,
+      tileY: 60,
+      side: 0,
+      uCenter: 0.5,
+      vCenter: 0.5,
+      radiusU: 0.4,
+      radiusV: 0.4,
+      dripSpeed: 0.08,
+      age: 0,
+      maxAge: 2,
+      seed: i + 100,
+      r: 180,
+      g: 24,
+      b: 32,
+      intensity: 0.8,
+    });
+  }
+  assert.ok(decals.groundDecals.length > 0 && decals.groundDecals.length <= 160);
+  assert.ok(decals.wallDecals.length > 0 && decals.wallDecals.length <= 160);
+  // Step past maxAge and verify zero leaked tile index buckets remain
+  decals.step(5);
+  assert.equal(decals.groundDecals.length, 0);
+  assert.equal(decals.wallDecals.length, 0);
+  const internals = decals as unknown as {
+    groundByTile: Map<number, unknown[]>;
+    wallByTile: Map<number, unknown[]>;
+  };
+  assert.equal(internals.groundByTile.size, 0, 'Expired ground decals must delete empty Map buckets');
+  assert.equal(internals.wallByTile.size, 0, 'Expired wall decals must delete empty Map buckets');
+});
+
+test('Perf fixes: projectIsometricRadInto matches projectIsometricRad and pickRealmWeather avoids repeat', () => {
+  const scratch = { x: 0, y: 0, depth: 0 };
+  for (const deg of [0, 37, 90, 143, 180, 225, 270, 319]) {
+    const yawRad = (deg * Math.PI) / 180;
+    const expected = projectIsometricRad(42.3, 19.7, 3.2, 30, 18, 1.5, 6.4, 2.4, 4.6, 110, 54, yawRad);
+    const actual = projectIsometricRadInto(scratch, 42.3, 19.7, 3.2, 30, 18, 1.5, 6.4, 2.4, 4.6, 110, 54, yawRad);
+    assert.equal(actual, scratch);
+    assert.ok(Math.abs(actual.x - expected.x) < 1e-9);
+    assert.ok(Math.abs(actual.y - expected.y) < 1e-9);
+    assert.ok(Math.abs(actual.depth - expected.depth) < 1e-9);
+  }
+  assert.equal(pickRealmWeather(['clear', 'rain', 'snow'], 'rain', 0.1), 'clear');
+  assert.equal(pickRealmWeather(['clear', 'rain', 'snow'], 'rain', 0.9), 'snow');
+  assert.equal(pickRealmWeather(['fog'], 'fog', 0.5), 'fog');
+  assert.equal(pickRealmWeather([], 'rain', 0.5), 'clear');
+});
+
+test('Perf fixes: waterRipples pool reuses objects in-place and getPerfMetrics reports accurate counts', () => {
+  const world = new ProceduralWorld(20260417, 'sakura-edo');
+  const engine = Object.create(SamuraiGameEngine.prototype) as any;
+  engine.waterRipples = [];
+  engine.pActive = new Uint8Array(768);
+  engine.pActive[0] = 1;
+  engine.pActive[5] = 1;
+  engine.projectiles = [{ active: true }, { active: false }];
+  engine.enemies = [{}, {}];
+  engine.crocodiles = [{}];
+  engine.wildlife = [{}, {}, {}];
+  engine.battleDecals = new BattleDecalSystem();
+  engine.bushDisturbances = new Map();
+  engine.world = world;
+  engine.viewMode = 'isometric';
+  engine.fpsSmoothed = 120.2;
+  engine.frameMsSmoothed = 8.32;
+  engine.simMsSmoothed = 1.14;
+  engine.renderMsSmoothed = 4.67;
+  engine.simAccumulator = 0.04;
+
+  // Fill beyond cap (24) and confirm references are recycled without growing past 24
+  for (let i = 0; i < 35; i++) {
+    engine.spawnWaterRipple(i, i, 0, i % 2 === 0, i * 0.01);
+  }
+  assert.equal(engine.waterRipples.length, 24);
+  const metrics = engine.getPerfMetrics();
+  assert.equal(metrics.fps, 120);
+  assert.equal(metrics.frameMs, 8.3);
+  assert.equal(metrics.simMs, 1.14);
+  assert.equal(metrics.renderMs, 4.7);
+  assert.equal(metrics.enemies, 2);
+  assert.equal(metrics.crocodiles, 1);
+  assert.equal(metrics.wildlife, 3);
+  assert.equal(metrics.particles, 2);
+  assert.equal(metrics.projectiles, 1);
+  assert.equal(metrics.ripples, 24);
+  assert.equal(metrics.viewMode, 'isometric');
+
+  engine.clearPools();
+  assert.equal(engine.waterRipples.length, 0);
+  assert.equal(engine.simAccumulator, 0);
+  assert.equal(engine.projectiles[0].active, false);
+});
+
 
 
 

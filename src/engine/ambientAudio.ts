@@ -172,6 +172,9 @@ export class DynamicAmbientAudioManager {
   private cricketsGain: GainNode | null = null;
 
   private activeSources: AudioScheduledSourceNode[] = [];
+  private ownedNodes: AudioNode[] = [];
+  private thunderBuffer: AudioBuffer | null = null;
+  private thunderSampleRate = 0;
   private lastThunderAt = 0;
   private nextBirdChirpTimer = 0.6;
   private chirpSeed = 1;
@@ -342,6 +345,10 @@ export class DynamicAmbientAudioManager {
         g.gain.linearRampToValueAtTime(vol * 0.9, now + offset + 0.03);
         g.gain.exponentialRampToValueAtTime(0.0001, now + offset + dur);
         osc.connect(g).connect(ctx.destination);
+        osc.onended = () => {
+          osc.disconnect();
+          g.disconnect();
+        };
         osc.start(now + offset);
         osc.stop(now + offset + dur + 0.02);
       }
@@ -377,6 +384,7 @@ export class DynamicAmbientAudioManager {
     lp.type = 'lowpass';
     lp.frequency.setValueAtTime(5200, now);
     lp.connect(ctx.destination);
+    let remaining = phrase.length;
 
     for (const [offset, dur, f0, f1] of phrase) {
       const osc = ctx.createOscillator();
@@ -388,6 +396,14 @@ export class DynamicAmbientAudioManager {
       g.gain.linearRampToValueAtTime(vol, now + offset + Math.min(0.025, dur * 0.25));
       g.gain.exponentialRampToValueAtTime(0.0001, now + offset + dur);
       osc.connect(g).connect(lp);
+      osc.onended = () => {
+        osc.disconnect();
+        g.disconnect();
+        remaining--;
+        if (remaining <= 0) {
+          lp.disconnect();
+        }
+      };
       osc.start(now + offset);
       osc.stop(now + offset + dur + 0.02);
     }
@@ -460,6 +476,7 @@ export class DynamicAmbientAudioManager {
     this.windFilter = windFilter;
     this.windGain = windGain;
     this.activeSources.push(windSrc, windLfo);
+    this.ownedNodes.push(windFilter, windLfoDepth, windGain);
 
     // 2. RAIN LAYER: Looping rain-droplet pink noise -> bandpass patter -> rainGain
     const rainSrc = ctx.createBufferSource();
@@ -479,6 +496,7 @@ export class DynamicAmbientAudioManager {
     this.rainFilter = rainFilter;
     this.rainGain = rainGain;
     this.activeSources.push(rainSrc);
+    this.ownedNodes.push(rainFilter, rainGain);
 
     // 3. FOREST CRICKETS LAYER: Dual high-frequency suzumushi chorus with trill & cadence AM
     const cricketOutGain = ctx.createGain();
@@ -489,6 +507,7 @@ export class DynamicAmbientAudioManager {
     cricketFilter.frequency.setValueAtTime(4280, now);
     cricketFilter.Q.setValueAtTime(5.2, now);
     cricketFilter.connect(cricketOutGain).connect(masterGain);
+    this.ownedNodes.push(cricketFilter, cricketOutGain);
 
     // Build two slightly detuned organic cricket voices
     const voices = [
@@ -525,25 +544,37 @@ export class DynamicAmbientAudioManager {
       trillLfo.start(now);
       cadenceLfo.start(now);
       this.activeSources.push(carrier, trillLfo, cadenceLfo);
+      this.ownedNodes.push(trillGate, trillDepth, cadenceGate, cadenceDepth);
     }
 
     this.cricketsGain = cricketOutGain;
   }
 
-  private triggerDistantThunder(ctx: AudioContext): void {
-    const now = ctx.currentTime;
+  private getOrCreateThunderBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.thunderBuffer && this.thunderSampleRate === ctx.sampleRate) {
+      return this.thunderBuffer;
+    }
     const dur = 1.4;
     const bufLen = Math.floor(ctx.sampleRate * dur);
     const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
     const data = buf.getChannelData(0);
     let accum = 0;
     for (let i = 0; i < bufLen; i++) {
-      const env = Math.pow(1 - i / bufLen, 1.5);
+      const t = 1 - i / bufLen;
+      const env = t * Math.sqrt(t);
       accum = (accum + 0.04 * (Math.random() * 2 - 1)) / 1.04;
       data[i] = accum * 4.5 * env;
     }
+    this.thunderBuffer = buf;
+    this.thunderSampleRate = ctx.sampleRate;
+    return buf;
+  }
+
+  private triggerDistantThunder(ctx: AudioContext): void {
+    const now = ctx.currentTime;
+    const dur = 1.4;
     const src = ctx.createBufferSource();
-    src.buffer = buf;
+    src.buffer = this.getOrCreateThunderBuffer(ctx);
 
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
@@ -554,6 +585,11 @@ export class DynamicAmbientAudioManager {
     g.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
     src.connect(lp).connect(g).connect(ctx.destination);
+    src.onended = () => {
+      src.disconnect();
+      lp.disconnect();
+      g.disconnect();
+    };
     src.start(now);
   }
 
@@ -597,10 +633,17 @@ export class DynamicAmbientAudioManager {
       }
     }
     this.activeSources = [];
+    for (const node of this.ownedNodes) {
+      try {
+        node.disconnect();
+      } catch {
+        // Ignore already-disconnected nodes
+      }
+    }
+    this.ownedNodes = [];
+    this.thunderBuffer = null;
+    this.thunderSampleRate = 0;
     this.masterGain?.disconnect();
-    this.windGain?.disconnect();
-    this.rainGain?.disconnect();
-    this.cricketsGain?.disconnect();
     this.masterGain = null;
     this.windGain = null;
     this.windFilter = null;

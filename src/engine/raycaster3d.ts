@@ -287,6 +287,8 @@ export class WolfensteinAsciiRenderer {
   private alpineCellZBuffer = new Float32Array(0);
   private useAlpineCellZ = false;
   private readonly objectsScratch: Renderable3DObject[] = [];
+  private readonly activeRipplesScratch: Array<{ x: number; y: number; r1: number; r2: number; alpha: number }> =
+    Array.from({ length: 8 }, () => ({ x: 0, y: 0, r1: 0, r2: 0, alpha: 0 }));
 
   public render(
     terminal: AsciiTerminalBuffer,
@@ -986,17 +988,26 @@ export class WolfensteinAsciiRenderer {
         effectiveWaterCeilingZ !== null &&
         (Boolean(view.submerged) || alpineEyeZ < effectiveWaterCeilingZ - 0.02);
 
-      // Filter nearby active player water ripples once per frame for crisp 3D surface rings
-      const activeRipples: Array<{ x: number; y: number; r1: number; r2: number; alpha: number }> = [];
+      // Filter nearby active player water ripples once per frame into pooled scratch buffer
+      const activeRipples = this.activeRipplesScratch;
+      let activeRippleCount = 0;
       if (isValley3D && !cameraUnderwater && view.waterRipples && view.waterRipples.length > 0) {
-        for (let ri = 0; ri < view.waterRipples.length && activeRipples.length < 8; ri++) {
-          const rp = view.waterRipples[ri];
-          if (Math.hypot(rp.x - view.camX, rp.y - view.camY) > 20) continue;
+        const wRipples = view.waterRipples;
+        for (let ri = 0; ri < wRipples.length && activeRippleCount < 8; ri++) {
+          const rp = wRipples[ri];
+          const rdx = rp.x - view.camX;
+          const rdy = rp.y - view.camY;
+          if (rdx * rdx + rdy * rdy > 400) continue;
           const prog = Math.max(0, Math.min(1, rp.age / Math.max(0.01, rp.maxAge)));
           const alpha = (1 - prog) * (rp.strong ? 1.0 : 0.78);
           if (alpha <= 0.06) continue;
           const r1 = 0.25 + Math.pow(prog, 0.68) * rp.maxRadius;
-          activeRipples.push({ x: rp.x, y: rp.y, r1, r2: r1 * 0.62, alpha });
+          const dst = activeRipples[activeRippleCount++];
+          dst.x = rp.x;
+          dst.y = rp.y;
+          dst.r1 = r1;
+          dst.r2 = r1 * 0.62;
+          dst.alpha = alpha;
         }
       }
 
@@ -1242,7 +1253,7 @@ export class WolfensteinAsciiRenderer {
 
                   // Check expanding concentric player water ripples right on the 3D surface!
                   let playerRippleStrength = 0;
-                  for (let ri = 0; ri < activeRipples.length; ri++) {
+                  for (let ri = 0; ri < activeRippleCount; ri++) {
                     const rp = activeRipples[ri];
                     const dRip = Math.hypot(wxF - rp.x, wyF - rp.y);
                     const ringDiff1 = Math.abs(dRip - rp.r1);

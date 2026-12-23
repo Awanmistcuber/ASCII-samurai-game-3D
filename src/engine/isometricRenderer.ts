@@ -10,6 +10,7 @@ import {
   mapLuminanceToAscii,
   normalizeIsoAngleRad,
   projectIsometricRad,
+  projectIsometricRadInto,
   unprojectIsometricToWorldRad,
   unrotateIsoGrid,
   unrotateIsoGridRad,
@@ -377,6 +378,118 @@ export class IsometricHybridRenderer {
   private rotTileY = new Int32Array(0);
   private rotTileD = new Float32Array(0);
   private rotTileIdx = new Int32Array(0);
+  private readonly projScratch = { x: 0, y: 0, depth: 0 };
+  private readonly cutawayElevScratch = {
+    groundZ: 0,
+    topZ: 1.12,
+    isStair: false,
+    isRaisedLedge: false,
+    isWall: true,
+  };
+  private readonly shOff1Scratch = { dx: 0, dy: 0 };
+  private readonly shOff2Scratch = { dx: 0, dy: 0 };
+  private readonly shOff3Scratch = { dx: 0, dy: 0 };
+  private readonly drawItemsPool: Array<{
+    depth: number;
+    wx: number;
+    wy: number;
+    wz: number;
+    isHero?: boolean;
+    skipWallOcclusion?: boolean;
+    waterfallOcclusion?: {
+      topPxY: number;
+      botPxY: number;
+      topZ: number;
+      botZ: number;
+    };
+    draw: () => { minPxX: number; minPxY: number; maxPxX: number; maxPxY: number };
+  }> = [];
+  private readonly labelWidthCache = new Map<string, number>();
+  private readonly screenGradCache = new Map<string, CanvasGradient>();
+
+  private measureLabelCached(ctx: CanvasRenderingContext2D, label: string): number {
+    const key = `${ctx.font}|${label}`;
+    const hit = this.labelWidthCache.get(key);
+    if (hit !== undefined) return hit;
+    const w = ctx.measureText(label).width;
+    if (this.labelWidthCache.size >= 128) {
+      this.labelWidthCache.clear();
+    }
+    this.labelWidthCache.set(key, w);
+    return w;
+  }
+
+  private getCachedScreenGrad(
+    key: string,
+    factory: () => CanvasGradient
+  ): CanvasGradient {
+    const hit = this.screenGradCache.get(key);
+    if (hit) return hit;
+    if (this.screenGradCache.size >= 48) {
+      this.screenGradCache.clear();
+    }
+    const g = factory();
+    this.screenGradCache.set(key, g);
+    return g;
+  }
+
+  private readonly sortStackLo = new Int32Array(64);
+  private readonly sortStackHi = new Int32Array(64);
+
+  private sortRotIndicesInPlace(count: number): void {
+    const idx = this.rotTileIdx;
+    const depths = this.rotTileD;
+    // Iterative quicksort with insertion-sort cutoff (zero allocations)
+    const stackLo = this.sortStackLo;
+    const stackHi = this.sortStackHi;
+    let sp = 0;
+    stackLo[sp] = 0;
+    stackHi[sp] = count - 1;
+    sp++;
+    while (sp > 0) {
+      sp--;
+      const lo = stackLo[sp];
+      const hi = stackHi[sp];
+      if (hi - lo <= 16) {
+        for (let i = lo + 1; i <= hi; i++) {
+          const v = idx[i];
+          const vd = depths[v];
+          let j = i - 1;
+          while (j >= lo && depths[idx[j]] > vd) {
+            idx[j + 1] = idx[j];
+            j--;
+          }
+          idx[j + 1] = v;
+        }
+        continue;
+      }
+      const mid = (lo + hi) >> 1;
+      const pivotD = depths[idx[mid]];
+      let i = lo;
+      let j = hi;
+      while (i <= j) {
+        while (depths[idx[i]] < pivotD) i++;
+        while (depths[idx[j]] > pivotD) j--;
+        if (i <= j) {
+          const t = idx[i];
+          idx[i] = idx[j];
+          idx[j] = t;
+          i++;
+          j--;
+        }
+      }
+      if (lo < j && sp < 64) {
+        stackLo[sp] = lo;
+        stackHi[sp] = j;
+        sp++;
+      }
+      if (i < hi && sp < 64) {
+        stackLo[sp] = i;
+        stackHi[sp] = hi;
+        sp++;
+      }
+    }
+  }
 
   private ensureBuffers(cols: number, rows: number): void {
     const size = cols * rows;
@@ -563,62 +676,68 @@ export class IsometricHybridRenderer {
     const halfSpanY = 0.5 * (Math.abs(ay) + Math.abs(by));
 
     // Screen-space upper-left light offsets mapped into world coordinates for consistent shading in all angles
-    const shOff1 = isCardinal
-      ? unrotateIsoGrid(-1, 0, isoYaw)
-      : (() => {
-          const r = unrotateIsoGridRad(-1, 0, isoYawRad);
-          return { dx: Math.round(r.dx), dy: Math.round(r.dy) };
-        })();
-    const shOff2 = isCardinal
-      ? unrotateIsoGrid(0, -1, isoYaw)
-      : (() => {
-          const r = unrotateIsoGridRad(0, -1, isoYawRad);
-          return { dx: Math.round(r.dx), dy: Math.round(r.dy) };
-        })();
-    const shOff3 = isCardinal
-      ? unrotateIsoGrid(-1, -1, isoYaw)
-      : (() => {
-          const r = unrotateIsoGridRad(-1, -1, isoYawRad);
-          return { dx: Math.round(r.dx), dy: Math.round(r.dy) };
-        })();
+    const shOff1 = this.shOff1Scratch;
+    const shOff2 = this.shOff2Scratch;
+    const shOff3 = this.shOff3Scratch;
+    if (isCardinal) {
+      const o1 = unrotateIsoGrid(-1, 0, isoYaw);
+      const o2 = unrotateIsoGrid(0, -1, isoYaw);
+      const o3 = unrotateIsoGrid(-1, -1, isoYaw);
+      shOff1.dx = o1.dx; shOff1.dy = o1.dy;
+      shOff2.dx = o2.dx; shOff2.dy = o2.dy;
+      shOff3.dx = o3.dx; shOff3.dy = o3.dy;
+    } else {
+      shOff1.dx = Math.round(-yawCos); shOff1.dy = Math.round(-yawSin);
+      shOff2.dx = Math.round(yawSin); shOff2.dy = Math.round(-yawCos);
+      shOff3.dx = Math.round(-yawCos + yawSin); shOff3.dy = Math.round(-yawSin - yawCos);
+    }
 
     const ambientLevel = Math.max(0.45, (ambient.r + ambient.g + ambient.b) / 3);
     // When the player walks inside a monument hall, lower foreground MonumentWalls to a clean RPG cutaway height
-    const activeInteriorMon =
-      world.monuments.find((m) => isPointInsideMonumentInterior(view.playerX, view.playerY, m)) ??
-      null;
+    let activeInteriorMon = null;
+    for (let mi = 0; mi < world.monuments.length; mi++) {
+      const m = world.monuments[mi];
+      if (isPointInsideMonumentInterior(view.playerX, view.playerY, m)) {
+        activeInteriorMon = m;
+        break;
+      }
+    }
     const activeMonDepth = activeInteriorMon
       ? isoDepthRad(activeInteriorMon.x, activeInteriorMon.y, isoYawRad)
       : 0;
 
     // Build strict Back-to-Front Painter's Algorithm traversal list:
     // - Fast integer diagonal loop when aligned on a cardinal angle
-    // - Exact continuous depth-sorted traversal while smoothly orbiting between cardinal angles
+    // - Allocation-free in-place depth sort while smoothly orbiting between cardinal angles
     const spanDiam = 2 * radius + 1;
     let rotCount = 0;
-    let rotSorted: number[] | null = null;
     if (!isCardinal) {
       this.ensureRotScratch(spanDiam * spanDiam);
       const maxD = radius + 2.8;
+      const maxDSq = maxD * maxD;
       for (let dy = -radius; dy <= radius; dy++) {
         const ty0 = baseTileY + dy;
+        const ddy = ty0 + 0.5 - view.camY;
+        const ddySq = ddy * ddy;
         for (let dx = -radius; dx <= radius; dx++) {
           const tx0 = baseTileX + dx;
-          if (Math.hypot(tx0 + 0.5 - view.camX, ty0 + 0.5 - view.camY) > maxD) continue;
+          const ddx = tx0 + 0.5 - view.camX;
+          if (ddx * ddx + ddySq > maxDSq) continue;
           this.rotTileX[rotCount] = tx0;
           this.rotTileY[rotCount] = ty0;
-          this.rotTileD[rotCount] = isoDepthRad(tx0 + 0.5, ty0 + 0.5, isoYawRad);
+          this.rotTileD[rotCount] =
+            (tx0 + 0.5) * (yawCos - yawSin) + (ty0 + 0.5) * (yawSin + yawCos);
           this.rotTileIdx[rotCount] = rotCount;
           rotCount++;
         }
       }
-      const order = Array.from(this.rotTileIdx.subarray(0, rotCount));
-      const depths = this.rotTileD;
-      order.sort((i, j) => depths[i] - depths[j]);
-      rotSorted = order;
+      if (rotCount > 1) {
+        this.sortRotIndicesInPlace(rotCount);
+      }
     }
 
     const totalIter = isCardinal ? spanDiam * spanDiam : rotCount;
+    const cardinalMaxDSq = (radius + 2.5) * (radius + 2.5);
     let iterS = minS;
     let iterRx = Math.max(-radius, iterS - radius);
 
@@ -637,13 +756,16 @@ export class IsometricHybridRenderer {
           iterRx = Math.max(-radius, iterS - radius);
         }
       } else {
-        const k = rotSorted![stepIdx];
+        const k = this.rotTileIdx[stepIdx];
         tx = this.rotTileX[k];
         ty = this.rotTileY[k];
       }
 
-      const distFromCam = Math.hypot(tx + 0.5 - view.camX, ty + 0.5 - view.camY);
-      if (isCardinal && distFromCam > radius + 2.5) continue;
+      if (isCardinal) {
+        const ddx = tx + 0.5 - view.camX;
+        const ddy = ty + 0.5 - view.camY;
+        if (ddx * ddx + ddy * ddy > cardinalMaxDSq) continue;
+      }
 
       {
         const tile = getTile(tx, ty);
@@ -654,10 +776,20 @@ export class IsometricHybridRenderer {
           Math.abs(tx - activeInteriorMon.x) <= activeInteriorMon.interiorRadius + 1 &&
           Math.abs(ty - activeInteriorMon.y) <= activeInteriorMon.interiorRadius + 1 &&
           isoDepthRad(tx, ty, isoYawRad) > activeMonDepth + 1;
-        const elev = isCutawayWall ? { ...rawElev, topZ: 1.12 } : rawElev;
+        let elev = rawElev;
+        if (isCutawayWall) {
+          const cw = this.cutawayElevScratch;
+          cw.groundZ = rawElev.groundZ;
+          cw.topZ = 1.12;
+          cw.isStair = rawElev.isStair;
+          cw.isRaisedLedge = rawElev.isRaisedLedge;
+          cw.isWall = rawElev.isWall;
+          elev = cw;
+        }
 
-        // Quick screen frustum cull
-        const centerProj = projectIsometricRad(
+        // Quick screen frustum cull (zero-allocation scratch projection)
+        const centerProj = projectIsometricRadInto(
+          this.projScratch,
           tx + 0.5,
           ty + 0.5,
           elev.topZ,
@@ -752,6 +884,7 @@ export class IsometricHybridRenderer {
         ptB = Math.min(1.4, ptB);
 
         // Distance attenuation (gentle atmospheric fade near edges, affected by weather fog & Mt. Fuji whiteout)
+        const distFromCam = Math.hypot(tx + 0.5 - view.camX, ty + 0.5 - view.camY);
         const visRange = isFujiWhiteout
           ? 7.2
           : 17.5 * weatherMods.visibilityScale;
@@ -1917,23 +2050,9 @@ export class IsometricHybridRenderer {
       this.drawRelicBeacon(ctx, pt.x, pt.y, r.colorRgb, r.title, view.elapsedSec);
     }
 
-    // Collect foreground entities for strict back-to-front painter's sort
-    type DrawItem = {
-      depth: number;
-      wx: number;
-      wy: number;
-      wz: number;
-      isHero?: boolean;
-      skipWallOcclusion?: boolean;
-      waterfallOcclusion?: {
-        topPxY: number;
-        botPxY: number;
-        topZ: number;
-        botZ: number;
-      };
-      draw: () => { minPxX: number; minPxY: number; maxPxX: number; maxPxY: number };
-    };
-    const items: DrawItem[] = [];
+    // Collect foreground entities into pooled reusable array for strict back-to-front painter's sort
+    const items = this.drawItemsPool;
+    items.length = 0;
 
     // 0.0. Alpine Tall Snow-Draped Pine Trees & Cascading Waterfall Plunge Mist (2.5D depth-sorted!)
     if (theme === 'alpine') {
@@ -2662,7 +2781,7 @@ export class IsometricHybridRenderer {
                   const label = 'SECRET CAVE [F]';
                   ctx.font = `bold ${Math.max(9, Math.round(10 * s))}px monospace`;
                   ctx.textAlign = 'center';
-                  const tw = ctx.measureText(label).width + 12 * s;
+                  const tw = this.measureLabelCached(ctx, label) + 12 * s;
                   ctx.fillStyle = 'rgba(6, 46, 32, 0.86)';
                   ctx.fillRect(basePt.x - tw * 0.5, basePt.y - 58 * s, tw, 15 * s);
                   ctx.strokeStyle = '#34d399';
@@ -2853,7 +2972,7 @@ export class IsometricHybridRenderer {
                 ctx.font = `700 ${Math.max(10, Math.round(10.5 * s))}px ui-monospace, monospace`;
                 ctx.textAlign = 'center';
                 ctx.fillStyle = 'rgba(24, 10, 8, 0.78)';
-                const tw = ctx.measureText(label).width + 10;
+                const tw = this.measureLabelCached(ctx, label) + 10;
                 ctx.fillRect(basePt.x - tw * 0.5, basePt.y - 63 * s, tw, 14 * s);
                 ctx.fillStyle = activated ? '#6ee7b7' : '#fde68a';
                 ctx.fillText(label, basePt.x, basePt.y - 52.5 * s);
@@ -3766,7 +3885,9 @@ export class IsometricHybridRenderer {
     for (let i = 0; i < projectiles.length; i++) {
       const p = projectiles[i];
       if (!p.active) continue;
-      if (Math.hypot(p.x - view.camX, p.y - view.camY) > 20) continue;
+      const pdx = p.x - view.camX;
+      const pdy = p.y - view.camY;
+      if (pdx * pdx + pdy * pdy > 400) continue;
       const gZ = getTileElevationInfo(getTile(p.x, p.y), p.x, p.y, getTile, getBaseElev).groundZ;
       const airZ = gZ + 0.58;
       items.push({
@@ -3966,55 +4087,64 @@ export class IsometricHybridRenderer {
     if (theme === 'fuji') {
       const fujiAtmoFg = getFujiAltitudeAtmosphere(view.playerZ);
       if (fujiAtmoFg.zone === 'whiteout') {
-        const dens = Math.max(0.32, fujiAtmoFg.fogIntensity);
+        const densQ = Math.round(Math.max(0.32, fujiAtmoFg.fogIntensity) * 20) / 20;
         ctx.save();
-        // Dense mountain whiteout radial fog shroud that keeps immediate footing readable while enveloping distance in mist & snow
-        const whiteGrad = ctx.createRadialGradient(
-          canvasW * 0.5,
-          canvasH * 0.52,
-          Math.min(canvasW, canvasH) * 0.14,
-          canvasW * 0.5,
-          canvasH * 0.52,
-          Math.max(canvasW, canvasH) * 0.62
-        );
-        whiteGrad.addColorStop(0, `rgba(226, 236, 246, ${(dens * 0.22).toFixed(3)})`);
-        whiteGrad.addColorStop(0.55, `rgba(222, 233, 244, ${(dens * 0.58).toFixed(3)})`);
-        whiteGrad.addColorStop(1, `rgba(216, 229, 242, ${(dens * 0.84).toFixed(3)})`);
+        // Cached mountain whiteout radial fog shroud that keeps immediate footing readable
+        const whiteGrad = this.getCachedScreenGrad(`fuji-wo|${canvasW}|${canvasH}|${densQ}`, () => {
+          const g = ctx.createRadialGradient(
+            canvasW * 0.5,
+            canvasH * 0.52,
+            Math.min(canvasW, canvasH) * 0.14,
+            canvasW * 0.5,
+            canvasH * 0.52,
+            Math.max(canvasW, canvasH) * 0.62
+          );
+          g.addColorStop(0, `rgba(226, 236, 246, ${(densQ * 0.22).toFixed(3)})`);
+          g.addColorStop(0.55, `rgba(222, 233, 244, ${(densQ * 0.58).toFixed(3)})`);
+          g.addColorStop(1, `rgba(216, 229, 242, ${(densQ * 0.84).toFixed(3)})`);
+          return g;
+        });
         ctx.fillStyle = whiteGrad;
         ctx.fillRect(0, 0, canvasW, canvasH);
-        // Drifting high-altitude snow flurry wisps
+        // Batched high-altitude snow flurry wisps (single path fill instead of 42 fills)
         ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+        ctx.beginPath();
         for (let f = 0; f < 42; f++) {
           const seed = ((f + 13) * 2654435761) >>> 0;
           const fx = ((seed % canvasW) - view.elapsedSec * (55 + (seed % 40)) + canvasW * 20) % canvasW;
           const fy = (((seed >>> 8) % canvasH) + view.elapsedSec * (78 + (seed % 32))) % canvasH;
           const r = 1.3 + (seed % 3) * 0.7;
-          ctx.beginPath();
+          ctx.moveTo(fx + r, fy);
           ctx.arc(fx, fy, r, 0, Math.PI * 2);
-          ctx.fill();
         }
+        ctx.fill();
         ctx.restore();
       } else if (fujiAtmoFg.zone === 'summit' || view.summitViewpoint) {
         // Above the clouds at 100F Summit: warm golden Goraiko sunrise rays + luminescent Unkai Sea of Clouds below
         const boost = view.summitViewpoint ? 1.35 : 1.0;
         ctx.save();
-        const sunGrad = ctx.createRadialGradient(
-          canvasW * 0.5,
-          canvasH * 0.08,
-          12,
-          canvasW * 0.5,
-          canvasH * 0.14,
-          Math.max(canvasW, canvasH) * 0.76
-        );
-        sunGrad.addColorStop(0, `rgba(254, 243, 199, ${(0.32 * boost).toFixed(3)})`);
-        sunGrad.addColorStop(0.4, `rgba(251, 146, 60, ${(0.14 * boost).toFixed(3)})`);
-        sunGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+        const sunGrad = this.getCachedScreenGrad(`fuji-sun|${canvasW}|${canvasH}|${boost}`, () => {
+          const g = ctx.createRadialGradient(
+            canvasW * 0.5,
+            canvasH * 0.08,
+            12,
+            canvasW * 0.5,
+            canvasH * 0.14,
+            Math.max(canvasW, canvasH) * 0.76
+          );
+          g.addColorStop(0, `rgba(254, 243, 199, ${(0.32 * boost).toFixed(3)})`);
+          g.addColorStop(0.4, `rgba(251, 146, 60, ${(0.14 * boost).toFixed(3)})`);
+          g.addColorStop(1, 'rgba(15, 23, 42, 0)');
+          return g;
+        });
         ctx.fillStyle = sunGrad;
         ctx.fillRect(0, 0, canvasW, canvasH);
-        // Soft Unkai cloud-sea framing lower edges
-        const cloudSeaGrad = ctx.createLinearGradient(0, canvasH * 0.64, 0, canvasH);
-        cloudSeaGrad.addColorStop(0, 'rgba(255, 237, 213, 0)');
-        cloudSeaGrad.addColorStop(1, `rgba(255, 237, 213, ${(0.24 * boost).toFixed(3)})`);
+        const cloudSeaGrad = this.getCachedScreenGrad(`fuji-cloud|${canvasW}|${canvasH}|${boost}`, () => {
+          const g = ctx.createLinearGradient(0, canvasH * 0.64, 0, canvasH);
+          g.addColorStop(0, 'rgba(255, 237, 213, 0)');
+          g.addColorStop(1, `rgba(255, 237, 213, ${(0.24 * boost).toFixed(3)})`);
+          return g;
+        });
         ctx.fillStyle = cloudSeaGrad;
         ctx.fillRect(0, canvasH * 0.64, canvasW, canvasH * 0.36);
         ctx.restore();
@@ -4161,50 +4291,70 @@ export class IsometricHybridRenderer {
         ctx.fillRect(0, 0, canvasW, canvasH);
       }
     } else if (view.weather === 'snow') {
-      // Crisp glacial frost perimeter tint
-      const frostGrad = ctx.createRadialGradient(
-        canvasW * 0.5,
-        canvasH * 0.52,
-        Math.min(canvasW, canvasH) * 0.26,
-        canvasW * 0.5,
-        canvasH * 0.52,
-        Math.max(canvasW, canvasH) * 0.72
-      );
-      frostGrad.addColorStop(0, 'rgba(186, 224, 250, 0)');
-      frostGrad.addColorStop(1, `rgba(186, 224, 250, ${(0.18 * k).toFixed(3)})`);
+      const kQ = Math.round(k * 20) / 20;
+      const frostGrad = this.getCachedScreenGrad(`wx-frost|${canvasW}|${canvasH}|${kQ}`, () => {
+        const g = ctx.createRadialGradient(
+          canvasW * 0.5,
+          canvasH * 0.52,
+          Math.min(canvasW, canvasH) * 0.26,
+          canvasW * 0.5,
+          canvasH * 0.52,
+          Math.max(canvasW, canvasH) * 0.72
+        );
+        g.addColorStop(0, 'rgba(186, 224, 250, 0)');
+        g.addColorStop(1, `rgba(186, 224, 250, ${(0.18 * kQ).toFixed(3)})`);
+        return g;
+      });
       ctx.fillStyle = frostGrad;
       ctx.fillRect(0, 0, canvasW, canvasH);
 
-      // Soft multi-depth drifting foreground snow flurries
+      // Batched multi-depth drifting foreground snow flurries (2 fills instead of up to 96)
       const flakeCount = Math.floor(96 * k);
+      ctx.fillStyle = `rgba(216, 236, 255, ${(0.52 * k).toFixed(3)})`;
+      ctx.beginPath();
       for (let i = 0; i < flakeCount; i++) {
         const seed = ((i + 73) * 2246822519) >>> 0;
-        const near = (seed & 3) === 0;
-        const fallSpeed = near ? 128 + (seed % 54) : 68 + (seed % 42);
-        const sway = Math.sin(t * (near ? 1.9 : 1.2) + (seed & 255)) * (near ? 28 : 16);
-        const x = ((((seed >>> 5) % canvasW) - t * (near ? 42 : 20) + sway) % canvasW + canvasW) % canvasW;
+        if ((seed & 3) === 0) continue;
+        const fallSpeed = 68 + (seed % 42);
+        const sway = Math.sin(t * 1.2 + (seed & 255)) * 16;
+        const x = ((((seed >>> 5) % canvasW) - t * 20 + sway) % canvasW + canvasW) % canvasW;
         const y = ((((seed >>> 13) % canvasH) + t * fallSpeed) % canvasH + canvasH) % canvasH;
-        const rad = near ? 2.6 + (seed % 2) * 0.9 : 1.4 + (seed % 2) * 0.5;
-        ctx.fillStyle = near
-          ? `rgba(248, 252, 255, ${(0.82 * k).toFixed(3)})`
-          : `rgba(216, 236, 255, ${(0.52 * k).toFixed(3)})`;
-        ctx.beginPath();
+        const rad = 1.4 + (seed % 2) * 0.5;
+        ctx.moveTo(x + rad, y);
         ctx.arc(x, y, rad, 0, Math.PI * 2);
-        ctx.fill();
       }
+      ctx.fill();
+
+      ctx.fillStyle = `rgba(248, 252, 255, ${(0.82 * k).toFixed(3)})`;
+      ctx.beginPath();
+      for (let i = 0; i < flakeCount; i++) {
+        const seed = ((i + 73) * 2246822519) >>> 0;
+        if ((seed & 3) !== 0) continue;
+        const fallSpeed = 128 + (seed % 54);
+        const sway = Math.sin(t * 1.9 + (seed & 255)) * 28;
+        const x = ((((seed >>> 5) % canvasW) - t * 42 + sway) % canvasW + canvasW) % canvasW;
+        const y = ((((seed >>> 13) % canvasH) + t * fallSpeed) % canvasH + canvasH) % canvasH;
+        const rad = 2.6 + (seed % 2) * 0.9;
+        ctx.moveTo(x + rad, y);
+        ctx.arc(x, y, rad, 0, Math.PI * 2);
+      }
+      ctx.fill();
     } else if (view.weather === 'fog') {
-      // Heavy outer atmospheric mist closing in around the player's visibility radius
-      const fogVignette = ctx.createRadialGradient(
-        canvasW * 0.5,
-        canvasH * 0.54,
-        Math.min(canvasW, canvasH) * 0.14,
-        canvasW * 0.5,
-        canvasH * 0.54,
-        Math.max(canvasW, canvasH) * 0.62
-      );
-      fogVignette.addColorStop(0, `rgba(148, 166, 178, ${(0.08 * k).toFixed(3)})`);
-      fogVignette.addColorStop(0.55, `rgba(142, 158, 170, ${(0.30 * k).toFixed(3)})`);
-      fogVignette.addColorStop(1, `rgba(130, 146, 158, ${(0.58 * k).toFixed(3)})`);
+      const kQ = Math.round(k * 20) / 20;
+      const fogVignette = this.getCachedScreenGrad(`wx-fog|${canvasW}|${canvasH}|${kQ}`, () => {
+        const g = ctx.createRadialGradient(
+          canvasW * 0.5,
+          canvasH * 0.54,
+          Math.min(canvasW, canvasH) * 0.14,
+          canvasW * 0.5,
+          canvasH * 0.54,
+          Math.max(canvasW, canvasH) * 0.62
+        );
+        g.addColorStop(0, `rgba(148, 166, 178, ${(0.08 * kQ).toFixed(3)})`);
+        g.addColorStop(0.55, `rgba(142, 158, 170, ${(0.30 * kQ).toFixed(3)})`);
+        g.addColorStop(1, `rgba(130, 146, 158, ${(0.58 * kQ).toFixed(3)})`);
+        return g;
+      });
       ctx.fillStyle = fogVignette;
       ctx.fillRect(0, 0, canvasW, canvasH);
 

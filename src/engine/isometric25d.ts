@@ -81,8 +81,16 @@ export function unrotateIsoGrid(
  * Computes back-to-front Painter's Algorithm depth for a world position in the given isometric yaw.
  */
 export function isoDepth(worldX: number, worldY: number, yawSteps = 0): number {
-  const { rx, ry } = rotateIsoGrid(worldX, worldY, yawSteps);
-  return rx + ry;
+  switch (normalizeIsoYaw(yawSteps)) {
+    case 1:
+      return worldY - worldX;
+    case 2:
+      return -worldX - worldY;
+    case 3:
+      return worldX - worldY;
+    default:
+      return worldX + worldY;
+  }
 }
 
 /**
@@ -147,8 +155,40 @@ export function unrotateIsoGridRad(
  * Computes continuous back-to-front Painter's Algorithm depth for any camera yaw angle in radians.
  */
 export function isoDepthRad(worldX: number, worldY: number, yawRad = 0): number {
-  const { rx, ry } = rotateIsoGridRad(worldX, worldY, yawRad);
-  return rx + ry;
+  const c = Math.cos(yawRad);
+  const s = Math.sin(yawRad);
+  return (worldX * c + worldY * s) + (-worldX * s + worldY * c);
+}
+
+/**
+ * Zero-allocation continuous-angle isometric projection into a caller-supplied scratch IsoPoint.
+ */
+export function projectIsometricRadInto(
+  out: IsoPoint,
+  worldX: number,
+  worldY: number,
+  worldZ: number,
+  camX: number,
+  camY: number,
+  camZ: number,
+  tileW: number,
+  tileH: number,
+  heightScale: number,
+  centerX: number,
+  centerY: number,
+  yawRad = 0
+): IsoPoint {
+  const c = Math.cos(yawRad);
+  const s = Math.sin(yawRad);
+  const dx = worldX - camX;
+  const dy = worldY - camY;
+  const rx = dx * c + dy * s;
+  const ry = -dx * s + dy * c;
+  const dz = worldZ - camZ;
+  out.x = (rx - ry) * tileW + centerX;
+  out.y = (rx + ry) * tileH - dz * heightScale + centerY;
+  out.depth = (worldX * c + worldY * s) + (-worldX * s + worldY * c);
+  return out;
 }
 
 /**
@@ -168,13 +208,21 @@ export function projectIsometricRad(
   centerY: number,
   yawRad = 0
 ): IsoPoint {
-  const { rx, ry } = rotateIsoGridRad(worldX - camX, worldY - camY, yawRad);
-  const dz = worldZ - camZ;
-  return {
-    x: (rx - ry) * tileW + centerX,
-    y: (rx + ry) * tileH - dz * heightScale + centerY,
-    depth: isoDepthRad(worldX, worldY, yawRad),
-  };
+  return projectIsometricRadInto(
+    { x: 0, y: 0, depth: 0 },
+    worldX,
+    worldY,
+    worldZ,
+    camX,
+    camY,
+    camZ,
+    tileW,
+    tileH,
+    heightScale,
+    centerX,
+    centerY,
+    yawRad
+  );
 }
 
 /**
@@ -241,12 +289,30 @@ export function projectIsometric(
   centerY: number,
   yawSteps = 0
 ): IsoPoint {
-  const { rx, ry } = rotateIsoGrid(worldX - camX, worldY - camY, yawSteps);
+  const dx = worldX - camX;
+  const dy = worldY - camY;
+  const yaw = normalizeIsoYaw(yawSteps);
+  let rx = dx;
+  let ry = dy;
+  let depth = worldX + worldY;
+  if (yaw === 1) {
+    rx = dy;
+    ry = -dx;
+    depth = worldY - worldX;
+  } else if (yaw === 2) {
+    rx = -dx;
+    ry = -dy;
+    depth = -worldX - worldY;
+  } else if (yaw === 3) {
+    rx = -dy;
+    ry = dx;
+    depth = worldX - worldY;
+  }
   const dz = worldZ - camZ;
   return {
     x: (rx - ry) * tileW + centerX,
     y: (rx + ry) * tileH - dz * heightScale + centerY,
-    depth: isoDepth(worldX, worldY, yawSteps),
+    depth,
   };
 }
 

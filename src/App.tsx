@@ -5,6 +5,7 @@ import { ControlsGuideModal } from './components/ControlsGuideModal';
 import { GameOverModal } from './components/GameOverModal';
 import { HudOverlay } from './components/HudOverlay';
 import { PauseSettingsModal } from './components/PauseSettingsModal';
+import { PerfOverlay } from './components/PerfOverlay';
 import { RotateDeviceOverlay } from './components/RotateDeviceOverlay';
 import { TitleOverlay } from './components/TitleOverlay';
 import { TouchControllerOverlay } from './components/TouchControllerOverlay';
@@ -136,6 +137,7 @@ export default function App() {
   const [bestiaryDirectFromPlay, setBestiaryDirectFromPlay] = useState(false);
   const [controlsGuideMode, setControlsGuideMode] = useState<'launch' | 'reference' | null>(null);
   const [artsDrawerOpen, setArtsDrawerOpen] = useState(false);
+  const [perfOpen, setPerfOpen] = useState(false);
 
   useEffect(() => {
     if (hud.phase === 'gameover') {
@@ -161,6 +163,11 @@ export default function App() {
       ) {
         return;
       }
+      if (e.code === 'F3') {
+        e.preventDefault();
+        if (!e.repeat) setPerfOpen((prev) => !prev);
+        return;
+      }
       if (
         e.code === 'KeyX' &&
         hud.phase === 'playing' &&
@@ -176,6 +183,11 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [hud.phase, hud.worldMapOpen, hud.armoryOpen, controlsGuideMode, bestiaryOpen]);
+
+  const handleGetPerfMetrics = useCallback(
+    () => engineRef.current?.getPerfMetrics() ?? null,
+    []
+  );
 
   const [saveSlots, setSaveSlots] = useState<SaveSlotSummary[]>(() =>
     listSaveSlots(SamuraiGameEngine.getBiomeForSeed)
@@ -755,6 +767,9 @@ export default function App() {
           onRespawnAtCheckpoint={handleRespawnAtCheckpoint}
         />
       )}
+
+      {/* Toggleable Lightweight Performance Readout [F3, hidden by default] */}
+      <PerfOverlay visible={perfOpen} getMetrics={handleGetPerfMetrics} />
 
       {/* Mandatory Landscape Orientation Gate on Portrait Mobile Devices */}
       {device.needsLandscapeRotation && <RotateDeviceOverlay phase={hud.phase} />}
