@@ -25,6 +25,7 @@ interface HudOverlayProps {
   onTriggerBladeWave: () => void;
   onTriggerPlunge: () => void;
   onToggleViewMode: () => void;
+  onToggleIsoOrbitLock?: () => void;
   onTogglePause: () => void;
   onInteract: () => void;
   onToggleTouchControls: () => void;
@@ -56,6 +57,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onTriggerBladeWave,
   onTriggerPlunge,
   onToggleViewMode,
+  onToggleIsoOrbitLock,
   onTogglePause,
   onInteract,
   onToggleTouchControls,
@@ -241,60 +243,104 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </div>
           </div>
 
-          {/* Real-Time Perspective Mode Indicator & Clickable Toggle [T] */}
-          <button
-            type="button"
-            tabIndex={-1}
-            data-testid="camera-mode-badge"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onToggleViewMode();
-            }}
-            title="Toggle First-Person 3D Raycast / Isometric 2.5D Hybrid [M]"
-            className={`pointer-events-auto border font-terminal flex items-center gap-1.5 sm:gap-2 cursor-pointer transition-colors whitespace-nowrap ${
-              compactTop
-                ? 'min-h-[34px] px-2.5 py-1 text-[10px] sm:text-[11px]'
-                : 'px-3 py-1 text-[11px]'
-            }`}
-            style={{
-              backgroundColor:
-                hud.viewMode === 'isometric'
-                  ? 'rgba(10, 24, 30, 0.90)'
-                  : 'rgba(13, 11, 15, 0.84)',
-              borderColor: hud.viewMode === 'isometric' ? '#38bdf8' : '#4a3d34',
-            }}
-          >
-            <span
-              className="font-bold tracking-wider"
+          {/* Real-Time Perspective Mode Indicator & Clickable Toggle [M] + 2.5D Orbit Lock [L] */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="camera-mode-badge"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleViewMode();
+              }}
+              title="Toggle First-Person 3D Raycast / Isometric 2.5D Hybrid [M]"
+              className={`pointer-events-auto border font-terminal flex items-center gap-1.5 sm:gap-2 cursor-pointer transition-colors whitespace-nowrap ${
+                compactTop
+                  ? 'min-h-[34px] px-2.5 py-1 text-[10px] sm:text-[11px]'
+                  : 'px-3 py-1 text-[11px]'
+              }`}
               style={{
-                color: hud.viewMode === 'isometric' ? '#5eead4' : '#e5c896',
+                backgroundColor:
+                  hud.viewMode === 'isometric'
+                    ? 'rgba(10, 24, 30, 0.90)'
+                    : 'rgba(13, 11, 15, 0.84)',
+                borderColor: hud.viewMode === 'isometric' ? '#38bdf8' : '#4a3d34',
               }}
             >
-              {hud.viewMode === 'isometric'
-                ? compactTop
-                  ? '2.5D ISO'
-                  : '[2.5D ISOMETRIC]'
-                : compactTop
-                  ? '1P 3D'
-                  : '[1P RAYCAST]'}
-            </span>
-            {!compactTop && <span className="text-[#9e907d]">[M]</span>}
-            {!compactTop &&
-              (hud.viewMode === 'isometric' ||
-              hud.realmId === 'himavat-peaks' ||
-              hud.realmId === 'red-canyon' ||
-              hud.realmId === 'emerald-sanctuary' ||
-              hud.realmId === 'fuji-forest' ? (
-                <span className="text-[#93c5fd] tabular-nums">
-                  {hud.realmId === 'fuji-forest'
-                    ? `${hud.fujiStoreys ?? Math.round(hud.playerZ)}F/100F · Space Jump`
-                    : `Z:${hud.playerZ.toFixed(1)} · Space Jump`}
+              <span
+                className="font-bold tracking-wider"
+                style={{
+                  color: hud.viewMode === 'isometric' ? '#5eead4' : '#e5c896',
+                }}
+              >
+                {hud.viewMode === 'isometric'
+                  ? compactTop
+                    ? '2.5D ISO'
+                    : '[2.5D ISOMETRIC]'
+                  : compactTop
+                    ? '1P 3D'
+                    : '[1P RAYCAST]'}
+              </span>
+              {!compactTop && <span className="text-[#9e907d]">[M]</span>}
+              {!compactTop &&
+                (hud.viewMode === 'isometric' ||
+                hud.realmId === 'himavat-peaks' ||
+                hud.realmId === 'red-canyon' ||
+                hud.realmId === 'emerald-sanctuary' ||
+                hud.realmId === 'fuji-forest' ? (
+                  <span className="text-[#93c5fd] tabular-nums">
+                    {hud.realmId === 'fuji-forest'
+                      ? `${hud.fujiStoreys ?? Math.round(hud.playerZ)}F/100F · Space Jump`
+                      : `Z:${hud.playerZ.toFixed(1)} · Space Jump`}
+                  </span>
+                ) : (
+                  <span className="text-[#8e8070]">2.5D Hybrid</span>
+                ))}
+              {compactTop && <span className="text-[#9e907d]">Switch</span>}
+            </button>
+
+            {hud.viewMode === 'isometric' && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="iso-orbit-lock-badge"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleIsoOrbitLock?.();
+                }}
+                title={
+                  hud.isoOrbitLocked
+                    ? 'Unlock 2.5D automatic orbital transition [L]'
+                    : 'Lock 2.5D orbital transition at current angle [L]'
+                }
+                className={`pointer-events-auto border font-terminal flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                  compactTop
+                    ? 'min-h-[34px] px-2 py-1 text-[10px] sm:text-[11px]'
+                    : 'px-2.5 py-1 text-[11px]'
+                }`}
+                style={{
+                  backgroundColor: hud.isoOrbitLocked
+                    ? 'rgba(38, 25, 8, 0.90)'
+                    : 'rgba(10, 24, 30, 0.84)',
+                  borderColor: hud.isoOrbitLocked ? '#f59e0b' : '#334155',
+                  color: hud.isoOrbitLocked ? '#fcd34d' : '#94a3b8',
+                }}
+              >
+                <span className="font-bold tracking-wider">
+                  {hud.isoOrbitLocked
+                    ? compactTop
+                      ? 'LOCKED'
+                      : 'ORBIT LOCKED'
+                    : compactTop
+                      ? 'AUTO'
+                      : 'ORBIT AUTO'}
                 </span>
-              ) : (
-                <span className="text-[#8e8070]">2.5D Hybrid</span>
-              ))}
-            {compactTop && <span className="text-[#9e907d]">Switch</span>}
-          </button>
+                <span className={hud.isoOrbitLocked ? 'text-[#f59e0b]' : 'text-[#64748b]'}>
+                  [L]
+                </span>
+              </button>
+            )}
+          </div>
 
           {/* Active Monument Sightseeing Guide Plaque (compact on phone landscape so left joystick stays clear) */}
           {hud.activeMonument && (

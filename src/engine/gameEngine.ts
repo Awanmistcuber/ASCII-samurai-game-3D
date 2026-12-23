@@ -204,6 +204,7 @@ export class SamuraiGameEngine {
   private isoYawVel = 0;
   private isoYawRingFade = 0;
   private isoYawCooldown = 0;
+  private isoYawLocked = false;
 
   public world: ProceduralWorld;
   public settings: GameSettings;
@@ -1127,6 +1128,7 @@ export class SamuraiGameEngine {
     this.isoYawVel = 0;
     this.isoYawRingFade = 0;
     this.isoYawCooldown = 0;
+    this.isoYawLocked = false;
     const firstShrine = this.world.shrines[0];
     this.playerAngle = isFuji
       ? -Math.PI / 2
@@ -1352,6 +1354,7 @@ export class SamuraiGameEngine {
     this.isoYawVel = 0;
     this.isoYawRingFade = 0;
     this.isoYawCooldown = 0;
+    this.isoYawLocked = false;
     this.crocodiles = [];
     this.crocLeapOverlayTimer = 0;
     this.canyonAbyssFallTimer = 0;
@@ -1697,11 +1700,13 @@ export class SamuraiGameEngine {
       if (document.pointerLockElement) {
         document.exitPointerLock?.();
       }
-      this.isoYaw = this.computeOptimalIsoYaw(this.isoYaw, true);
-      this.isoYawRad = isoYawStepsToRadians(this.isoYaw);
+      if (!this.isoYawLocked) {
+        this.isoYaw = this.computeOptimalIsoYaw(this.isoYaw, true);
+        this.isoYawRad = isoYawStepsToRadians(this.isoYaw);
+        this.isoYawCooldown = 0.45;
+      }
       this.isoYawVel = 0;
       this.isoYawRingFade = 0;
-      this.isoYawCooldown = 0.45;
     }
     this.terminal.invalidateAll();
     this.reactionBanner = {
@@ -1710,6 +1715,25 @@ export class SamuraiGameEngine {
           ? '2.5D ISOMETRIC HYBRID MODE [M]'
           : '1P RAYCAST 3D MODE [M]',
       color: this.viewMode === 'isometric' ? '#5eead4' : '#e5c896',
+      timer: 1.5,
+    };
+    this.emitHud();
+  }
+
+  public toggleIsoOrbitLock(): void {
+    if (this.phase !== 'playing' || this.viewMode !== 'isometric') return;
+    this.isoYawLocked = !this.isoYawLocked;
+    if (this.isoYawLocked) {
+      this.isoYawVel = 0;
+      this.isoYawRingFade = 0;
+    } else {
+      this.isoYawCooldown = 0;
+    }
+    this.reactionBanner = {
+      text: this.isoYawLocked
+        ? '2.5D ORBIT LOCKED [L]'
+        : '2.5D ORBIT UNLOCKED [L]',
+      color: this.isoYawLocked ? '#fbbf24' : '#5eead4',
       timer: 1.5,
     };
     this.emitHud();
@@ -1826,6 +1850,11 @@ export class SamuraiGameEngine {
       this.isoYawCooldown = Math.max(0, this.isoYawCooldown - dt);
     }
     if (this.viewMode !== 'isometric' || this.valleyDeath) return;
+    if (this.isoYawLocked) {
+      this.isoYawVel = 0;
+      this.isoYawRingFade = Math.max(0, this.isoYawRingFade - dt * 2.2);
+      return;
+    }
 
     // 1. Select optimal cardinal quadrant only when cooldown elapsed, previous orbit settled,
     //    and foreground terrain/walls are actually starting to occlude the hero
@@ -2160,11 +2189,13 @@ export class SamuraiGameEngine {
     this.playerZ = this.getGroundElevationAt(this.playerX, this.playerY);
     this.playerVz = 0;
     this.isoCamZ = isValleyTarget || isFujiTarget ? this.playerZ : this.playerZ * 0.45;
-    this.isoYaw = this.viewMode === 'isometric' ? this.computeOptimalIsoYaw(0, true) : 0;
-    this.isoYawRad = isoYawStepsToRadians(this.isoYaw);
+    if (!this.isoYawLocked) {
+      this.isoYaw = this.viewMode === 'isometric' ? this.computeOptimalIsoYaw(0, true) : 0;
+      this.isoYawRad = isoYawStepsToRadians(this.isoYaw);
+      this.isoYawCooldown = 0;
+    }
     this.isoYawVel = 0;
     this.isoYawRingFade = 0;
-    this.isoYawCooldown = 0;
     const firstShrine = this.world.shrines[0];
     this.playerAngle = isFujiTarget
       ? -Math.PI / 2
@@ -2574,6 +2605,13 @@ export class SamuraiGameEngine {
     if (code === 'KeyM') {
       e.preventDefault();
       this.toggleViewMode();
+      return;
+    }
+    if (code === 'KeyL' && this.viewMode === 'isometric') {
+      e.preventDefault();
+      if (!e.repeat) {
+        this.toggleIsoOrbitLock();
+      }
       return;
     }
     if (code === 'BracketLeft') {
@@ -3364,7 +3402,11 @@ export class SamuraiGameEngine {
         this.dashBufferTimer = 0.12;
       }
     }
-    if ((this.justPressedKeys.has('KeyE') || this.justPressedKeys.has('KeyL')) && this.isSkillUnlocked('skill')) {
+    if (
+      (this.justPressedKeys.has('KeyE') ||
+        (this.justPressedKeys.has('KeyL') && this.viewMode !== 'isometric')) &&
+      this.isSkillUnlocked('skill')
+    ) {
       this.skillBufferTimer = 0.13;
     }
     if ((this.justPressedKeys.has('KeyQ') || this.justPressedKeys.has('Semicolon')) && this.isSkillUnlocked('stances-burst')) {
@@ -6307,6 +6349,7 @@ export class SamuraiGameEngine {
       totalWorldTiles: TOTAL_WORLD_TILES,
       muted: this.settings.muted,
       worldMapOpen: this.worldMapOpen,
+      isoOrbitLocked: this.isoYawLocked,
       outcome: this.outcome,
       activeCheckpointName: this.activeCheckpoint?.name ?? null,
       wildlifeSpotted: this.wildlife.filter((w) => w.discovered).length,

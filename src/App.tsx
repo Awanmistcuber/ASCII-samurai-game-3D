@@ -422,6 +422,10 @@ export default function App() {
     engineRef.current?.toggleViewMode();
   }, []);
 
+  const handleToggleIsoOrbitLock = useCallback(() => {
+    engineRef.current?.toggleIsoOrbitLock();
+  }, []);
+
   const handleTogglePause = useCallback(() => {
     refreshSlots();
     engineRef.current?.togglePause();
@@ -582,6 +586,7 @@ export default function App() {
           onTriggerBladeWave={handleTriggerBladeWave}
           onTriggerPlunge={handleTriggerPlunge}
           onToggleViewMode={handleToggleViewMode}
+          onToggleIsoOrbitLock={handleToggleIsoOrbitLock}
           onTogglePause={handleTogglePause}
           onInteract={handleTouchInteract}
           onToggleTouchControls={handleToggleTouchControls}

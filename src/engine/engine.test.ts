@@ -60,6 +60,7 @@ import {
 } from './crocodiles';
 import { AsciiTerminalBuffer, sanitizeAsciiCode } from './terminalBuffer';
 import { IsometricHybridRenderer } from './isometricRenderer';
+import { SamuraiGameEngine } from './gameEngine';
 import {
   ELEMENTAL_TRAIL_PROFILES,
   buildWorldSlashTrailGlyphs,
@@ -4012,5 +4013,97 @@ test('Red Canyon Abyss and Emerald Blossom Sanctuary render void-free in 2.5D mo
     }
   }
 });
+
+test('Pressing L in 2.5D mode locks and unlocks orbital transition without triggering Skill', () => {
+  const world = new ProceduralWorld(20260417, 'fuji-forest');
+  const engine = Object.create(SamuraiGameEngine.prototype) as any;
+  let emitCount = 0;
+  engine.phase = 'playing';
+  engine.viewMode = 'isometric';
+  engine.valleyDeath = null;
+  engine.worldMapOpen = false;
+  engine.armoryOpen = false;
+  engine.world = world;
+  engine.playerX = 106.5;
+  engine.playerY = 26.5;
+  engine.playerZ = world.getTerrainElevation(106.5, 26.5);
+  engine.isoYaw = 0;
+  engine.isoYawRad = 0.25;
+  engine.isoYawVel = 1.4;
+  engine.isoYawRingFade = 0.8;
+  engine.isoYawCooldown = 0;
+  engine.isoYawLocked = false;
+  engine.reactionBanner = null;
+  engine.justPressedKeys = new Set<string>();
+  engine.unlockAllAudio = () => {};
+  engine.emitHud = () => { emitCount++; };
+  engine.getGroundElevationAt = (x: number, y: number) => world.getTerrainElevation(x, y);
+  engine.isFujiRealm = () => true;
+
+  const g = globalThis as Record<string, unknown>;
+  const prevInput = g.HTMLInputElement;
+  const prevTextarea = g.HTMLTextAreaElement;
+  const prevSelect = g.HTMLSelectElement;
+  g.HTMLInputElement = class {};
+  g.HTMLTextAreaElement = class {};
+  g.HTMLSelectElement = class {};
+  try {
+    // Press L to lock mid-transition
+    let prevented = false;
+    engine.handleKeyDown({
+      code: 'KeyL',
+      repeat: false,
+      target: null,
+      preventDefault() { prevented = true; },
+    });
+    assert.equal(prevented, true);
+    assert.equal(engine.isoYawLocked, true);
+    assert.equal(engine.isoYawVel, 0);
+    assert.equal(engine.isoYawRingFade, 0);
+    assert.equal(engine.reactionBanner?.text, '2.5D ORBIT LOCKED [L]');
+    assert.equal(emitCount, 1);
+
+    // Held key repeat must not flip lock off
+    engine.handleKeyDown({
+      code: 'KeyL',
+      repeat: true,
+      target: null,
+      preventDefault() {},
+    });
+    assert.equal(engine.isoYawLocked, true);
+    assert.equal(emitCount, 1);
+
+    // While locked, occluded Fuji back slope must not rotate or drift camera yaw
+    const lockedYaw = engine.isoYaw;
+    const lockedRad = engine.isoYawRad;
+    for (let i = 0; i < 120; i++) {
+      engine.updateIsometricCameraYaw(1 / 60);
+    }
+    assert.equal(engine.isoYaw, lockedYaw);
+    assert.equal(engine.isoYawRad, lockedRad);
+
+    // Press L again to unlock and resume smooth orbital transition
+    engine.handleKeyDown({
+      code: 'KeyL',
+      repeat: false,
+      target: null,
+      preventDefault() {},
+    });
+    assert.equal(engine.isoYawLocked, false);
+    assert.equal(engine.isoYawCooldown, 0);
+    assert.equal(engine.reactionBanner?.text, '2.5D ORBIT UNLOCKED [L]');
+    assert.equal(emitCount, 2);
+
+    for (let i = 0; i < 120; i++) {
+      engine.updateIsometricCameraYaw(1 / 60);
+    }
+    assert.notEqual(engine.isoYawRad, lockedRad, 'Unlocked 2.5D orbit should resume rotating');
+  } finally {
+    if (prevInput === undefined) delete g.HTMLInputElement; else g.HTMLInputElement = prevInput;
+    if (prevTextarea === undefined) delete g.HTMLTextAreaElement; else g.HTMLTextAreaElement = prevTextarea;
+    if (prevSelect === undefined) delete g.HTMLSelectElement; else g.HTMLSelectElement = prevSelect;
+  }
+});
+
 
 

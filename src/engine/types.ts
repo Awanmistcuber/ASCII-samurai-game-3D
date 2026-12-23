@@ -512,6 +512,7 @@ export interface HudSnapshot {
   playerZ: number;
   playerAngle: number;
   viewMode: CameraViewMode;
+  isoOrbitLocked?: boolean;
   compassDegrees: number;
   compassCardinal: string;
   shrineBearings: Array<{
