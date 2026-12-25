@@ -833,20 +833,42 @@ export function applySobelEdgePass(
       const centerFace = faceBuf[idx];
       if (centerFace === 0) continue; // Skip empty void/sky
 
+      const f00 = faceBuf[upOff + col - 1];
+      const f01 = faceBuf[upOff + col];
+      const f02 = faceBuf[upOff + col + 1];
+      const f10 = faceBuf[rowOff + col - 1];
+      const f12 = faceBuf[rowOff + col + 1];
+      const f20 = faceBuf[dnOff + col - 1];
+      const f21 = faceBuf[dnOff + col];
+      const f22 = faceBuf[dnOff + col + 1];
+
+      // Only run Sobel where a real face boundary exists (wall corner, rim, stair tread)
+      // or a sharp cliff height step occurs, avoiding noisy interior hatching on sloped walls.
+      const faceBoundary =
+        f00 !== centerFace ||
+        f01 !== centerFace ||
+        f02 !== centerFace ||
+        f10 !== centerFace ||
+        f12 !== centerFace ||
+        f20 !== centerFace ||
+        f21 !== centerFace ||
+        f22 !== centerFace;
+
       // Composite signal: elevation Z + subtle face-ID discontinuity detects wall corners & stair treads
-      const s00 = heightBuf[upOff + col - 1] + faceBuf[upOff + col - 1] * 0.14;
-      const s01 = heightBuf[upOff + col] + faceBuf[upOff + col] * 0.14;
-      const s02 = heightBuf[upOff + col + 1] + faceBuf[upOff + col + 1] * 0.14;
-      const s10 = heightBuf[rowOff + col - 1] + faceBuf[rowOff + col - 1] * 0.14;
-      const s12 = heightBuf[rowOff + col + 1] + faceBuf[rowOff + col + 1] * 0.14;
-      const s20 = heightBuf[dnOff + col - 1] + faceBuf[dnOff + col - 1] * 0.14;
-      const s21 = heightBuf[dnOff + col] + faceBuf[dnOff + col] * 0.14;
-      const s22 = heightBuf[dnOff + col + 1] + faceBuf[dnOff + col + 1] * 0.14;
+      const s00 = heightBuf[upOff + col - 1] + f00 * 0.14;
+      const s01 = heightBuf[upOff + col] + f01 * 0.14;
+      const s02 = heightBuf[upOff + col + 1] + f02 * 0.14;
+      const s10 = heightBuf[rowOff + col - 1] + f10 * 0.14;
+      const s12 = heightBuf[rowOff + col + 1] + f12 * 0.14;
+      const s20 = heightBuf[dnOff + col - 1] + f20 * 0.14;
+      const s21 = heightBuf[dnOff + col] + f21 * 0.14;
+      const s22 = heightBuf[dnOff + col + 1] + f22 * 0.14;
 
       const gx = -s00 + s02 - 2 * s10 + 2 * s12 - s20 + s22;
       const gy = -s00 - 2 * s01 - s02 + s20 + 2 * s21 + s22;
 
-      const glyph = selectSobelEdgeGlyph(gx, gy, 0.56);
+      const edgeThreshold = faceBoundary ? 0.92 : 3.2;
+      const glyph = selectSobelEdgeGlyph(gx, gy, edgeThreshold);
       if (glyph !== 0) {
         // Highlight architectural edges with crisp ice-blue / warm-amber contrast while preserving hue
         const curR = b.fgR[idx];

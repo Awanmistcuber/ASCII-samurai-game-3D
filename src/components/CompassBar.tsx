@@ -92,7 +92,7 @@ export const CompassBar: React.FC<CompassBarProps> = ({
       <div
         className={`relative border border-[#3d332d] overflow-hidden ${
           compact
-            ? 'w-[148px] sm:w-[208px] lg:w-[264px] h-[28px] sm:h-[32px]'
+            ? 'w-[136px] sm:w-[192px] lg:w-[264px] h-[24px] sm:h-[28px]'
             : 'w-[216px] sm:w-[260px] lg:w-[292px] h-[34px]'
         }`}
         style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}

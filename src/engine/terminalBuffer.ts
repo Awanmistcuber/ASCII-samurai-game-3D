@@ -379,7 +379,16 @@ export class AsciiTerminalBuffer {
       this.offCtx.putImageData(this.imgData, 0, 0);
     }
 
-    ctx.imageSmoothingEnabled = false;
+    const transform = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+    const effScaleX = transform ? Math.hypot(transform.a, transform.b) : 1;
+    const effScaleY = transform ? Math.hypot(transform.c, transform.d) : 1;
+    const isDownscaling =
+      canvasWidth * effScaleX < this.offCanvas.width * 0.99 ||
+      canvasHeight * effScaleY < this.offCanvas.height * 0.99;
+    ctx.imageSmoothingEnabled = isDownscaling;
+    if (isDownscaling && 'imageSmoothingQuality' in ctx) {
+      ctx.imageSmoothingQuality = 'high';
+    }
     ctx.drawImage(this.offCanvas, 0, 0, canvasWidth, canvasHeight);
     return dirtyCount;
   }

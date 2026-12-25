@@ -4094,14 +4094,14 @@ export class IsometricHybridRenderer {
           const g = ctx.createRadialGradient(
             canvasW * 0.5,
             canvasH * 0.52,
-            Math.min(canvasW, canvasH) * 0.14,
+            Math.min(canvasW, canvasH) * 0.20,
             canvasW * 0.5,
             canvasH * 0.52,
-            Math.max(canvasW, canvasH) * 0.62
+            Math.max(canvasW, canvasH) * 0.68
           );
-          g.addColorStop(0, `rgba(226, 236, 246, ${(densQ * 0.22).toFixed(3)})`);
-          g.addColorStop(0.55, `rgba(222, 233, 244, ${(densQ * 0.58).toFixed(3)})`);
-          g.addColorStop(1, `rgba(216, 229, 242, ${(densQ * 0.84).toFixed(3)})`);
+          g.addColorStop(0, `rgba(226, 236, 246, ${(densQ * 0.14).toFixed(3)})`);
+          g.addColorStop(0.55, `rgba(222, 233, 244, ${(densQ * 0.46).toFixed(3)})`);
+          g.addColorStop(1, `rgba(216, 229, 242, ${(densQ * 0.78).toFixed(3)})`);
           return g;
         });
         ctx.fillStyle = whiteGrad;
@@ -4405,7 +4405,15 @@ export class IsometricHybridRenderer {
     const r0 = Math.max(0, Math.floor(minPxY / scaleY));
     const r1 = Math.min(rows - 1, Math.ceil(maxPxY / scaleY));
 
-    ctx.imageSmoothingEnabled = false;
+    const transform = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+    const effScaleX = transform ? Math.hypot(transform.a, transform.b) : 1;
+    const effScaleY = transform ? Math.hypot(transform.c, transform.d) : 1;
+    const isDownscaling =
+      canvasW * effScaleX < cols * cw * 0.99 || canvasH * effScaleY < rows * ch * 0.99;
+    ctx.imageSmoothingEnabled = isDownscaling;
+    if (isDownscaling && 'imageSmoothingQuality' in ctx) {
+      ctx.imageSmoothingQuality = 'high';
+    }
     let occludedCount = 0;
 
     for (let r = r0; r <= r1; r++) {
@@ -4563,7 +4571,15 @@ export class IsometricHybridRenderer {
     const r1 = Math.min(rows - 1, Math.ceil(maxPxY / scaleY));
     const spanY = Math.max(1, botPxY - topPxY);
 
-    ctx.imageSmoothingEnabled = false;
+    const transform = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+    const effScaleX = transform ? Math.hypot(transform.a, transform.b) : 1;
+    const effScaleY = transform ? Math.hypot(transform.c, transform.d) : 1;
+    const isDownscaling =
+      canvasW * effScaleX < cols * cw * 0.99 || canvasH * effScaleY < rows * ch * 0.99;
+    ctx.imageSmoothingEnabled = isDownscaling;
+    if (isDownscaling && 'imageSmoothingQuality' in ctx) {
+      ctx.imageSmoothingQuality = 'high';
+    }
 
     for (let r = r0; r <= r1; r++) {
       const rowOff = r * cols;

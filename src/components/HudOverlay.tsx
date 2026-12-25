@@ -167,12 +167,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       {/* Top Perimeter Clusters */}
       <div className="flex items-start justify-between gap-2 md:gap-4">
         {/* Top-Left: Samurai Vitality, Stamina, Ki & Camera Perspective Mode Badge */}
-        <div className="flex flex-col items-start gap-1.5">
+        <div className="flex flex-col items-start gap-1">
           <div
             className={`border border-[#3d332d] ${
-              compactTop
-                ? 'px-2.5 py-1.5 min-w-[154px] sm:min-w-[196px] lg:min-w-[238px]'
-                : 'px-3.5 py-2.5 min-w-[238px]'
+              isCompactLandscape
+                ? 'px-2 py-1 min-w-[130px]'
+                : compactTop
+                  ? 'px-2.5 py-1.5 min-w-[154px] sm:min-w-[196px] lg:min-w-[238px]'
+                  : 'px-3.5 py-2.5 min-w-[238px]'
             }`}
             style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
           >
@@ -254,10 +256,12 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 onToggleViewMode();
               }}
               title="Toggle First-Person 3D Raycast / Isometric 2.5D Hybrid [M]"
-              className={`pointer-events-auto border font-terminal flex items-center gap-1.5 sm:gap-2 cursor-pointer transition-colors whitespace-nowrap ${
-                compactTop
-                  ? 'min-h-[34px] px-2.5 py-1 text-[10px] sm:text-[11px]'
-                  : 'px-3 py-1 text-[11px]'
+              className={`pointer-events-auto border font-terminal flex items-center gap-1 sm:gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                isCompactLandscape
+                  ? 'min-h-[24px] px-1.5 py-0.5 text-[9px]'
+                  : compactTop
+                    ? 'min-h-[34px] px-2.5 py-1 text-[10px] sm:text-[11px]'
+                    : 'px-3 py-1 text-[11px]'
               }`}
               style={{
                 backgroundColor:
@@ -314,9 +318,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     : 'Lock 2.5D orbital transition at current angle [L]'
                 }
                 className={`pointer-events-auto border font-terminal flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
-                  compactTop
-                    ? 'min-h-[34px] px-2 py-1 text-[10px] sm:text-[11px]'
-                    : 'px-2.5 py-1 text-[11px]'
+                  isCompactLandscape
+                    ? 'min-h-[24px] px-1.5 py-0.5 text-[9px]'
+                    : compactTop
+                      ? 'min-h-[34px] px-2 py-1 text-[10px] sm:text-[11px]'
+                      : 'px-2.5 py-1 text-[11px]'
                 }`}
                 style={{
                   backgroundColor: hud.isoOrbitLocked
@@ -403,8 +409,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           {hud.objectiveText && (
             <div
               data-testid="objective-line"
-              className={`px-2.5 py-0.5 border border-[#4a3d2b] font-terminal text-[10px] sm:text-[11px] font-medium text-[#f5e7cb] truncate hud-stroke ${
-                isCompactLandscape ? 'max-w-[330px]' : 'max-w-[49vw] sm:max-w-[540px]'
+              className={`px-2 py-0.5 border border-[#4a3d2b] font-terminal font-medium text-[#f5e7cb] truncate hud-stroke ${
+                isCompactLandscape ? 'max-w-[260px] text-[9px]' : 'max-w-[49vw] sm:max-w-[540px] text-[10px] sm:text-[11px]'
               }`}
               style={{ backgroundColor: 'rgba(13, 11, 15, 0.88)' }}
             >
@@ -489,9 +495,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
         {/* Top-Right: Utility Buttons stacked cleanly above Realm/Weather Readout so centered Compass & Objective never collide at 1366x768 */}
         <div className="flex flex-col items-end gap-1.5">
-          {/* Compact square utility controls (>= 40px tap targets on touch) */}
-          <div className="flex flex-col items-end gap-1.5 pointer-events-auto">
-            <div className="flex items-center gap-1 sm:gap-1.5">
+          {/* Compact square utility controls (smaller on phone landscape so playfield stays open) */}
+          <div className="flex flex-col items-end gap-1 pointer-events-auto">
+            <div className={`flex items-center ${isCompactLandscape ? 'gap-1' : 'gap-1 sm:gap-1.5'}`}>
               <button
                 type="button"
                 tabIndex={-1}
@@ -501,10 +507,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   e.currentTarget.blur();
                   onToggleArmory();
                 }}
-                className="w-10 h-10 lg:w-9 lg:h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#f5d27a] text-[#f5d27a] cursor-pointer"
+                className={`${isCompactLandscape ? 'w-7 h-7' : 'w-10 h-10 lg:w-9 lg:h-9'} flex items-center justify-center border border-[#3d332d] hover:border-[#f5d27a] text-[#f5d27a] cursor-pointer`}
                 style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
               >
-                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+                <svg viewBox="0 0 24 24" className={isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z" />
                 </svg>
               </button>
@@ -519,13 +525,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     e.currentTarget.blur();
                     onCycleSoundscape();
                   }}
-                  className="w-10 h-10 lg:w-9 lg:h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#d6b26f] cursor-pointer"
+                  className={`${isCompactLandscape ? 'w-7 h-7' : 'w-10 h-10 lg:w-9 lg:h-9'} flex items-center justify-center border border-[#3d332d] hover:border-[#d6b26f] cursor-pointer`}
                   style={{
                     backgroundColor: 'rgba(13, 11, 15, 0.86)',
                     color: hud.soundscape === 'off' ? '#8c7f70' : '#f5d27a',
                   }}
                 >
-                  <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.9">
+                  <svg viewBox="0 0 24 24" className={isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill="none" stroke="currentColor" strokeWidth="1.9">
                     <path d="M9 18V5l12-2v13" strokeLinecap="round" strokeLinejoin="round" />
                     <circle cx="6" cy="18" r="3" />
                     <circle cx="18" cy="16" r="3" />
@@ -542,10 +548,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   e.currentTarget.blur();
                   onToggleMute();
                 }}
-                className="w-10 h-10 lg:w-9 lg:h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer"
+                className={`${isCompactLandscape ? 'w-7 h-7' : 'w-10 h-10 lg:w-9 lg:h-9'} flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer`}
                 style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
               >
-                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+                <svg viewBox="0 0 24 24" className={isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M11 5L6 9H2v6h4l5 4V5z" />
                   {hud.muted ? (
                     <path d="M22 9l-6 6M16 9l6 6" stroke="#ef4444" />
@@ -564,10 +570,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   e.currentTarget.blur();
                   onToggleMap();
                 }}
-                className="w-10 h-10 lg:w-9 lg:h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer"
+                className={`${isCompactLandscape ? 'w-7 h-7' : 'w-10 h-10 lg:w-9 lg:h-9'} flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer`}
                 style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
               >
-                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2">
+                <svg viewBox="0 0 24 24" className={isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z" />
                   <path d="M9 4v14M15 6v14" />
                 </svg>
@@ -582,7 +588,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   e.currentTarget.blur();
                   onToggleTouchControls();
                 }}
-                className="w-10 h-10 lg:w-9 lg:h-9 flex items-center justify-center border cursor-pointer"
+                className={`${isCompactLandscape ? 'w-7 h-7' : 'w-10 h-10 lg:w-9 lg:h-9'} flex items-center justify-center border cursor-pointer`}
                 style={{
                   backgroundColor: touchControlsActive
                     ? 'rgba(32, 26, 22, 0.92)'
@@ -591,7 +597,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   color: touchControlsActive ? '#f5d27a' : '#c8baa6',
                 }}
               >
-                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.9">
+                <svg viewBox="0 0 24 24" className={isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill="none" stroke="currentColor" strokeWidth="1.9">
                   <rect x="2.5" y="7" width="19" height="10" rx="4" />
                   <path d="M7.5 10v4M5.5 12h4" strokeLinecap="round" />
                   <circle cx="15.5" cy="11" r="1" fill="currentColor" stroke="none" />
@@ -608,10 +614,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   e.currentTarget.blur();
                   onTogglePause();
                 }}
-                className="w-10 h-10 lg:w-9 lg:h-9 flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer"
+                className={`${isCompactLandscape ? 'w-7 h-7' : 'w-10 h-10 lg:w-9 lg:h-9'} flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer`}
                 style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
               >
-                <svg viewBox="0 0 24 24" className="w-4 h-4" fill="currentColor">
+                <svg viewBox="0 0 24 24" className={isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill="currentColor">
                   <rect x="6" y="5" width="4" height="14" />
                   <rect x="14" y="5" width="4" height="14" />
                 </svg>
@@ -623,7 +629,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           <div
             className={`border border-[#3d332d] text-right pointer-events-auto ${
               isCompactLandscape
-                ? 'px-2 py-1 max-w-[216px]'
+                ? 'px-1.5 py-0.5 max-w-[186px]'
                 : 'px-2.5 py-1.5 max-w-[248px]'
             }`}
             style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}

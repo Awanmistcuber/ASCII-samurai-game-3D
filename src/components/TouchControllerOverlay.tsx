@@ -61,8 +61,8 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
   const turnPointerRef = useRef<{ id: number; dir: -1 | 1 } | null>(null);
   const [turnDirActive, setTurnDirActive] = useState<0 | -1 | 1>(0);
 
-  const stickDiameter = isCompactLandscape ? 114 : 134;
-  const knobDiameter = isCompactLandscape ? 46 : 54;
+  const stickDiameter = isCompactLandscape ? 86 : 134;
+  const knobDiameter = isCompactLandscape ? 36 : 54;
   const maxTravel = (stickDiameter - knobDiameter) * 0.52;
 
   const stopAttackHold = useCallback(() => {
@@ -208,9 +208,9 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
   const burstRatio = Math.min(1, hud.energy / Math.max(1, activeCfg.burstEnergyCost));
   const ringCircumference = 2 * Math.PI * 22;
 
-  const primarySize = isCompactLandscape ? 66 : 78;
-  const orbSize = isCompactLandscape ? 46 : 54;
-  const miniArtSize = isCompactLandscape ? 40 : 44;
+  const primarySize = isCompactLandscape ? 50 : 78;
+  const orbSize = isCompactLandscape ? 36 : 54;
+  const miniArtSize = isCompactLandscape ? 30 : 44;
 
   const hasMultipleSwords = hud.unlockedSwords.length > 1;
 
@@ -224,10 +224,10 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
         className="absolute pointer-events-none flex flex-col items-start gap-2"
         style={{
           bottom: isCompactLandscape
-            ? 'calc(14px + env(safe-area-inset-bottom, 0px))'
+            ? 'calc(10px + env(safe-area-inset-bottom, 0px))'
             : 'calc(24px + env(safe-area-inset-bottom, 0px))',
           left: isCompactLandscape
-            ? 'calc(16px + env(safe-area-inset-left, 0px))'
+            ? 'calc(12px + env(safe-area-inset-left, 0px))'
             : 'calc(26px + env(safe-area-inset-left, 0px))',
         }}
       >
@@ -312,10 +312,10 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
 
       {/* BOTTOM-CENTER COMPACT STANCE & GEAR STRIP (clear between thumbs) */}
       <div
-        className="absolute left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-none"
+        className="absolute left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 pointer-events-none"
         style={{
           bottom: isCompactLandscape
-            ? 'calc(12px + env(safe-area-inset-bottom, 0px))'
+            ? 'calc(8px + env(safe-area-inset-bottom, 0px))'
             : 'calc(20px + env(safe-area-inset-bottom, 0px))',
         }}
       >
@@ -329,7 +329,9 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
               e.preventDefault();
               onInteract();
             }}
-            className="pointer-events-auto touch-none min-h-[40px] px-3.5 py-1.5 border border-[#fde047] bg-[#1b1610]/92 text-xs font-terminal font-bold text-[#fef08a] active:scale-95 transition-transform shadow-lg whitespace-nowrap"
+            className={`pointer-events-auto touch-none border border-[#fde047] bg-[#1b1610]/92 font-terminal font-bold text-[#fef08a] active:scale-95 transition-transform shadow-lg whitespace-nowrap ${
+              isCompactLandscape ? 'min-h-[30px] px-2.5 py-1 text-[10px]' : 'min-h-[40px] px-3.5 py-1.5 text-xs'
+            }`}
           >
             TAP · {hud.interactPrompt.replace(/^\[F\]\s*/i, '')}
           </button>
@@ -352,7 +354,9 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
                       e.preventDefault();
                       onSelectStance(id);
                     }}
-                    className="min-h-[36px] sm:min-h-[40px] px-2 sm:px-2.5 border font-terminal text-[10px] sm:text-[11px] font-bold active:scale-95 transition-transform whitespace-nowrap"
+                    className={`border font-terminal font-bold active:scale-95 transition-transform whitespace-nowrap ${
+                      isCompactLandscape ? 'min-h-[28px] px-1.5 text-[9px]' : 'min-h-[36px] sm:min-h-[40px] px-2 sm:px-2.5 text-[10px] sm:text-[11px]'
+                    }`}
                     style={{
                       backgroundColor: active ? 'rgba(30, 25, 34, 0.94)' : 'rgba(13, 11, 15, 0.72)',
                       borderColor: active ? cfg.colorHex : '#3a312c',
@@ -373,7 +377,9 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
                     e.preventDefault();
                     onCycleSword();
                   }}
-                  className="min-h-[36px] sm:min-h-[40px] px-2 border font-terminal text-[10px] font-semibold active:scale-95 transition-transform whitespace-nowrap"
+                  className={`border font-terminal font-semibold active:scale-95 transition-transform whitespace-nowrap ${
+                    isCompactLandscape ? 'min-h-[28px] px-1.5 text-[9px]' : 'min-h-[36px] sm:min-h-[40px] px-2 text-[10px]'
+                  }`}
                   style={{
                     backgroundColor: 'rgba(15, 13, 18, 0.80)',
                     borderColor: activeSword.colorHex,
@@ -393,7 +399,9 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
                     e.preventDefault();
                     onToggleShield();
                   }}
-                  className="min-h-[36px] sm:min-h-[40px] px-2 border font-terminal text-[10px] font-semibold active:scale-95 transition-transform whitespace-nowrap"
+                  className={`border font-terminal font-semibold active:scale-95 transition-transform whitespace-nowrap ${
+                    isCompactLandscape ? 'min-h-[28px] px-1.5 text-[9px]' : 'min-h-[36px] sm:min-h-[40px] px-2 text-[10px]'
+                  }`}
                   style={{
                     backgroundColor: hud.shieldActive ? 'rgba(38, 30, 18, 0.92)' : 'rgba(13, 11, 15, 0.75)',
                     borderColor: hud.shieldActive ? '#e5c896' : '#52463c',
@@ -416,7 +424,9 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
               e.preventDefault();
               onToggleArtsDrawer();
             }}
-            className="min-h-[36px] sm:min-h-[40px] px-2.5 border font-terminal text-[10px] font-bold active:scale-95 transition-transform whitespace-nowrap flex items-center gap-1"
+            className={`border font-terminal font-bold active:scale-95 transition-transform whitespace-nowrap flex items-center gap-1 ${
+              isCompactLandscape ? 'min-h-[28px] px-2 text-[9px]' : 'min-h-[36px] sm:min-h-[40px] px-2.5 text-[10px]'
+            }`}
             style={{
               backgroundColor: artsDrawerOpen ? 'rgba(34, 28, 38, 0.92)' : 'rgba(13, 11, 15, 0.78)',
               borderColor: artsDrawerOpen ? activeCfg.colorHex : burstReady ? '#e5c896' : '#4a3d34',
@@ -431,13 +441,13 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
 
       {/* RIGHT THUMB ZONE: Ergonomic Combat Arc + Fighting Arts + Optional 1P Turn Helpers */}
       <div
-        className="absolute pointer-events-none flex flex-col items-end gap-1.5"
+        className="absolute pointer-events-none flex flex-col items-end gap-1"
         style={{
           bottom: isCompactLandscape
-            ? 'calc(14px + env(safe-area-inset-bottom, 0px))'
+            ? 'calc(10px + env(safe-area-inset-bottom, 0px))'
             : 'calc(24px + env(safe-area-inset-bottom, 0px))',
           right: isCompactLandscape
-            ? 'calc(16px + env(safe-area-inset-right, 0px))'
+            ? 'calc(12px + env(safe-area-inset-right, 0px))'
             : 'calc(26px + env(safe-area-inset-right, 0px))',
         }}
       >
@@ -554,10 +564,10 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
         <div
           className="relative pointer-events-none"
           style={{
-            width: isCompactLandscape ? '176px' : '206px',
+            width: isCompactLandscape ? '138px' : '206px',
             height: artsDrawerOpen
-              ? isCompactLandscape ? '132px' : '156px'
-              : isCompactLandscape ? '96px' : '114px',
+              ? isCompactLandscape ? '104px' : '156px'
+              : isCompactLandscape ? '74px' : '114px',
           }}
         >
           {/* BURST [Q] — inside ARTS drawer */}
@@ -631,19 +641,19 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
               style={{
                 width: `${orbSize}px`,
                 height: `${orbSize}px`,
-                top: isCompactLandscape ? '18px' : '22px',
-                right: isCompactLandscape ? '66px' : '78px',
+                top: isCompactLandscape ? '12px' : '22px',
+                right: isCompactLandscape ? '48px' : '78px',
                 backgroundColor: 'rgba(14, 13, 18, 0.80)',
                 borderColor: hud.skillCooldown > 0 ? '#3a312c' : activeCfg.colorHex,
               }}
             >
               <span
-                className="font-terminal text-[9.5px] font-bold leading-none"
+                className={`font-terminal font-bold leading-none ${isCompactLandscape ? 'text-[8px]' : 'text-[9.5px]'}`}
                 style={{ color: hud.skillCooldown > 0 ? '#8c7e6d' : activeCfg.colorHex }}
               >
                 SKILL
               </span>
-              <span className="font-terminal text-[8.5px] text-[#d6cab7] mt-0.5 leading-none">
+              <span className={`font-terminal text-[#d6cab7] mt-0.5 leading-none ${isCompactLandscape ? 'text-[7.5px]' : 'text-[8.5px]'}`}>
                 {hud.skillCooldown > 0 ? `${hud.skillCooldown.toFixed(1)}s` : activeCfg.japaneseName}
               </span>
             </button>
@@ -663,8 +673,8 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
             style={{
               width: `${orbSize}px`,
               height: `${orbSize}px`,
-              bottom: isCompactLandscape ? '36px' : '44px',
-              left: isCompactLandscape ? '4px' : '6px',
+              bottom: isCompactLandscape ? '28px' : '44px',
+              left: isCompactLandscape ? '2px' : '6px',
               backgroundColor:
                 hud.riposteReady || hud.parryActive
                   ? 'rgba(54, 42, 16, 0.92)'
@@ -678,7 +688,7 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
             }}
           >
             <span
-              className="font-terminal text-[9px] font-bold leading-none"
+              className={`font-terminal font-bold leading-none ${isCompactLandscape ? 'text-[7.5px]' : 'text-[9px]'}`}
               style={{
                 color: hud.riposteReady
                   ? '#fde047'
@@ -690,7 +700,7 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
               {hud.riposteReady ? 'CRIT!' : 'PARRY'}
             </span>
             {hud.parryCooldown > 0 && (
-              <span className="font-terminal text-[8px] text-[#9e907d] mt-0.5 leading-none">
+              <span className="font-terminal text-[7.5px] text-[#9e907d] mt-0.5 leading-none">
                 {hud.parryCooldown.toFixed(1)}s
               </span>
             )}
@@ -710,13 +720,13 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
             style={{
               width: `${orbSize}px`,
               height: `${orbSize}px`,
-              right: isCompactLandscape ? '76px' : '90px',
+              right: isCompactLandscape ? '56px' : '90px',
               backgroundColor: 'rgba(13, 18, 20, 0.80)',
               borderColor: hud.stamina >= 24 || hud.viewMode === 'isometric' ? '#68c9a8' : '#3a312c',
             }}
           >
             <span
-              className="font-terminal text-[9.5px] font-bold leading-none"
+              className={`font-terminal font-bold leading-none ${isCompactLandscape ? 'text-[8px]' : 'text-[9.5px]'}`}
               style={{
                 color: hud.stamina >= 24 || hud.viewMode === 'isometric' ? '#8de4c5' : '#8c7e6d',
               }}
@@ -749,7 +759,7 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
           >
             <svg
               viewBox="0 0 28 28"
-              className={isCompactLandscape ? 'w-6 h-6' : 'w-7 h-7'}
+              className={isCompactLandscape ? 'w-4 h-4' : 'w-7 h-7'}
               fill="none"
               aria-hidden="true"
             >
@@ -761,7 +771,7 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
               />
               <path d="M7 18 L11 22" stroke="#f5d27a" strokeWidth="2.2" strokeLinecap="round" />
             </svg>
-            <span className="font-terminal text-[9.5px] font-bold tracking-wider text-[#fff7eb] leading-none mt-0.5">
+            <span className={`font-terminal font-bold tracking-wider text-[#fff7eb] leading-none mt-0.5 ${isCompactLandscape ? 'text-[8px]' : 'text-[9.5px]'}`}>
               SLASH
             </span>
           </button>

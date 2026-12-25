@@ -403,6 +403,7 @@ export class SamuraiGameEngine {
   private monumentGlowTimer = 0;
   private canvasW = 1280;
   private canvasH = 720;
+  private canvasDpr = 1;
 
   private readonly onHudUpdate: (snapshot: HudSnapshot) => void;
 
@@ -940,11 +941,15 @@ export class SamuraiGameEngine {
     const rect = this.hostEl.getBoundingClientRect();
     const w = Math.max(320, Math.floor(rect.width));
     const h = Math.max(240, Math.floor(rect.height));
+    const dpr =
+      typeof window !== 'undefined' ? Math.min(2, Math.max(1, window.devicePixelRatio || 1)) : 1;
     this.canvasW = w;
     this.canvasH = h;
-    // Match native canvas backing size to CSS pixels for crisp 1:1 micro-ASCII scaling
-    this.canvas.width = w;
-    this.canvas.height = h;
+    this.canvasDpr = dpr;
+    // Scale backing buffer by clamped DPR so small HiDPI screens never downscale micro-ASCII glyphs
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round(h * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const { cols, rows } = this.terminal.resizeForViewport(w, h, this.settings.fontScale);
     const cellCount = cols * rows;
@@ -5964,6 +5969,7 @@ export class SamuraiGameEngine {
 
   private renderFrame(): void {
     if (!this.ctx) return;
+    this.ctx.setTransform(this.canvasDpr, 0, 0, this.canvasDpr, 0, 0);
 
     const camX = this.phase === 'title' ? this.titleCamX : this.playerX;
     const camY = this.phase === 'title' ? this.titleCamY : this.playerY;
