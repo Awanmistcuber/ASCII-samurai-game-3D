@@ -13,6 +13,7 @@ import {
   SWORD_ORDER,
   SwordId,
 } from './realms';
+import { clampRotationSensitivity, sanitizeHudLayout } from './hudLayout';
 import { JapaneseSoundscapeId, SOUNDSCAPE_ORDER } from './soundtrack';
 import {
   BIOME_NAMES,
@@ -409,10 +410,10 @@ export function saveCompendiumProgress(
 }
 
 export function loadSettings(store: KeyValueStore | null = getDefaultStore()): GameSettings {
-  if (!store) return { ...DEFAULT_SETTINGS };
+  if (!store) return { ...DEFAULT_SETTINGS, hudLayout: {} };
   try {
     const raw = store.getItem(SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
+    if (!raw) return { ...DEFAULT_SETTINGS, hudLayout: {} };
     const parsed = JSON.parse(raw) as Partial<GameSettings>;
     return {
       theme: parsed.theme && ['edo-ink', 'midnight', 'amber-crt', 'jade-crt'].includes(parsed.theme)
@@ -440,9 +441,11 @@ export function loadSettings(store: KeyValueStore | null = getDefaultStore()): G
         parsed.soundscape && SOUNDSCAPE_ORDER.includes(parsed.soundscape as JapaneseSoundscapeId)
           ? (parsed.soundscape as JapaneseSoundscapeId)
           : DEFAULT_SETTINGS.soundscape,
+      rotationSensitivity3D: clampRotationSensitivity(parsed.rotationSensitivity3D),
+      hudLayout: sanitizeHudLayout(parsed.hudLayout),
     };
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return { ...DEFAULT_SETTINGS, hudLayout: {} };
   }
 }
 
@@ -452,7 +455,12 @@ export function saveSettings(
 ): void {
   if (!store) return;
   try {
-    store.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    const sanitized: GameSettings = {
+      ...settings,
+      rotationSensitivity3D: clampRotationSensitivity(settings.rotationSensitivity3D),
+      hudLayout: sanitizeHudLayout(settings.hudLayout),
+    };
+    store.setItem(SETTINGS_KEY, JSON.stringify(sanitized));
   } catch {
     // Ignore quota errors
   }

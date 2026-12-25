@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { getHudElementStyle, HudLayoutConfig, resolveElementTransform } from '../engine/hudLayout';
 import { SWORDS } from '../engine/realms';
 import { ElementType, HudSnapshot, STANCES } from '../engine/types';
 
@@ -6,6 +7,8 @@ interface TouchControllerOverlayProps {
   hud: HudSnapshot;
   isCompactLandscape: boolean;
   artsDrawerOpen: boolean;
+  hudLayout?: HudLayoutConfig;
+  layoutPreviewMode?: boolean;
   onToggleArtsDrawer: () => void;
   onMoveVector: (x: number, y: number) => void;
   onTurnRate: (rate: number) => void;
@@ -30,6 +33,8 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
   hud,
   isCompactLandscape,
   artsDrawerOpen,
+  hudLayout,
+  layoutPreviewMode = false,
   onToggleArtsDrawer,
   onMoveVector,
   onTurnRate,
@@ -61,6 +66,7 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
   const turnPointerRef = useRef<{ id: number; dir: -1 | 1 } | null>(null);
   const [turnDirActive, setTurnDirActive] = useState<0 | -1 | 1>(0);
 
+  const stickScale = resolveElementTransform(hudLayout, 'joystick').scale;
   const stickDiameter = isCompactLandscape ? 86 : 134;
   const knobDiameter = isCompactLandscape ? 36 : 54;
   const maxTravel = (stickDiameter - knobDiameter) * 0.52;
@@ -105,8 +111,10 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
       const rect = zone.getBoundingClientRect();
       const cx = rect.left + rect.width * 0.5;
       const cy = rect.top + rect.height * 0.5;
-      const dx = clientX - cx;
-      const dy = clientY - cy;
+      // Convert viewport delta into local CSS px so scaled joysticks track 1:1 under the thumb
+      const invScale = 1 / Math.max(0.25, stickScale);
+      const dx = (clientX - cx) * invScale;
+      const dy = (clientY - cy) * invScale;
       const dist = Math.hypot(dx, dy);
       const clampedDist = Math.min(dist, maxTravel);
       const angle = Math.atan2(dy, dx);
@@ -123,7 +131,7 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
         onMoveVector(Math.cos(angle) * rescaled, Math.sin(angle) * rescaled);
       }
     },
-    [maxTravel, onMoveVector]
+    [maxTravel, onMoveVector, stickScale]
   );
 
   const safeSetCapture = (el: Element, pointerId: number) => {
@@ -221,6 +229,7 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
     >
       {/* LEFT THUMB ZONE: Analog Movement Joystick */}
       <div
+        data-hud-edit-id="joystick"
         className="absolute pointer-events-none flex flex-col items-start gap-2"
         style={{
           bottom: isCompactLandscape
@@ -229,6 +238,7 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
           left: isCompactLandscape
             ? 'calc(12px + env(safe-area-inset-left, 0px))'
             : 'calc(26px + env(safe-area-inset-left, 0px))',
+          ...getHudElementStyle(hudLayout, 'joystick'),
         }}
       >
         <div
@@ -312,13 +322,18 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
 
       {/* BOTTOM-CENTER COMPACT STANCE & GEAR STRIP (clear between thumbs) */}
       <div
-        className="absolute left-1/2 -translate-x-1/2 flex flex-col items-center gap-1 pointer-events-none"
+        className="absolute left-1/2 -translate-x-1/2 pointer-events-none"
         style={{
           bottom: isCompactLandscape
             ? 'calc(8px + env(safe-area-inset-bottom, 0px))'
             : 'calc(20px + env(safe-area-inset-bottom, 0px))',
         }}
       >
+        <div
+          data-hud-edit-id="artsStrip"
+          className="flex flex-col items-center gap-1 pointer-events-none"
+          style={getHudElementStyle(hudLayout, 'artsStrip')}
+        >
         {/* Directly Tappable Interact Banner when near Shrine, Chest, Monument, Portal, Relic */}
         {hud.interactPrompt && (
           <button
@@ -437,6 +452,7 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
             <span>{artsDrawerOpen ? 'ARTS ▼' : 'ARTS ▲'}</span>
           </button>
         </div>
+        </div>
       </div>
 
       {/* RIGHT THUMB ZONE: Ergonomic Combat Arc + Fighting Arts + Optional 1P Turn Helpers */}
@@ -453,8 +469,12 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
       >
         {/* Top micro-row: Fighting Arts (360 Cyclone, Wave, Plunge) + 1P Quick Turn Left/Right */}
         <div className="flex items-center gap-1.5 pointer-events-none">
-          {hud.viewMode === 'first-person' && (
-            <div className="flex items-center gap-1 mr-0.5 pointer-events-auto touch-none">
+          {(hud.viewMode === 'first-person' || layoutPreviewMode) && (
+            <div
+              data-hud-edit-id="turnButtons"
+              className="flex items-center gap-1 mr-0.5 pointer-events-auto touch-none"
+              style={getHudElementStyle(hudLayout, 'turnButtons')}
+            >
               <button
                 type="button"
                 aria-label="Turn Camera Left"
@@ -660,33 +680,40 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
           )}
 
           {/* PARRY [R] — left of Primary Slash */}
-          <button
-            type="button"
-            data-testid="touch-btn-parry"
-            aria-label="Perfect Parry Guard"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              onParry();
-            }}
-            className="absolute pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center active:scale-95 transition-transform tabular-nums"
+          <div
+            data-hud-edit-id="parry"
+            className="absolute pointer-events-none"
             style={{
               width: `${orbSize}px`,
               height: `${orbSize}px`,
               bottom: isCompactLandscape ? '28px' : '44px',
               left: isCompactLandscape ? '2px' : '6px',
-              backgroundColor:
-                hud.riposteReady || hud.parryActive
-                  ? 'rgba(54, 42, 16, 0.92)'
-                  : 'rgba(14, 12, 16, 0.78)',
-              borderColor:
-                hud.riposteReady || hud.parryActive
-                  ? '#fde047'
-                  : hud.parryCooldown > 0
-                    ? '#352e29'
-                    : '#b59c72',
+              ...getHudElementStyle(hudLayout, 'parry'),
             }}
           >
+            <button
+              type="button"
+              data-testid="touch-btn-parry"
+              aria-label="Perfect Parry Guard"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onParry();
+              }}
+              className="w-full h-full pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center active:scale-95 transition-transform tabular-nums"
+              style={{
+                backgroundColor:
+                  hud.riposteReady || hud.parryActive
+                    ? 'rgba(54, 42, 16, 0.92)'
+                    : 'rgba(14, 12, 16, 0.78)',
+                borderColor:
+                  hud.riposteReady || hud.parryActive
+                    ? '#fde047'
+                    : hud.parryCooldown > 0
+                      ? '#352e29'
+                      : '#b59c72',
+              }}
+            >
             <span
               className={`font-terminal font-bold leading-none ${isCompactLandscape ? 'text-[7.5px]' : 'text-[9px]'}`}
               style={{
@@ -705,76 +732,93 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
               </span>
             )}
           </button>
+          </div>
 
           {/* DASH / JUMP [Space] — lower-left of Primary Slash */}
-          <button
-            type="button"
-            data-testid="touch-btn-dash"
-            aria-label={hud.viewMode === 'isometric' ? 'Jump' : 'Dash Dodge'}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              onDashOrJump();
-            }}
-            className="absolute bottom-0 pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center active:scale-95 transition-transform"
+          <div
+            data-hud-edit-id="dash"
+            className="absolute bottom-0 pointer-events-none"
             style={{
               width: `${orbSize}px`,
               height: `${orbSize}px`,
               right: isCompactLandscape ? '56px' : '90px',
-              backgroundColor: 'rgba(13, 18, 20, 0.80)',
-              borderColor: hud.stamina >= 24 || hud.viewMode === 'isometric' ? '#68c9a8' : '#3a312c',
+              ...getHudElementStyle(hudLayout, 'dash'),
             }}
           >
-            <span
-              className={`font-terminal font-bold leading-none ${isCompactLandscape ? 'text-[8px]' : 'text-[9.5px]'}`}
+            <button
+              type="button"
+              data-testid="touch-btn-dash"
+              aria-label={hud.viewMode === 'isometric' ? 'Jump' : 'Dash Dodge'}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                onDashOrJump();
+              }}
+              className="w-full h-full pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center active:scale-95 transition-transform"
               style={{
-                color: hud.stamina >= 24 || hud.viewMode === 'isometric' ? '#8de4c5' : '#8c7e6d',
+                backgroundColor: 'rgba(13, 18, 20, 0.80)',
+                borderColor: hud.stamina >= 24 || hud.viewMode === 'isometric' ? '#68c9a8' : '#3a312c',
               }}
             >
-              {hud.viewMode === 'isometric' ? 'JUMP' : 'DASH'}
-            </span>
-          </button>
+              <span
+                className={`font-terminal font-bold leading-none ${isCompactLandscape ? 'text-[8px]' : 'text-[9.5px]'}`}
+                style={{
+                  color: hud.stamina >= 24 || hud.viewMode === 'isometric' ? '#8de4c5' : '#8c7e6d',
+                }}
+              >
+                {hud.viewMode === 'isometric' ? 'JUMP' : 'DASH'}
+              </span>
+            </button>
+          </div>
 
           {/* PRIMARY SLASH [LMB / J] — Anchor bottom-right button (supports hold-to-combo) */}
-          <button
-            type="button"
-            data-testid="touch-btn-attack"
-            aria-label="Katana Slash Attack"
-            onPointerDown={handleAttackDown}
-            onPointerUp={handleAttackUp}
-            onPointerCancel={handleAttackUp}
-            className="absolute bottom-0 right-0 pointer-events-auto touch-none rounded-full border-2 flex flex-col items-center justify-center transition-transform duration-100"
+          <div
+            data-hud-edit-id="slash"
+            className="absolute bottom-0 right-0 pointer-events-none"
             style={{
               width: `${primarySize}px`,
               height: `${primarySize}px`,
-              transform: attackPressed ? 'scale(0.93)' : 'scale(1)',
-              background: attackPressed
-                ? 'radial-gradient(circle at 40% 35%, #e56258 0%, #922825 78%)'
-                : 'radial-gradient(circle at 40% 35%, rgba(208, 76, 68, 0.90) 0%, rgba(112, 30, 32, 0.88) 78%)',
-              borderColor: hud.riposteReady ? '#fde047' : '#f4c6bc',
-              boxShadow: attackPressed
-                ? '0 0 22px rgba(220, 88, 80, 0.65)'
-                : '0 4px 16px rgba(0, 0, 0, 0.55)',
+              ...getHudElementStyle(hudLayout, 'slash'),
             }}
           >
-            <svg
-              viewBox="0 0 28 28"
-              className={isCompactLandscape ? 'w-4 h-4' : 'w-7 h-7'}
-              fill="none"
-              aria-hidden="true"
+            <button
+              type="button"
+              data-testid="touch-btn-attack"
+              aria-label="Katana Slash Attack"
+              onPointerDown={handleAttackDown}
+              onPointerUp={handleAttackUp}
+              onPointerCancel={handleAttackUp}
+              className="w-full h-full pointer-events-auto touch-none rounded-full border-2 flex flex-col items-center justify-center transition-transform duration-100"
+              style={{
+                transform: attackPressed ? 'scale(0.93)' : 'scale(1)',
+                background: attackPressed
+                  ? 'radial-gradient(circle at 40% 35%, #e56258 0%, #922825 78%)'
+                  : 'radial-gradient(circle at 40% 35%, rgba(208, 76, 68, 0.90) 0%, rgba(112, 30, 32, 0.88) 78%)',
+                borderColor: hud.riposteReady ? '#fde047' : '#f4c6bc',
+                boxShadow: attackPressed
+                  ? '0 0 22px rgba(220, 88, 80, 0.65)'
+                  : '0 4px 16px rgba(0, 0, 0, 0.55)',
+              }}
             >
-              <path
-                d="M5 22 L21 6 L23.5 8.5 L8 23.5 Z"
-                fill="#fdf5e6"
-                stroke="#290f11"
-                strokeWidth="1"
-              />
-              <path d="M7 18 L11 22" stroke="#f5d27a" strokeWidth="2.2" strokeLinecap="round" />
-            </svg>
-            <span className={`font-terminal font-bold tracking-wider text-[#fff7eb] leading-none mt-0.5 ${isCompactLandscape ? 'text-[8px]' : 'text-[9.5px]'}`}>
-              SLASH
-            </span>
-          </button>
+              <svg
+                viewBox="0 0 28 28"
+                className={isCompactLandscape ? 'w-4 h-4' : 'w-7 h-7'}
+                fill="none"
+                aria-hidden="true"
+              >
+                <path
+                  d="M5 22 L21 6 L23.5 8.5 L8 23.5 Z"
+                  fill="#fdf5e6"
+                  stroke="#290f11"
+                  strokeWidth="1"
+                />
+                <path d="M7 18 L11 22" stroke="#f5d27a" strokeWidth="2.2" strokeLinecap="round" />
+              </svg>
+              <span className={`font-terminal font-bold tracking-wider text-[#fff7eb] leading-none mt-0.5 ${isCompactLandscape ? 'text-[8px]' : 'text-[9.5px]'}`}>
+                SLASH
+              </span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

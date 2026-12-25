@@ -120,6 +120,7 @@ import {
   getNextSoundscapeId,
   resolveJapaneseSoundscape,
 } from './soundtrack';
+import { clampRotationSensitivity, sanitizeHudLayout } from './hudLayout';
 import {
   SAVE_VERSION,
   loadBestScore,
@@ -907,13 +908,14 @@ export class SamuraiGameEngine {
       this.aimPlayerAtCanvasPoint(e.clientX, e.clientY);
       return;
     }
+    const sens = clampRotationSensitivity(this.settings.rotationSensitivity3D);
     if (document.pointerLockElement === this.canvas) {
-      this.playerAngle += e.movementX * 0.0032;
+      this.playerAngle += e.movementX * 0.0032 * sens;
     } else if (this.isDraggingLook) {
       const dx = e.clientX - this.lastPointerX;
       this.lastPointerX = e.clientX;
       if (Math.abs(dx) > 1) this.pointerDownMoved = true;
-      this.playerAngle += dx * 0.0055;
+      this.playerAngle += dx * 0.0055 * sens;
     }
   }
 
@@ -926,7 +928,8 @@ export class SamuraiGameEngine {
     if (this.viewMode === 'first-person') {
       const dx = e.clientX - this.lastPointerX;
       this.lastPointerX = e.clientX;
-      this.playerAngle += dx * 0.0068;
+      const sens = clampRotationSensitivity(this.settings.rotationSensitivity3D);
+      this.playerAngle += dx * 0.0068 * sens;
     }
   }
 
@@ -1579,8 +1582,25 @@ export class SamuraiGameEngine {
   }
 
   public updateSettings(partial: Partial<GameSettings>): void {
-    const fontChanged = partial.fontScale && partial.fontScale !== this.settings.fontScale;
-    this.settings = { ...this.settings, ...partial };
+    const prev = this.settings;
+    const fontChanged = partial.fontScale && partial.fontScale !== prev.fontScale;
+    const merged: GameSettings = {
+      ...prev,
+      ...partial,
+      rotationSensitivity3D:
+        partial.rotationSensitivity3D !== undefined
+          ? clampRotationSensitivity(partial.rotationSensitivity3D)
+          : prev.rotationSensitivity3D,
+      hudLayout:
+        partial.hudLayout !== undefined ? sanitizeHudLayout(partial.hudLayout) : prev.hudLayout,
+    };
+    const renderVisualsChanged =
+      merged.theme !== prev.theme ||
+      merged.lightingQuality !== prev.lightingQuality ||
+      merged.scanlines !== prev.scanlines ||
+      merged.bloom !== prev.bloom ||
+      merged.weatherEffects !== prev.weatherEffects;
+    this.settings = merged;
     saveSettings(this.settings);
     this.audio.configure(this.settings.muted, this.settings.volume);
     this.ambientAudio.configure(this.settings.muted, this.settings.volume);
@@ -1588,7 +1608,7 @@ export class SamuraiGameEngine {
     this.terminal.setConfig(this.settings.theme, this.settings.scanlines);
     if (fontChanged) {
       this.handleResize();
-    } else {
+    } else if (renderVisualsChanged) {
       this.terminal.invalidateAll();
     }
     this.emitHud();
@@ -3515,7 +3535,7 @@ export class SamuraiGameEngine {
       }
     } else {
       // First-person Wolfenstein 3D Yaw Rotation (ArrowLeft / ArrowRight / Virtual Turn)
-      const turnSpeed = 2.45;
+      const turnSpeed = 2.45 * clampRotationSensitivity(this.settings.rotationSensitivity3D);
       if (this.heldKeys.has('ArrowLeft')) this.playerAngle -= turnSpeed * dt;
       if (this.heldKeys.has('ArrowRight')) this.playerAngle += turnSpeed * dt;
       if (Math.abs(this.touchTurnRate) > 0.01) {

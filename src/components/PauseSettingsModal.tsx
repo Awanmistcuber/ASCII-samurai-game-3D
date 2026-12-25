@@ -1,4 +1,10 @@
 import React, { useState } from 'react';
+import {
+  countCustomLayoutEntries,
+  DEFAULT_ROTATION_SENSITIVITY_3D,
+  ROTATION_SENSITIVITY_MAX,
+  ROTATION_SENSITIVITY_MIN,
+} from '../engine/hudLayout';
 import { JAPANESE_SOUNDSCAPES, SOUNDSCAPE_ORDER } from '../engine/soundtrack';
 import {
   FontScale,
@@ -28,6 +34,7 @@ interface PauseSettingsModalProps {
   onUpdateSettings: (partial: Partial<GameSettings>) => void;
   onOpenBestiary: () => void;
   onOpenControls: () => void;
+  onOpenLayoutEditor: () => void;
   bestiarySummary?: {
     defeatedUnique: number;
     totalEnemies: number;
@@ -56,6 +63,7 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
   onUpdateSettings,
   onOpenBestiary,
   onOpenControls,
+  onOpenLayoutEditor,
   bestiarySummary,
 }) => {
   const [tab, setTab] = useState<'saves' | 'settings'>(isFromTitle ? 'settings' : 'saves');
@@ -492,6 +500,108 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
                     {opt.label}
                   </button>
                 ))}
+              </div>
+            </div>
+
+            {/* 3D Rotation Sensitivity & Custom HUD / Controller Layout */}
+            <div className="pt-3 border-t border-[#2d2623] space-y-4">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor="rotation-sensitivity-slider"
+                    className="text-xs font-semibold text-[#cfc2ae]"
+                  >
+                    3D Rotation Sensitivity
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <span
+                      data-testid="rotation-sensitivity-value"
+                      className="font-terminal text-xs font-bold text-[#f5d27a] tabular-nums"
+                    >
+                      {settings.rotationSensitivity3D.toFixed(2)}×
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({ rotationSensitivity3D: DEFAULT_ROTATION_SENSITIVITY_3D })
+                      }
+                      className="px-1.5 py-0.5 border border-[#3d332d] bg-[#18151b] hover:border-[#d6b26f] font-terminal text-[10px] text-[#cbbca6] cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                </div>
+                <input
+                  id="rotation-sensitivity-slider"
+                  data-testid="rotation-sensitivity-slider"
+                  type="range"
+                  min={ROTATION_SENSITIVITY_MIN}
+                  max={ROTATION_SENSITIVITY_MAX}
+                  step={0.05}
+                  value={settings.rotationSensitivity3D}
+                  onChange={(e) =>
+                    onUpdateSettings({ rotationSensitivity3D: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#c84b44] cursor-pointer"
+                />
+                <div className="flex items-center justify-between gap-2 mt-1.5">
+                  <span className="font-terminal text-[10px] text-[#8f8270]">
+                    Applies to mouse look, touch drag, arrows &amp; turn buttons in 1P 3D
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {[0.5, 1.0, 1.5, 2.0].map((val) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => onUpdateSettings({ rotationSensitivity3D: val })}
+                        className={`px-1.5 py-0.5 border font-terminal text-[10px] cursor-pointer ${
+                          Math.abs(settings.rotationSensitivity3D - val) < 0.01
+                            ? 'bg-[#261f23] border-[#c84b44] text-[#fff6ea]'
+                            : 'bg-[#18151b] border-[#312a27] text-[#a99b88] hover:text-[#ece4d6]'
+                        }`}
+                      >
+                        {val.toFixed(1)}×
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 bg-[#18151b] border border-[#3a312c]">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-[#f3e7d3]">
+                      HUD &amp; Controller Layout
+                    </span>
+                    {countCustomLayoutEntries(settings.hudLayout) > 0 && (
+                      <span className="px-1.5 py-0.5 border border-[#5eead4]/50 bg-[#0d2422] font-terminal text-[9.5px] text-[#5eead4]">
+                        {countCustomLayoutEntries(settings.hudLayout)} custom
+                      </span>
+                    )}
+                  </div>
+                  <p className="font-terminal text-[10px] text-[#9b8d79] mt-0.5">
+                    Drag to reposition, resize, and adjust opacity for buttons and HUD panels
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {countCustomLayoutEntries(settings.hudLayout) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateSettings({ hudLayout: {} })}
+                      className="px-2.5 py-2 border border-[#523535] bg-[#211618] hover:bg-[#312023] text-xs font-medium text-[#f2b8b5] cursor-pointer whitespace-nowrap"
+                    >
+                      Reset
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="open-layout-editor-btn"
+                    onClick={onOpenLayoutEditor}
+                    className="px-3.5 py-2 bg-[#c84b44] hover:bg-[#dc5850] border border-[#e5c896] text-xs font-semibold text-[#fff8ef] cursor-pointer whitespace-nowrap"
+                  >
+                    Customize Layout
+                  </button>
+                </div>
               </div>
             </div>
 

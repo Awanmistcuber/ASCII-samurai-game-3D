@@ -3,6 +3,7 @@ import { ArmoryModal } from './components/ArmoryModal';
 import { BestiaryLoreModal } from './components/BestiaryLoreModal';
 import { ControlsGuideModal } from './components/ControlsGuideModal';
 import { GameOverModal } from './components/GameOverModal';
+import { HudLayoutEditor } from './components/HudLayoutEditor';
 import { HudOverlay } from './components/HudOverlay';
 import { PauseSettingsModal } from './components/PauseSettingsModal';
 import { PerfOverlay } from './components/PerfOverlay';
@@ -13,6 +14,7 @@ import { WorldMapModal } from './components/WorldMapModal';
 import { ZenMapsModal } from './components/ZenMapsModal';
 import { BESTIARY_ORDER, countUnlockedLegends } from './engine/compendium';
 import { SamuraiGameEngine } from './engine/gameEngine';
+import { HudLayoutConfig } from './engine/hudLayout';
 import { RealmId, SwordId } from './engine/realms';
 import {
   deleteSlot,
@@ -138,6 +140,8 @@ export default function App() {
   const [controlsGuideMode, setControlsGuideMode] = useState<'launch' | 'reference' | null>(null);
   const [artsDrawerOpen, setArtsDrawerOpen] = useState(false);
   const [perfOpen, setPerfOpen] = useState(false);
+  const [layoutEditorOpen, setLayoutEditorOpen] = useState(false);
+  const [draftHudLayout, setDraftHudLayout] = useState<HudLayoutConfig>({});
 
   useEffect(() => {
     if (hud.phase === 'gameover') {
@@ -223,13 +227,13 @@ export default function App() {
     engineRef.current?.setOrientationBlocked(device.needsLandscapeRotation);
   }, [device.needsLandscapeRotation]);
 
-  // Pause live combat safely whenever the start-of-game Controls Briefing or direct [,] Bestiary is open
+  // Pause live combat safely whenever the start-of-game Controls Briefing, direct [,] Bestiary, or Layout Editor is open
   useEffect(() => {
     const overlayActive =
       hud.phase === 'playing' &&
-      (controlsGuideMode !== null || (bestiaryOpen && bestiaryDirectFromPlay));
+      (controlsGuideMode !== null || (bestiaryOpen && bestiaryDirectFromPlay) || layoutEditorOpen);
     engineRef.current?.setOverlayPaused(overlayActive);
-  }, [hud.phase, controlsGuideMode, bestiaryOpen, bestiaryDirectFromPlay]);
+  }, [hud.phase, controlsGuideMode, bestiaryOpen, bestiaryDirectFromPlay, layoutEditorOpen]);
 
   // Keep Title Screen "Continue" and Pause save slots synced with latest on-device autosaves
   useEffect(() => {
@@ -360,6 +364,23 @@ export default function App() {
     if (!engine) return;
     engine.updateSettings(partial);
     setSettings({ ...engine.settings });
+  }, []);
+
+  const handleOpenLayoutEditor = useCallback(() => {
+    setDraftHudLayout({ ...(settings.hudLayout ?? {}) });
+    setLayoutEditorOpen(true);
+  }, [settings.hudLayout]);
+
+  const handleSaveLayoutEditor = useCallback(
+    (finalLayout: HudLayoutConfig) => {
+      handleUpdateSettings({ hudLayout: finalLayout });
+      setLayoutEditorOpen(false);
+    },
+    [handleUpdateSettings]
+  );
+
+  const handleCancelLayoutEditor = useCallback(() => {
+    setLayoutEditorOpen(false);
   }, []);
 
   const handleSelectStance = useCallback((stance: ElementType) => {
@@ -575,13 +596,15 @@ export default function App() {
         />
       )}
 
-      {/* Active Playing HUD */}
-      {hud.phase === 'playing' && (
+      {/* Active Playing HUD (also rendered live behind the Layout Editor from Title Settings) */}
+      {(hud.phase === 'playing' || layoutEditorOpen) && (
         <HudOverlay
           hud={hud}
           touchControlsActive={touchControlsActive}
           isCompactLandscape={device.isCompactLandscape}
           artsDrawerOpen={artsDrawerOpen}
+          hudLayout={layoutEditorOpen ? draftHudLayout : settings.hudLayout}
+          layoutPreviewMode={layoutEditorOpen}
           onToggleArtsDrawer={() => setArtsDrawerOpen((prev) => !prev)}
           onSelectStance={handleSelectStance}
           onToggleMute={handleToggleMute}
@@ -608,18 +631,21 @@ export default function App() {
         />
       )}
 
-      {/* Dual-Thumb Virtual Controller Overlay (Mobile & Tablet Touch Gameplay) */}
-      {hud.phase === 'playing' &&
+      {/* Dual-Thumb Virtual Controller Overlay (Mobile & Tablet Touch Gameplay + Live Layout Editor Preview) */}
+      {((hud.phase === 'playing' &&
         touchControlsActive &&
         !hud.worldMapOpen &&
         !hud.armoryOpen &&
         controlsGuideMode === null &&
-        !(bestiaryOpen && bestiaryDirectFromPlay) &&
+        !(bestiaryOpen && bestiaryDirectFromPlay)) ||
+        layoutEditorOpen) &&
         !device.needsLandscapeRotation && (
           <TouchControllerOverlay
             hud={hud}
             isCompactLandscape={device.isCompactLandscape}
             artsDrawerOpen={artsDrawerOpen}
+            hudLayout={layoutEditorOpen ? draftHudLayout : settings.hudLayout}
+            layoutPreviewMode={layoutEditorOpen}
             onToggleArtsDrawer={() => setArtsDrawerOpen((prev) => !prev)}
             onMoveVector={handleTouchMove}
             onTurnRate={handleTouchTurnRate}
@@ -683,6 +709,7 @@ export default function App() {
       {/* Pause / Save / Configuration Modal */}
       {(hud.phase === 'paused' || (hud.phase === 'title' && titleSettingsOpen)) &&
         !bestiaryOpen &&
+        !layoutEditorOpen &&
         controlsGuideMode === null &&
         engineRef.current && (
           <PauseSettingsModal
@@ -709,6 +736,7 @@ export default function App() {
               setBestiaryOpen(true);
             }}
             onOpenControls={() => setControlsGuideMode('reference')}
+            onOpenLayoutEditor={handleOpenLayoutEditor}
             bestiarySummary={(() => {
               const p = engineRef.current.getCompendiumProgress();
               return {
@@ -720,6 +748,17 @@ export default function App() {
             })()}
           />
         )}
+
+      {/* Interactive Live HUD & Controller Layout Editor */}
+      {layoutEditorOpen && !device.needsLandscapeRotation && (
+        <HudLayoutEditor
+          draftLayout={draftHudLayout}
+          isCompactLandscape={device.isCompactLandscape}
+          onChangeDraft={setDraftHudLayout}
+          onSave={handleSaveLayoutEditor}
+          onCancel={handleCancelLayoutEditor}
+        />
+      )}
 
       {/* ASCII Bestiary & Lore Compendium Modal (Pause Menu, Title Settings, or Direct [,] Shortcut) */}
       {(hud.phase === 'paused' ||

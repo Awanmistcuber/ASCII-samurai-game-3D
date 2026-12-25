@@ -211,6 +211,14 @@ import {
   computeTargetAmbientMix,
   stepAmbientCrossfade,
 } from './ambientAudio';
+import {
+  applyLayoutPreset,
+  clampElementTransform,
+  clampRotationSensitivity,
+  countCustomLayoutEntries,
+  getHudElementStyle,
+  sanitizeHudLayout,
+} from './hudLayout';
 import { DEFAULT_SETTINGS, EnemyArchetype, SaveGameData, TileType } from './types';
 import {
   createCanyonWildlife,
@@ -4214,6 +4222,82 @@ test('Perf fixes: waterRipples pool reuses objects in-place and getPerfMetrics r
   assert.equal(engine.waterRipples.length, 0);
   assert.equal(engine.simAccumulator, 0);
   assert.equal(engine.projectiles[0].active, false);
+});
+
+test('HUD layout & 3D rotation sensitivity sanitize, clamp, persist, and preserve zero-override defaults', () => {
+  // Rotation sensitivity clamping
+  assert.equal(clampRotationSensitivity(undefined), 1.0);
+  assert.equal(clampRotationSensitivity(NaN), 1.0);
+  assert.equal(clampRotationSensitivity(0.01), 0.25);
+  assert.equal(clampRotationSensitivity(9.5), 3.0);
+  assert.equal(clampRotationSensitivity(1.75), 1.75);
+
+  // Transform clamping
+  const clamped = clampElementTransform({
+    offsetX: 5,
+    offsetY: -5,
+    scale: 9,
+    opacity: 0.05,
+  });
+  assert.equal(clamped.offsetX, 0.85);
+  assert.equal(clamped.offsetY, -0.85);
+  assert.equal(clamped.scale, 1.65);
+  assert.equal(clamped.opacity, 0.3);
+
+  // Default layout emits undefined inline style so baseline layout is untouched
+  assert.equal(getHudElementStyle({}, 'joystick'), undefined);
+  assert.equal(
+    getHudElementStyle({ joystick: { offsetX: 0, offsetY: 0, scale: 1, opacity: 1 } }, 'joystick'),
+    undefined
+  );
+
+  // Non-default element emits GPU translate3d + scale + corner transformOrigin
+  const style = getHudElementStyle(
+    { slash: { offsetX: -0.1, offsetY: -0.05, scale: 1.25, opacity: 0.8 } },
+    'slash'
+  );
+  assert.ok(style);
+  assert.equal(style!.transformOrigin, 'bottom right');
+  assert.equal(style!.opacity, 0.8);
+  assert.ok(String(style!.transform).includes('-10.00vw'));
+  assert.ok(String(style!.transform).includes('-5.00dvh'));
+  assert.ok(String(style!.transform).includes('scale(1.250)'));
+
+  // Presets & sanitization drop default/invalid keys
+  const sanitized = sanitizeHudLayout({
+    joystick: { offsetX: 0, offsetY: 0, scale: 1, opacity: 1 },
+    parry: { offsetX: 0.12, offsetY: -0.08, scale: 1.2 },
+    bogusKey: { offsetX: 0.5, offsetY: 0.5, scale: 1.5 },
+  });
+  assert.equal(countCustomLayoutEntries(sanitized), 1);
+  assert.ok(sanitized.parry);
+  assert.equal(sanitized.joystick, undefined);
+  assert.equal((sanitized as Record<string, unknown>).bogusKey, undefined);
+
+  const compactControllers = applyLayoutPreset('compact', 'controller');
+  assert.equal(compactControllers.joystick?.scale, 0.8);
+  assert.equal(compactControllers.slash?.scale, 0.8);
+  assert.equal(compactControllers.vitals, undefined);
+  assert.equal(countCustomLayoutEntries(applyLayoutPreset('default')), 0);
+
+  // Persistence round-trip via storage
+  const store = createMemoryStore();
+  saveSettings(
+    {
+      ...DEFAULT_SETTINGS,
+      rotationSensitivity3D: 2.35,
+      hudLayout: {
+        joystick: { offsetX: 0.08, offsetY: -0.04, scale: 1.15, opacity: 0.9 },
+        vitals: { offsetX: 0.02, offsetY: 0.02, scale: 0.85, opacity: 1 },
+      },
+    },
+    store
+  );
+  const loaded = loadSettings(store);
+  assert.equal(loaded.rotationSensitivity3D, 2.35);
+  assert.equal(countCustomLayoutEntries(loaded.hudLayout), 2);
+  assert.equal(loaded.hudLayout.joystick?.scale, 1.15);
+  assert.equal(loaded.hudLayout.vitals?.scale, 0.85);
 });
 
 

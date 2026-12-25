@@ -229,6 +229,8 @@ export interface GameSettings {
   soundscape: import('./soundtrack').JapaneseSoundscapeId;
   muted: boolean;
   volume: number;
+  rotationSensitivity3D: number;
+  hudLayout: import('./hudLayout').HudLayoutConfig;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -242,6 +244,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   soundscape: 'auto',
   muted: false,
   volume: 0.55,
+  rotationSensitivity3D: 1.0,
+  hudLayout: {},
 };
 
 export type EnemyArchetype =

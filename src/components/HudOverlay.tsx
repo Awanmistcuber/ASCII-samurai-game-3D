@@ -1,4 +1,5 @@
 import React from 'react';
+import { getHudElementStyle, HudLayoutConfig } from '../engine/hudLayout';
 import { REALMS, SWORDS } from '../engine/realms';
 import { ElementType, HudSnapshot, STANCES } from '../engine/types';
 import { CompassBar } from './CompassBar';
@@ -9,6 +10,8 @@ interface HudOverlayProps {
   touchControlsActive: boolean;
   isCompactLandscape: boolean;
   artsDrawerOpen: boolean;
+  hudLayout?: HudLayoutConfig;
+  layoutPreviewMode?: boolean;
   onToggleArtsDrawer: () => void;
   onSelectStance: (stance: ElementType) => void;
   onToggleMute: () => void;
@@ -41,6 +44,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   touchControlsActive,
   isCompactLandscape,
   artsDrawerOpen,
+  hudLayout,
+  layoutPreviewMode = false,
   onToggleArtsDrawer,
   onSelectStance,
   onToggleMute,
@@ -169,6 +174,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         {/* Top-Left: Samurai Vitality, Stamina, Ki & Camera Perspective Mode Badge */}
         <div className="flex flex-col items-start gap-1">
           <div
+            data-hud-edit-id="vitals"
             className={`border border-[#3d332d] ${
               isCompactLandscape
                 ? 'px-2 py-1 min-w-[130px]'
@@ -176,7 +182,10 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   ? 'px-2.5 py-1.5 min-w-[154px] sm:min-w-[196px] lg:min-w-[238px]'
                   : 'px-3.5 py-2.5 min-w-[238px]'
             }`}
-            style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
+            style={{
+              backgroundColor: 'rgba(13, 11, 15, 0.84)',
+              ...getHudElementStyle(hudLayout, 'vitals'),
+            }}
           >
           <div className="flex items-baseline justify-between mb-1">
             <div className="flex items-center gap-1.5">
@@ -246,7 +255,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           </div>
 
           {/* Real-Time Perspective Mode Indicator & Clickable Toggle [M] + 2.5D Orbit Lock [L] */}
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div
+            data-hud-edit-id="modeBadges"
+            className="flex items-center gap-1.5 flex-wrap"
+            style={getHudElementStyle(hudLayout, 'modeBadges')}
+          >
             <button
               type="button"
               tabIndex={-1}
@@ -390,20 +403,25 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
         {/* Top-Center: Live Horizon Compass Bar & transient Elemental Reaction banner (true viewport center) */}
         <div
-          className="fixed left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 pointer-events-none"
+          className="fixed left-1/2 -translate-x-1/2 pointer-events-none"
           style={{
             top: isCompactLandscape
               ? 'calc(10px + env(safe-area-inset-top, 0px))'
               : 'calc(20px + env(safe-area-inset-top, 0px))',
           }}
         >
-          <CompassBar
-            degrees={hud.compassDegrees}
-            cardinal={hud.compassCardinal}
-            shrineBearings={hud.shrineBearings}
-            nearestTarget={hud.nearestTarget}
-            compact={compactTop}
-          />
+          <div
+            data-hud-edit-id="compass"
+            className="flex flex-col items-center gap-1.5 pointer-events-none"
+            style={getHudElementStyle(hudLayout, 'compass')}
+          >
+            <CompassBar
+              degrees={hud.compassDegrees}
+              cardinal={hud.compassCardinal}
+              shrineBearings={hud.shrineBearings}
+              nearestTarget={hud.nearestTarget}
+              compact={compactTop}
+            />
 
           {/* Single plain objective line pointing toward nearest goal */}
           {hud.objectiveText && (
@@ -491,12 +509,17 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               </div>
             </div>
           )}
+          </div>
         </div>
 
         {/* Top-Right: Utility Buttons stacked cleanly above Realm/Weather Readout so centered Compass & Objective never collide at 1366x768 */}
         <div className="flex flex-col items-end gap-1.5">
           {/* Compact square utility controls (smaller on phone landscape so playfield stays open) */}
-          <div className="flex flex-col items-end gap-1 pointer-events-auto">
+          <div
+            data-hud-edit-id="utilityBar"
+            className="flex flex-col items-end gap-1 pointer-events-auto"
+            style={getHudElementStyle(hudLayout, 'utilityBar')}
+          >
             <div className={`flex items-center ${isCompactLandscape ? 'gap-1' : 'gap-1 sm:gap-1.5'}`}>
               <button
                 type="button"
@@ -627,12 +650,16 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
 
           {/* Realm, Season/Weather & Progress Card */}
           <div
+            data-hud-edit-id="realmCard"
             className={`border border-[#3d332d] text-right pointer-events-auto ${
               isCompactLandscape
                 ? 'px-1.5 py-0.5 max-w-[186px]'
                 : 'px-2.5 py-1.5 max-w-[248px]'
             }`}
-            style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
+            style={{
+              backgroundColor: 'rgba(13, 11, 15, 0.84)',
+              ...getHudElementStyle(hudLayout, 'realmCard'),
+            }}
           >
             <div className="flex items-center justify-end gap-1.5 leading-tight">
               <span className="font-terminal text-[9.5px] sm:text-[10px] text-[#9e907d] shrink-0">
@@ -919,12 +946,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
       </div>
 
       {/* Bottom-Left: Live Local Minimap (desktop / keyboard mode only — touch mode uses Top-Right Atlas icon so Left Joystick stays clear) */}
-      {!touchControlsActive && (
+      {(!touchControlsActive || (layoutPreviewMode && !isCompactLandscape)) && (
         <div
+          data-hud-edit-id="minimap"
           className="fixed pointer-events-auto"
           style={{
             bottom: 'calc(20px + env(safe-area-inset-bottom, 0px))',
             left: 'calc(24px + env(safe-area-inset-left, 0px))',
+            ...getHudElementStyle(hudLayout, 'minimap'),
           }}
         >
           <Minimap
@@ -1149,7 +1178,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           )}
 
           {/* Clean Default Core Combat Bar: Move/Slash/Dash, Parry, and Arts Drawer Toggle [X] */}
-          <div className="flex flex-wrap items-center justify-center gap-1.5 pointer-events-auto">
+          <div
+            data-hud-edit-id="desktopActionBar"
+            className="flex flex-wrap items-center justify-center gap-1.5 pointer-events-auto"
+            style={getHudElementStyle(hudLayout, 'desktopActionBar')}
+          >
             <div
               className="px-2.5 py-1 border border-[#3a312c] text-[11px] font-terminal text-[#d6cab7] whitespace-nowrap"
               style={{ backgroundColor: 'rgba(13, 11, 15, 0.84)' }}
