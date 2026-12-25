@@ -221,6 +221,7 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
   const miniArtSize = isCompactLandscape ? 30 : 44;
 
   const hasMultipleSwords = hud.unlockedSwords.length > 1;
+  const showArtsControls = artsDrawerOpen || layoutPreviewMode;
 
   return (
     <div
@@ -515,67 +516,94 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
           )}
 
           {/* Extra Fighting Arts Drawer Buttons (360 Cyclone, Wave, Plunge) */}
-          {artsDrawerOpen && (
+          {showArtsControls && (
             <>
-              <button
-                type="button"
-                aria-label="360 Cyclone Slash"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  onCyclone();
-                }}
-                className="pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center font-terminal text-[9px] font-bold leading-none active:scale-95 transition-transform tabular-nums"
+              <div
+                data-hud-edit-id="cyclone"
+                className="pointer-events-none"
                 style={{
                   width: `${miniArtSize}px`,
                   height: `${miniArtSize}px`,
-                  backgroundColor: 'rgba(13, 15, 19, 0.76)',
-                  borderColor: hud.cycloneCooldown > 0 ? '#2f2926' : '#3b8c80',
-                  color: hud.cycloneCooldown > 0 ? '#8c7e6d' : '#5eead4',
+                  ...getHudElementStyle(hudLayout, 'cyclone'),
                 }}
               >
-                <span>{hud.cycloneCooldown > 0 ? `${hud.cycloneCooldown.toFixed(0)}s` : '360°'}</span>
-              </button>
+                <button
+                  type="button"
+                  data-testid="touch-btn-cyclone"
+                  aria-label="360 Cyclone Slash"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    onCyclone();
+                  }}
+                  className="w-full h-full pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center font-terminal text-[9px] font-bold leading-none active:scale-95 transition-transform tabular-nums"
+                  style={{
+                    backgroundColor: 'rgba(13, 15, 19, 0.76)',
+                    borderColor: hud.cycloneCooldown > 0 ? '#2f2926' : '#3b8c80',
+                    color: hud.cycloneCooldown > 0 ? '#8c7e6d' : '#5eead4',
+                  }}
+                >
+                  <span>{hud.cycloneCooldown > 0 ? `${hud.cycloneCooldown.toFixed(0)}s` : '360°'}</span>
+                </button>
+              </div>
 
-              <button
-                type="button"
-                aria-label="Iaijutsu Blade Wave"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  onBladeWave();
-                }}
-                className="pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center font-terminal text-[9px] font-bold leading-none active:scale-95 transition-transform tabular-nums"
+              <div
+                data-hud-edit-id="wave"
+                className="pointer-events-none"
                 style={{
                   width: `${miniArtSize}px`,
                   height: `${miniArtSize}px`,
-                  backgroundColor: 'rgba(18, 13, 13, 0.76)',
-                  borderColor: hud.bladeWaveCooldown > 0 ? '#2f2926' : '#9c4e2c',
-                  color: hud.bladeWaveCooldown > 0 ? '#8c7e6d' : '#fb923c',
+                  ...getHudElementStyle(hudLayout, 'wave'),
                 }}
               >
-                <span>{hud.bladeWaveCooldown > 0 ? `${hud.bladeWaveCooldown.toFixed(0)}s` : 'WAVE'}</span>
-              </button>
+                <button
+                  type="button"
+                  data-testid="touch-btn-wave"
+                  aria-label="Iaijutsu Blade Wave"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    onBladeWave();
+                  }}
+                  className="w-full h-full pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center font-terminal text-[9px] font-bold leading-none active:scale-95 transition-transform tabular-nums"
+                  style={{
+                    backgroundColor: 'rgba(18, 13, 13, 0.76)',
+                    borderColor: hud.bladeWaveCooldown > 0 ? '#2f2926' : '#9c4e2c',
+                    color: hud.bladeWaveCooldown > 0 ? '#8c7e6d' : '#fb923c',
+                  }}
+                >
+                  <span>{hud.bladeWaveCooldown > 0 ? `${hud.bladeWaveCooldown.toFixed(0)}s` : 'WAVE'}</span>
+                </button>
+              </div>
 
-              <button
-                type="button"
-                aria-label="Sky Plunge Slam"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  onPlunge();
-                }}
-                className="pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center font-terminal text-[9px] font-bold leading-none active:scale-95 transition-transform tabular-nums"
+              <div
+                data-hud-edit-id="slam"
+                className="pointer-events-none"
                 style={{
                   width: `${miniArtSize}px`,
                   height: `${miniArtSize}px`,
-                  backgroundColor: 'rgba(16, 12, 22, 0.76)',
-                  borderColor: hud.plungeCooldown > 0 ? '#2f2926' : '#7a4d9e',
-                  color: hud.plungeCooldown > 0 ? '#8c7e6d' : '#d8b4fe',
+                  ...getHudElementStyle(hudLayout, 'slam'),
                 }}
               >
-                <span>{hud.plungeCooldown > 0 ? `${hud.plungeCooldown.toFixed(0)}s` : 'SLAM'}</span>
-              </button>
+                <button
+                  type="button"
+                  data-testid="touch-btn-slam"
+                  aria-label="Sky Plunge Slam"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    onPlunge();
+                  }}
+                  className="w-full h-full pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center font-terminal text-[9px] font-bold leading-none active:scale-95 transition-transform tabular-nums"
+                  style={{
+                    backgroundColor: 'rgba(16, 12, 22, 0.76)',
+                    borderColor: hud.plungeCooldown > 0 ? '#2f2926' : '#7a4d9e',
+                    color: hud.plungeCooldown > 0 ? '#8c7e6d' : '#d8b4fe',
+                  }}
+                >
+                  <span>{hud.plungeCooldown > 0 ? `${hud.plungeCooldown.toFixed(0)}s` : 'SLAM'}</span>
+                </button>
+              </div>
             </>
           )}
         </div>
@@ -585,98 +613,114 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
           className="relative pointer-events-none"
           style={{
             width: isCompactLandscape ? '138px' : '206px',
-            height: artsDrawerOpen
+            height: showArtsControls
               ? isCompactLandscape ? '104px' : '156px'
               : isCompactLandscape ? '74px' : '114px',
           }}
         >
           {/* BURST [Q] — inside ARTS drawer */}
-          {artsDrawerOpen && (
-            <button
-              type="button"
-              data-testid="touch-btn-burst"
-              aria-label={`Elemental Burst ${activeCfg.burstName}`}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                onBurst();
-              }}
-              className="absolute top-0 right-1.5 pointer-events-auto touch-none rounded-full flex flex-col items-center justify-center active:scale-95 transition-transform"
+          {showArtsControls && (
+            <div
+              data-hud-edit-id="burst"
+              className="absolute top-0 right-1.5 pointer-events-none"
               style={{
                 width: `${orbSize}px`,
                 height: `${orbSize}px`,
-                backgroundColor: burstReady ? 'rgba(34, 24, 38, 0.90)' : 'rgba(13, 11, 15, 0.72)',
-                boxShadow: burstReady ? `0 0 14px ${activeCfg.colorHex}55` : undefined,
+                ...getHudElementStyle(hudLayout, 'burst'),
               }}
             >
-              <svg
-                viewBox="0 0 50 50"
-                className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
-                aria-hidden="true"
+              <button
+                type="button"
+                data-testid="touch-btn-burst"
+                aria-label={`Elemental Burst ${activeCfg.burstName}`}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  onBurst();
+                }}
+                className="relative w-full h-full pointer-events-auto touch-none rounded-full flex flex-col items-center justify-center active:scale-95 transition-transform"
+                style={{
+                  backgroundColor: burstReady ? 'rgba(34, 24, 38, 0.90)' : 'rgba(13, 11, 15, 0.72)',
+                  boxShadow: burstReady ? `0 0 14px ${activeCfg.colorHex}55` : undefined,
+                }}
               >
-                <circle
-                  cx="25"
-                  cy="25"
-                  r="22"
-                  fill="none"
-                  stroke="#3a312c"
-                  strokeWidth="2.5"
-                />
-                <circle
-                  cx="25"
-                  cy="25"
-                  r="22"
-                  fill="none"
-                  stroke={burstReady ? activeCfg.colorHex : '#9c8c78'}
-                  strokeWidth="2.8"
-                  strokeDasharray={ringCircumference}
-                  strokeDashoffset={ringCircumference * (1 - burstRatio)}
-                  strokeLinecap="round"
-                />
-              </svg>
-              <span
-                className="font-terminal text-[9.5px] font-bold leading-none"
-                style={{ color: burstReady ? activeCfg.colorHex : '#b7aa96' }}
-              >
-                BURST
-              </span>
-              <span className="font-terminal text-[8.5px] tabular-nums text-[#d6cab7] mt-0.5 leading-none">
-                {burstReady ? 'MAX' : `${hud.energy}`}
-              </span>
-            </button>
+                <svg
+                  viewBox="0 0 50 50"
+                  className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
+                  aria-hidden="true"
+                >
+                  <circle
+                    cx="25"
+                    cy="25"
+                    r="22"
+                    fill="none"
+                    stroke="#3a312c"
+                    strokeWidth="2.5"
+                  />
+                  <circle
+                    cx="25"
+                    cy="25"
+                    r="22"
+                    fill="none"
+                    stroke={burstReady ? activeCfg.colorHex : '#9c8c78'}
+                    strokeWidth="2.8"
+                    strokeDasharray={ringCircumference}
+                    strokeDashoffset={ringCircumference * (1 - burstRatio)}
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <span
+                  className="font-terminal text-[9.5px] font-bold leading-none"
+                  style={{ color: burstReady ? activeCfg.colorHex : '#b7aa96' }}
+                >
+                  BURST
+                </span>
+                <span className="font-terminal text-[8.5px] tabular-nums text-[#d6cab7] mt-0.5 leading-none">
+                  {burstReady ? 'MAX' : `${hud.energy}`}
+                </span>
+              </button>
+            </div>
           )}
 
           {/* SKILL [E] — inside ARTS drawer */}
-          {artsDrawerOpen && (
-            <button
-              type="button"
-              data-testid="touch-btn-skill"
-              aria-label={`Stance Skill ${activeCfg.skillName}`}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                onSkill();
-              }}
-              className="absolute pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center active:scale-95 transition-transform tabular-nums"
+          {showArtsControls && (
+            <div
+              data-hud-edit-id="skill"
+              className="absolute pointer-events-none"
               style={{
                 width: `${orbSize}px`,
                 height: `${orbSize}px`,
                 top: isCompactLandscape ? '12px' : '22px',
                 right: isCompactLandscape ? '48px' : '78px',
-                backgroundColor: 'rgba(14, 13, 18, 0.80)',
-                borderColor: hud.skillCooldown > 0 ? '#3a312c' : activeCfg.colorHex,
+                ...getHudElementStyle(hudLayout, 'skill'),
               }}
             >
-              <span
-                className={`font-terminal font-bold leading-none ${isCompactLandscape ? 'text-[8px]' : 'text-[9.5px]'}`}
-                style={{ color: hud.skillCooldown > 0 ? '#8c7e6d' : activeCfg.colorHex }}
+              <button
+                type="button"
+                data-testid="touch-btn-skill"
+                aria-label={`Stance Skill ${activeCfg.skillName}`}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  onSkill();
+                }}
+                className="w-full h-full pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center active:scale-95 transition-transform tabular-nums"
+                style={{
+                  backgroundColor: 'rgba(14, 13, 18, 0.80)',
+                  borderColor: hud.skillCooldown > 0 ? '#3a312c' : activeCfg.colorHex,
+                }}
               >
-                SKILL
-              </span>
-              <span className={`font-terminal text-[#d6cab7] mt-0.5 leading-none ${isCompactLandscape ? 'text-[7.5px]' : 'text-[8.5px]'}`}>
-                {hud.skillCooldown > 0 ? `${hud.skillCooldown.toFixed(1)}s` : activeCfg.japaneseName}
-              </span>
-            </button>
+                <span
+                  className={`font-terminal font-bold leading-none ${isCompactLandscape ? 'text-[8px]' : 'text-[9.5px]'}`}
+                  style={{ color: hud.skillCooldown > 0 ? '#8c7e6d' : activeCfg.colorHex }}
+                >
+                  SKILL
+                </span>
+                <span className={`font-terminal text-[#d6cab7] mt-0.5 leading-none ${isCompactLandscape ? 'text-[7.5px]' : 'text-[8.5px]'}`}>
+                  {hud.skillCooldown > 0 ? `${hud.skillCooldown.toFixed(1)}s` : activeCfg.japaneseName}
+                </span>
+              </button>
+            </div>
           )}
 
           {/* PARRY [R] — left of Primary Slash */}

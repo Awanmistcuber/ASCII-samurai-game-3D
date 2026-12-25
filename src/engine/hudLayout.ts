@@ -13,7 +13,12 @@ export type HudElementId =
   | 'turnButtons'
   | 'slash'
   | 'parry'
-  | 'dash';
+  | 'dash'
+  | 'skill'
+  | 'burst'
+  | 'cyclone'
+  | 'wave'
+  | 'slam';
 
 export interface HudElementTransform {
   offsetX: number; // Normalized fraction of viewport width (-0.85 .. 0.85)
@@ -138,6 +143,41 @@ export const HUD_ELEMENT_META: Record<HudElementId, HudElementMeta> = {
     id: 'dash',
     label: 'Jump / Dash Button',
     shortLabel: 'Jump / Dash',
+    group: 'controller',
+    origin: 'bottom right',
+  },
+  skill: {
+    id: 'skill',
+    label: 'Skill Button [E]',
+    shortLabel: 'Skill',
+    group: 'controller',
+    origin: 'bottom right',
+  },
+  burst: {
+    id: 'burst',
+    label: 'Burst Button [Q]',
+    shortLabel: 'Burst',
+    group: 'controller',
+    origin: 'bottom right',
+  },
+  cyclone: {
+    id: 'cyclone',
+    label: '360° Cyclone Button',
+    shortLabel: '360°',
+    group: 'controller',
+    origin: 'bottom right',
+  },
+  wave: {
+    id: 'wave',
+    label: 'Wave Button',
+    shortLabel: 'Wave',
+    group: 'controller',
+    origin: 'bottom right',
+  },
+  slam: {
+    id: 'slam',
+    label: 'Slam Button',
+    shortLabel: 'Slam',
     group: 'controller',
     origin: 'bottom right',
   },

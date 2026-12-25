@@ -4280,7 +4280,7 @@ test('HUD layout & 3D rotation sensitivity sanitize, clamp, persist, and preserv
   assert.equal(compactControllers.vitals, undefined);
   assert.equal(countCustomLayoutEntries(applyLayoutPreset('default')), 0);
 
-  // Persistence round-trip via storage
+  // Persistence round-trip via storage (including Arts buttons)
   const store = createMemoryStore();
   saveSettings(
     {
@@ -4289,15 +4289,25 @@ test('HUD layout & 3D rotation sensitivity sanitize, clamp, persist, and preserv
       hudLayout: {
         joystick: { offsetX: 0.08, offsetY: -0.04, scale: 1.15, opacity: 0.9 },
         vitals: { offsetX: 0.02, offsetY: 0.02, scale: 0.85, opacity: 1 },
+        cyclone: { offsetX: -0.06, offsetY: -0.02, scale: 1.1, opacity: 0.95 },
+        wave: { offsetX: -0.04, offsetY: 0.02, scale: 1.05, opacity: 1 },
+        slam: { offsetX: -0.02, offsetY: -0.06, scale: 0.9, opacity: 0.85 },
+        skill: { offsetX: -0.08, offsetY: -0.04, scale: 1.2, opacity: 1 },
+        burst: { offsetX: -0.04, offsetY: -0.1, scale: 1.3, opacity: 0.9 },
       },
     },
     store
   );
   const loaded = loadSettings(store);
   assert.equal(loaded.rotationSensitivity3D, 2.35);
-  assert.equal(countCustomLayoutEntries(loaded.hudLayout), 2);
+  assert.equal(countCustomLayoutEntries(loaded.hudLayout), 7);
   assert.equal(loaded.hudLayout.joystick?.scale, 1.15);
   assert.equal(loaded.hudLayout.vitals?.scale, 0.85);
+  assert.equal(loaded.hudLayout.cyclone?.scale, 1.1);
+  assert.equal(loaded.hudLayout.wave?.scale, 1.05);
+  assert.equal(loaded.hudLayout.slam?.scale, 0.9);
+  assert.equal(loaded.hudLayout.skill?.scale, 1.2);
+  assert.equal(loaded.hudLayout.burst?.scale, 1.3);
 });
 
 
