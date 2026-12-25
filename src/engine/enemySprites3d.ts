@@ -31,6 +31,8 @@ export function getEnemySpriteScale(archetype: EnemyArchetype): {
   switch (archetype) {
     case 'bigfoot':
       return { heightScale: 1.62, widthScale: 1.56 };
+    case 'labyrinth-warden':
+      return { heightScale: 1.48, widthScale: 1.24 };
     case 'yeti':
       return { heightScale: 1.56, widthScale: 1.52 };
     case 'gashadokuro':
@@ -75,6 +77,69 @@ export function sampleEnemySpriteCell(
   state?: EnemyState
 ): SpriteCellSample {
   const dx = Math.abs(u - 0.5);
+
+  // ---------------- LABYRINTH WARDEN (ARMORED BLIND-MAZE STALKER) ----------------
+  if (archetype === 'labyrinth-warden') {
+    const isWindup = state === 'windup';
+    const isStagger = state === 'stagger';
+    const horns = v >= 0.04 && v < 0.22 && Math.abs(dx - (0.12 + (0.22 - v) * 0.65)) < 0.045;
+    if (horns) {
+      return { hit: true, ch: 47, fr: 251, fg: 191, fb: 36, br: 32, bg: 18, bb: 24, bold: 1 };
+    }
+    const helm = v >= 0.14 && v < 0.34 && dx < 0.20;
+    if (helm) {
+      const eye = v >= 0.22 && v < 0.27 && Math.abs(dx - 0.075) < 0.036;
+      if (eye) {
+        return {
+          hit: true,
+          ch: isStagger ? 42 : 64, // '*' when blinded, '@' crimson glow normally
+          fr: isStagger ? 254 : 255,
+          fg: isStagger ? 240 : 42,
+          fb: isStagger ? 138 : 68,
+          br: 28,
+          bg: 10,
+          bb: 18,
+          bold: 1,
+        };
+      }
+      return { hit: true, ch: 35, fr: 72, fg: 64, fb: 102, br: 16, bg: 12, bb: 26, bold: 1 };
+    }
+    // Massive dark iron shoulder pauldrons & cleaver
+    const torso = v >= 0.32 && v < 0.78 && dx < (0.30 - (v - 0.32) * 0.14);
+    if (torso) {
+      const crimsonTrim = Math.abs(dx - 0.24) < 0.04 || (v >= 0.44 && v < 0.50 && dx < 0.18);
+      return {
+        hit: true,
+        ch: crimsonTrim ? 61 : 88,
+        fr: crimsonTrim ? 239 : 92,
+        fg: crimsonTrim ? 68 : 82,
+        fb: crimsonTrim ? 68 : 126,
+        br: 20,
+        bg: 14,
+        bb: 30,
+        bold: 1,
+      };
+    }
+    // Raised cleaver blade
+    if (u > 0.72 && u < 0.88 && (isWindup ? v > 0.10 && v < 0.58 : v > 0.26 && v < 0.76)) {
+      return {
+        hit: true,
+        ch: 124,
+        fr: state === 'attack' ? 255 : 196,
+        fg: state === 'attack' ? 88 : 206,
+        fb: state === 'attack' ? 96 : 224,
+        br: 32,
+        bg: 18,
+        bb: 24,
+        bold: 1,
+      };
+    }
+    // Heavy iron greaves
+    if (v >= 0.76 && v < 0.98 && Math.abs(dx - 0.13) < 0.08) {
+      return { hit: true, ch: 72, fr: 68, fg: 60, fb: 94, br: 12, bg: 10, bb: 20, bold: 0 };
+    }
+    return MISS;
+  }
 
   // ---------------- HIMALAYAN ALPINE TITANS (YETI & BIGFOOT) ----------------
   if (archetype === 'yeti' || archetype === 'bigfoot') {

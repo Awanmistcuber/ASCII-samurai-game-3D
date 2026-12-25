@@ -145,6 +145,7 @@ export const BESTIARY_ORDER: BestiaryId[] = [
   'sacred-bull',
   'yeti',
   'bigfoot',
+  'labyrinth-warden',
   'crocodile',
 ];
 
@@ -386,6 +387,17 @@ export const BESTIARY_ENTRIES: Record<BestiaryId, BestiaryEntry> = {
     lore: 'An ancient shaggy mountain giant striding silently through towering snow-laden pines and misty waterfall basins. Once alerted, it pursues relentlessly across steep slopes and pulverizes stone with earth-shaking overhead smashes.',
     tactic: 'Endures heavy punishment with iron poise—parry its smashing impact with Perfect Parry [RMB/K] or leap upward with Sky Plunge [B] to break its guard.',
     unlockHint: 'Defeat an Alpine Bigfoot in Himavat Alpine Peaks.',
+  }),
+  'labyrinth-warden': buildArchetypeEntry('labyrinth-warden', {
+    japaneseTitle: 'Kuroi Banin · Blind Maze Stalker',
+    category: 'yokai',
+    categoryLabel: 'Labyrinth Guardian',
+    threatRank: 'V',
+    accentHex: '#ef4444',
+    habitat: 'Kuroi Shadow Labyrinth (Blind Maze)',
+    lore: 'An iron-armored shadow sentinel bound to patrol the shifting stone corridors of the Kuroi Labyrinth. Its strikes shatter ribs in moments and blades glance off its obsidian plate.',
+    tactic: 'Avoid prolonged duels—acquire limited Flashbang orbs inside the maze, press [C] to blind & stagger nearby Wardens, sprint across wind pads, or slam sliding gates [F] shut behind you.',
+    unlockHint: 'Encounter or blind a Labyrinth Warden inside Kuroi Shadow Labyrinth.',
   }),
   crocodile: {
     id: 'crocodile',

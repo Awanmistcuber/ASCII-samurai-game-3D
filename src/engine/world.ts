@@ -32,6 +32,13 @@ import {
   pickFujiTreeVariant,
   sampleFujiStairway,
 } from './fujiWorld';
+import {
+  MazeLayout,
+  generateMazeLayout,
+  getMazeGateIdAt,
+  isMazeGateOpen,
+  sampleMazeBaseTile,
+} from './mazeWorld';
 import { fbm2D, hash2D } from './rng';
 import {
   BiomeId,
@@ -585,6 +592,10 @@ export function isTileWalkable(tile: TileType): boolean {
     case TileType.WildflowerMeadow:
     case TileType.SecretCave:
     case TileType.ForestBush:
+    case TileType.MazeIllusionWall:
+    case TileType.MazeBouncePad:
+    case TileType.MazeSwitch:
+    case TileType.MazeExitGate:
       return true;
     default:
       return false;
@@ -614,6 +625,9 @@ export function isTileOpaque(tile: TileType): boolean {
     case TileType.EmeraldCanopyTree:
     case TileType.GiantWaterfall:
     case TileType.FujiTree:
+    case TileType.MazeWall:
+    case TileType.MazeShiftWall:
+    case TileType.MazeIllusionWall:
       return true;
     default:
       return false;
@@ -645,6 +659,7 @@ export class ProceduralWorld {
   public readonly waterfalls: readonly WaterfallSite[];
   public readonly secretCave: SecretCavePoint | null;
   public readonly canyonBirdRoute: readonly BirdWaypoint[];
+  public readonly mazeLayout: MazeLayout | null;
   public readonly exploredChunks: Set<number> = new Set();
 
   private readonly chunkCache: Map<number, WorldChunk> = new Map();
@@ -653,6 +668,9 @@ export class ProceduralWorld {
   private readonly isCanyon: boolean;
   private readonly isSanctuary: boolean;
   private readonly isFuji: boolean;
+  private readonly isMaze: boolean;
+  private readonly mazeGateOpenState: Map<number, boolean> = new Map();
+  private mazeClock = 0;
   private readonly roadSegments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
   private readonly shrineLookup: Map<number, ShrinePoint> = new Map();
   private readonly chestLookup: Map<number, ChestPoint> = new Map();
@@ -667,9 +685,24 @@ export class ProceduralWorld {
     this.isCanyon = theme === 'canyon';
     this.isSanctuary = theme === 'sanctuary';
     this.isFuji = theme === 'fuji';
+    this.isMaze = theme === 'labyrinth';
     this.seed = ((seed >>> 0) + REALMS[realmId].seedOffset) >>> 0;
-    this.spawnX = this.isFuji ? FUJI_SPAWN_X : Math.floor(WORLD_WIDTH * 0.5);
-    this.spawnY = this.isFuji ? FUJI_SPAWN_Y : Math.floor(WORLD_HEIGHT * 0.5);
+    this.mazeLayout = this.isMaze ? generateMazeLayout(this.seed) : null;
+    if (this.mazeLayout) {
+      for (const gate of this.mazeLayout.gates) {
+        this.mazeGateOpenState.set(gate.id, gate.initialOpen);
+      }
+    }
+    this.spawnX = this.mazeLayout
+      ? this.mazeLayout.spawnX
+      : this.isFuji
+        ? FUJI_SPAWN_X
+        : Math.floor(WORLD_WIDTH * 0.5);
+    this.spawnY = this.mazeLayout
+      ? this.mazeLayout.spawnY
+      : this.isFuji
+        ? FUJI_SPAWN_Y
+        : Math.floor(WORLD_HEIGHT * 0.5);
     const usesValleyHeightfield = this.isCanyon || this.isSanctuary;
     this.canyonValleys = usesValleyHeightfield ? generateRedCanyonValleys(this.seed) : [];
     this.canyonBridges = usesValleyHeightfield ? this.generateCanyonBridges() : [];
@@ -693,7 +726,7 @@ export class ProceduralWorld {
         ? this.generateSanctuaryWaterfalls()
         : [];
 
-    const skipRoads = this.isAlpine || this.isCanyon || this.isSanctuary || this.isFuji;
+    const skipRoads = this.isAlpine || this.isCanyon || this.isSanctuary || this.isFuji || this.isMaze;
     for (const shrine of this.shrines) {
       this.shrineLookup.set(shrine.y * WORLD_WIDTH + shrine.x, shrine);
       if (!skipRoads) {
@@ -979,6 +1012,9 @@ export class ProceduralWorld {
         },
       ];
     }
+    if (this.isMaze) {
+      return [];
+    }
     const nextRealm = getNextRealmId(this.realmId) ?? 'sakura-edo';
     const prevRealm = getPrevRealmId(this.realmId) ?? 'swarna-mandir';
     const targets: RealmId[] =
@@ -1100,6 +1136,10 @@ export class ProceduralWorld {
       }));
     }
 
+    if (this.isMaze) {
+      return [];
+    }
+
     // Place 5 shrines in balanced cardinal/biome quadrants around the 256x256 world:
     // 1st shrine is close enough (~22 tiles east-northeast) for early discovery,
     // remaining 4 span the vast outer biomes.
@@ -1131,7 +1171,7 @@ export class ProceduralWorld {
   }
 
   private generateChestLocations(): ChestPoint[] {
-    if (this.isCanyon || this.isSanctuary || this.isFuji) return [];
+    if (this.isCanyon || this.isSanctuary || this.isFuji || this.isMaze) return [];
     const chests: ChestPoint[] = [];
     for (let i = 0; i < 24; i++) {
       const angle = (i / 24) * Math.PI * 2 + hash2D(i, 71, this.seed) * 0.25;
@@ -2049,6 +2089,72 @@ export class ProceduralWorld {
 
     const baseX = cx * CHUNK_SIZE;
     const baseY = cy * CHUNK_SIZE;
+
+    if (this.isMaze && this.mazeLayout) {
+      const m = this.mazeLayout;
+      for (let ly = 0; ly < CHUNK_SIZE; ly++) {
+        const wy = baseY + ly;
+        const rowOff = ly * CHUNK_SIZE;
+        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+          const wx = baseX + lx;
+          const tile = sampleMazeBaseTile(m, wx, wy);
+          tiles[rowOff + lx] = tile;
+          const quad =
+            wx < 128 ? (wy < 128 ? 2 : 0) : wy < 128 ? 4 : 3;
+          const variant = (wx + wy) & 3;
+          biomes[rowOff + lx] = (variant << 4) | quad;
+          if (tile === TileType.MazeExitGate) {
+            lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 11.5, r: 64, g: 245, b: 172, intensity: 1.45, flicker: 0.14 });
+          } else if (tile === TileType.MazeBouncePad) {
+            lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 4.5, r: 45, g: 212, b: 191, intensity: 0.85 });
+          } else if (tile === TileType.MazeSwitch) {
+            lights.push({ x: wx + 0.5, y: wy + 0.5, radius: 4.0, r: 250, g: 204, b: 21, intensity: 0.8 });
+          }
+        }
+      }
+      // Attach quadrant-colored maze lanterns inside this chunk
+      for (let i = 0; i < m.lanterns.length; i++) {
+        const l = m.lanterns[i];
+        if (l.x >= baseX && l.x < baseX + CHUNK_SIZE && l.y >= baseY && l.y < baseY + CHUNK_SIZE) {
+          lights.push({
+            x: l.x,
+            y: l.y,
+            radius: 7.5,
+            r: l.r,
+            g: l.g,
+            b: l.b,
+            intensity: 1.05,
+            flicker: 0.18,
+          });
+        }
+      }
+      // Attach warm amber glow on uncollected flashbang pickups
+      for (let i = 0; i < m.flashbangPickups.length; i++) {
+        const p = m.flashbangPickups[i];
+        if (!p.collected && p.x >= baseX && p.x < baseX + CHUNK_SIZE && p.y >= baseY && p.y < baseY + CHUNK_SIZE) {
+          lights.push({
+            x: p.x,
+            y: p.y,
+            radius: 5.5,
+            r: 255,
+            g: 244,
+            b: 172,
+            intensity: 1.15,
+            flicker: 0.25,
+          });
+        }
+      }
+      return {
+        cx,
+        cy,
+        key: getChunkKey(cx, cy),
+        tiles,
+        biomes,
+        elevations: EMPTY_ELEVATIONS,
+        lastAccessTick: this.accessTick++,
+        lights,
+      };
+    }
     const theme = REALMS[this.realmId].visualTheme;
     const isSeaRealm = theme === 'sea' || theme === 'wreck';
     const isRuinsRealm = theme === 'ruins';
@@ -3195,12 +3301,58 @@ export class ProceduralWorld {
     return chest;
   }
 
+  public isMazeRealm(): boolean {
+    return this.isMaze;
+  }
+
+  public setMazeClock(elapsedSec: number): void {
+    this.mazeClock = elapsedSec;
+  }
+
+  public getMazeGateOpen(gateId: number): boolean {
+    if (!this.mazeLayout) return false;
+    const gate = this.mazeLayout.gates[gateId];
+    if (!gate) return false;
+    return isMazeGateOpen(gate, this.mazeGateOpenState.get(gateId) ?? gate.initialOpen, this.mazeClock);
+  }
+
+  public toggleMazeGate(gateId: number): boolean {
+    if (!this.mazeLayout) return false;
+    const gate = this.mazeLayout.gates[gateId];
+    if (!gate) return false;
+    const next = !(this.mazeGateOpenState.get(gateId) ?? gate.initialOpen);
+    this.mazeGateOpenState.set(gateId, next);
+    return next;
+  }
+
+  public isMazeShiftWallOpenAt(wx: number, wy: number): boolean {
+    if (!this.mazeLayout) return false;
+    const gateId = getMazeGateIdAt(this.mazeLayout, Math.floor(wx), Math.floor(wy));
+    if (gateId < 0) return false;
+    return this.getMazeGateOpen(gateId);
+  }
+
+  public getMazeGateColorAt(wx: number, wy: number): [number, number, number] {
+    if (!this.mazeLayout) return [245, 158, 11];
+    const gateId = getMazeGateIdAt(this.mazeLayout, Math.floor(wx), Math.floor(wy));
+    if (gateId < 0) return [245, 158, 11];
+    return this.mazeLayout.gates[gateId]?.colorRgb ?? [245, 158, 11];
+  }
+
   public isWalkable(wx: number, wy: number): boolean {
-    return isTileWalkable(this.getTile(wx, wy));
+    const tile = this.getTile(wx, wy);
+    if (tile === TileType.MazeShiftWall) {
+      return this.isMazeShiftWallOpenAt(wx, wy);
+    }
+    return isTileWalkable(tile);
   }
 
   public isPlayerTraversable(wx: number, wy: number): boolean {
-    return isTilePlayerTraversable(this.getTile(wx, wy));
+    const tile = this.getTile(wx, wy);
+    if (tile === TileType.MazeShiftWall) {
+      return this.isMazeShiftWallOpenAt(wx, wy);
+    }
+    return isTilePlayerTraversable(tile);
   }
 
   public isWaterAt(wx: number, wy: number): boolean {
@@ -3208,7 +3360,11 @@ export class ProceduralWorld {
   }
 
   public isOpaque(wx: number, wy: number): boolean {
-    return isTileOpaque(this.getTile(wx, wy));
+    const tile = this.getTile(wx, wy);
+    if (tile === TileType.MazeShiftWall) {
+      return !this.isMazeShiftWallOpenAt(wx, wy);
+    }
+    return isTileOpaque(tile);
   }
 
   public getLoadedChunkCount(): number {

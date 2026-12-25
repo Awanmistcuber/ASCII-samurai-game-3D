@@ -32,6 +32,71 @@ export function sampleThemedWallTexture(
 ): WallTexelSample {
   const shade = side === 1 ? 0.78 : 1.0;
 
+  // Interactive Kuroi Shadow Labyrinth walls (Stone, Sliding Gate, Phantom Illusion)
+  if (tile === TileType.MazeWall) {
+    const brickRow = Math.floor(v * 6);
+    const uShift = (u + (brickRow & 1) * 0.5) % 1;
+    const mortar = v < 0.06 || v > 0.94 || (v * 6) % 1 < 0.14 || (uShift * 4) % 1 < 0.10;
+    const runeBand = v > 0.44 && v < 0.56 && Math.abs(u - 0.5) < 0.34 && (Math.floor(u * 14) % 2 === 0);
+    const capTrim = v < 0.10 || v > 0.90;
+    return {
+      ch: runeBand ? 61 : mortar ? 45 : capTrim ? 35 : 88, // '=' '-' '#' 'X'
+      r: (runeBand ? 148 : mortar ? 52 : capTrim ? 132 : 98) * shade,
+      g: (runeBand ? 124 : mortar ? 46 : capTrim ? 114 : 88) * shade,
+      b: (runeBand ? 198 : mortar ? 74 : capTrim ? 168 : 138) * shade,
+      bgR: (mortar ? 16 : 28) * shade,
+      bgG: (mortar ? 14 : 24) * shade,
+      bgB: (mortar ? 28 : 48) * shade,
+      bold: runeBand || capTrim ? 1 : 0,
+    };
+  }
+  if (tile === TileType.MazeShiftWall) {
+    // Heavy interactive sliding iron-and-bronze gate with glowing amber chevron
+    const pulse = Math.sin(tSec * 4.2) * 0.5 + 0.5;
+    const bar = Math.floor(u * 7) % 2 === 0;
+    const rail = v < 0.14 || v > 0.86 || Math.abs(v - 0.5) < 0.09;
+    const chevron = Math.abs(Math.abs(u - 0.5) - Math.abs(v - 0.5) * 0.7) < 0.06;
+    if (chevron) {
+      return {
+        ch: 64, // '@'
+        r: (220 + pulse * 35) * shade,
+        g: (146 + pulse * 52) * shade,
+        b: 38 * shade,
+        bgR: 54 * shade,
+        bgG: 32 * shade,
+        bgB: 16 * shade,
+        bold: 1,
+      };
+    }
+    return {
+      ch: rail ? 61 : bar ? 124 : 58, // '=' '|' ':'
+      r: (rail ? 228 : bar ? 186 : 74) * shade,
+      g: (rail ? 168 : bar ? 132 : 62) * shade,
+      b: (rail ? 72 : bar ? 58 : 48) * shade,
+      bgR: (rail ? 46 : 22) * shade,
+      bgG: (rail ? 32 : 18) * shade,
+      bgB: (rail ? 18 : 24) * shade,
+      bold: rail || bar ? 1 : 0,
+    };
+  }
+  if (tile === TileType.MazeIllusionWall) {
+    // Nearly identical to MazeWall — subtle shimmering violet-cyan hairline gives observant players a clue!
+    const brickRow = Math.floor(v * 6);
+    const uShift = (u + (brickRow & 1) * 0.5) % 1;
+    const mortar = v < 0.06 || v > 0.94 || (v * 6) % 1 < 0.14 || (uShift * 4) % 1 < 0.10;
+    const shimmer = Math.sin(tSec * 5.2 + u * 12 + v * 9) > 0.84 && Math.abs(u - 0.5) < 0.36;
+    return {
+      ch: shimmer ? 126 : mortar ? 45 : 88, // '~' '-' 'X'
+      r: (shimmer ? 132 : mortar ? 56 : 104) * shade,
+      g: (shimmer ? 216 : mortar ? 48 : 88) * shade,
+      b: (shimmer ? 255 : mortar ? 82 : 148) * shade,
+      bgR: (shimmer ? 22 : mortar ? 16 : 30) * shade,
+      bgG: (shimmer ? 38 : mortar ? 14 : 24) * shade,
+      bgB: (shimmer ? 62 : mortar ? 30 : 52) * shade,
+      bold: shimmer ? 1 : 0,
+    };
+  }
+
   // Animated Cascading Waterfall Wall (Alpine & Colossal 10-Storey Sanctuary GiantWaterfall!)
   if (tile === TileType.Waterfall || tile === TileType.GiantWaterfall) {
     const isGiant = tile === TileType.GiantWaterfall;

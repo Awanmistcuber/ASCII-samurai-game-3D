@@ -220,6 +220,16 @@ export const ENEMY_VISUAL_SPECS: Record<EnemyArchetype, EnemyVisualSpec> = {
     shadowRy: 10,
     labelOffsetY: 58,
   },
+  'labyrinth-warden': {
+    primary: '#dc2626',
+    secondary: '#1e1b2e',
+    accent: '#f59e0b',
+    trim: '#fde68a',
+    scale: 1.32,
+    shadowRx: 18,
+    shadowRy: 8.5,
+    labelOffsetY: 54,
+  },
 };
 
 export type IsoProjectFn = (
@@ -1863,31 +1873,77 @@ export function drawCrispEnemy25D(
       }
       break;
     }
+    case 'labyrinth-warden': {
+      // Towering armored Labyrinth Warden with crimson visor eyes & massive obsidian cleaver
+      ctx.fillStyle = '#0f0c18';
+      ctx.beginPath();
+      ctx.roundRect(-8 * s, -11 * s + stride * 2.1 * s, 5.5 * s, 12 * s, 2 * s);
+      ctx.roundRect(2.5 * s, -11 * s - stride * 2.1 * s, 5.5 * s, 12 * s, 2 * s);
+      ctx.fill();
+      ctx.fillStyle = cSec;
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = 1.4 * s;
+      ctx.beginPath();
+      ctx.roundRect(-11 * s, -29 * s, 22 * s, 20 * s, 4 * s);
+      ctx.fill();
+      ctx.stroke();
+      // Horned shadow kabuto helm
+      ctx.fillStyle = '#09070f';
+      ctx.beginPath();
+      ctx.ellipse(0, -33 * s, 8.5 * s, 7 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.6 * s;
+      ctx.beginPath();
+      ctx.moveTo(-6 * s, -36 * s);
+      ctx.lineTo(-12 * s, -45 * s);
+      ctx.moveTo(6 * s, -36 * s);
+      ctx.lineTo(12 * s, -45 * s);
+      ctx.stroke();
+      // Glowing crimson hunter eyes (dim golden dizzy X when flashbang blinded!)
+      const isBlinded = (enemy.blindTimer ?? 0) > 0;
+      ctx.fillStyle = isBlinded ? '#fde047' : '#ff2e4c';
+      ctx.beginPath();
+      ctx.arc(-3 * s, -33 * s, isBlinded ? 2.1 * s : 2.3 * s, 0, Math.PI * 2);
+      ctx.arc(3 * s, -33 * s, isBlinded ? 2.1 * s : 2.3 * s, 0, Math.PI * 2);
+      ctx.fill();
+      // Heavy cleaver blade
+      ctx.strokeStyle = isAttack ? '#ff4d6d' : '#94a3b8';
+      ctx.lineWidth = 3.2 * s;
+      ctx.beginPath();
+      ctx.moveTo(f * 10 * s, -22 * s);
+      ctx.lineTo(f * (isAttack ? 24 : 18) * s, (isWindup ? -39 : -14) * s);
+      ctx.stroke();
+      break;
+    }
   }
 
   ctx.restore();
 
-  // 5. Overhead Crisp HP Bar & Species Label
+  // 5. Overhead Crisp HP Bar & Species Label (with Flashbang Blinded stars!)
   if (!isDying) {
+    const isBlinded = (enemy.blindTimer ?? 0) > 0;
     const barW = 30;
     const barX = ex - barW * 0.5;
     const barY = ey - spec.labelOffsetY * s;
     const pct = Math.max(0, Math.min(1, enemy.hp / Math.max(1, enemy.maxHp)));
     ctx.fillStyle = 'rgba(10, 12, 16, 0.86)';
     ctx.fillRect(barX - 1, barY - 1, barW + 2, 5);
-    ctx.fillStyle = isWindup ? '#fde047' : isAttack ? '#fb923c' : '#ef4444';
+    ctx.fillStyle = isBlinded ? '#fde047' : isWindup ? '#fde047' : isAttack ? '#fb923c' : '#ef4444';
     ctx.fillRect(barX, barY, Math.round(barW * pct), 3);
 
-    const label = isWindup
-      ? `! ${enemy.archetype === 'yeti' || enemy.archetype === 'bigfoot' ? 'SMASH!' : 'STRIKE!'}`
-      : enemy.name.toUpperCase().slice(0, 18);
+    const label = isBlinded
+      ? '* BLINDED *'
+      : isWindup
+        ? `! ${enemy.archetype === 'yeti' || enemy.archetype === 'bigfoot' ? 'SMASH!' : 'STRIKE!'}`
+        : enemy.name.toUpperCase().slice(0, 18);
     ctx.font = 'bold 9.5px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     ctx.lineJoin = 'round';
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(6, 10, 14, 0.94)';
     ctx.strokeText(label, ex, barY - 4);
-    ctx.fillStyle = isWindup ? (windupPulse > 0.5 ? '#fde047' : '#fb7185') : spec.primary;
+    ctx.fillStyle = isBlinded ? '#fef08a' : isWindup ? (windupPulse > 0.5 ? '#fde047' : '#fb7185') : spec.primary;
     ctx.fillText(label, ex, barY - 4);
   }
 

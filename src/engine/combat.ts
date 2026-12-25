@@ -510,6 +510,18 @@ export const ENEMY_SPECS: Record<EnemyArchetype, EnemyArchetypeSpec> = {
     windupSec: 0.66,
     slamRadius: 4.0,
   },
+  'labyrinth-warden': {
+    name: 'Labyrinth Warden',
+    policy: 'chaser',
+    hp: 820,
+    speed: 5.4,
+    damage: 46,
+    attackRange: 2.75,
+    aggroRange: 26,
+    xp: 240,
+    score: 1200,
+    windupSec: 0.44,
+  },
 };
 
 export function createEnemy(
@@ -638,6 +650,27 @@ export function stepEnemyBehavior(
   if (enemy.elementTimer > 0) {
     enemy.elementTimer -= dt;
     if (enemy.elementTimer <= 0) enemy.appliedElement = null;
+  }
+
+  // Flashbang blind / stun state — enemy cannot attack and staggers dizzily
+  if (enemy.blindTimer && enemy.blindTimer > 0) {
+    enemy.blindTimer = Math.max(0, enemy.blindTimer - dt);
+    enemy.hasAttackToken = false;
+    enemy.state = 'stagger';
+    enemy.stateTimer = Math.max(enemy.stateTimer, 0.15);
+    enemy.walkCycle += dt * 2.2;
+    const driftAng = enemy.id * 1.7 + enemy.walkCycle * 1.6;
+    const bnx = enemy.x + (enemy.vx + Math.cos(driftAng) * 0.75) * dt;
+    const bny = enemy.y + (enemy.vy + Math.sin(driftAng) * 0.75) * dt;
+    if (isWalkable(bnx, enemy.y)) enemy.x = bnx;
+    if (isWalkable(enemy.x, bny)) enemy.y = bny;
+    enemy.vx *= Math.pow(0.08, dt);
+    enemy.vy *= Math.pow(0.08, dt);
+    if (enemy.blindTimer <= 0) {
+      enemy.state = 'patrol';
+      enemy.stateTimer = 0.5;
+    }
+    return events;
   }
 
   if (enemy.state === 'stagger') {

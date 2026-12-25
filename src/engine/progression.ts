@@ -250,6 +250,13 @@ export function resolveActiveObjective(params: {
     };
   }
 
+  if (realmId === 'kuroi-labyrinth') {
+    return {
+      objectiveText: 'Blind Maze · Find Flashbangs [C], Toggle Gates [F] & Escape the Exit Torii',
+      nearestTarget: null,
+    };
+  }
+
   // Standard campaign realm: First quest relic opens Realm Portals, then purify all shrines
   if (!portalsOpen) {
     const primaryQuestId = realmDef.realmQuestId;

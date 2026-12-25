@@ -58,7 +58,7 @@ const INITIAL_HUD: HudSnapshot = {
   realmName: 'Sakura Edo Valley',
   realmIndex: 1,
   totalRealms: 12,
-  unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon', 'fuji-forest'],
+  unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon', 'fuji-forest', 'kuroi-labyrinth'],
   completedRealms: [],
   realmKills: 0,
   realmRequiredKills: 4,
@@ -125,6 +125,14 @@ const INITIAL_HUD: HudSnapshot = {
   portalsOpen: false,
   objectiveText: 'Claim Ember of Kagutsuchi (20m NE) to open Portals',
   nearestTarget: null,
+  mazeActive: false,
+  flashbangCharges: 0,
+  maxFlashbangCharges: 5,
+  flashbangCooldown: 0,
+  flashbangScreenFlash: 0,
+  flashbangRevealTimer: 0,
+  wardenDangerLevel: 0,
+  mazeCompleted: false,
 };
 
 export default function App() {
@@ -620,6 +628,7 @@ export default function App() {
           onTriggerCyclone={handleTriggerCyclone}
           onTriggerBladeWave={handleTriggerBladeWave}
           onTriggerPlunge={handleTriggerPlunge}
+          onTriggerFlashbang={() => engineRef.current?.triggerFlashbang()}
           onToggleViewMode={handleToggleViewMode}
           onToggleIsoOrbitLock={handleToggleIsoOrbitLock}
           onTogglePause={handleTogglePause}
@@ -657,6 +666,7 @@ export default function App() {
             onCyclone={handleTriggerCyclone}
             onBladeWave={handleTriggerBladeWave}
             onPlunge={handleTriggerPlunge}
+            onFlashbang={() => engineRef.current?.triggerFlashbang()}
             onInteract={handleTouchInteract}
             onSelectStance={handleSelectStance}
             onCycleSword={handleCycleSword}
@@ -690,8 +700,8 @@ export default function App() {
         />
       )}
 
-      {/* Readable Visual Realm Atlas */}
-      {hud.phase === 'playing' && hud.worldMapOpen && engineRef.current && (
+      {/* Readable Visual Realm Atlas (strictly sealed inside Kuroi Labyrinth!) */}
+      {hud.phase === 'playing' && hud.worldMapOpen && !hud.mazeActive && engineRef.current && (
         <WorldMapModal
           atlasData={engineRef.current.getWorldAtlasData()}
           shrines={engineRef.current.world.shrines}

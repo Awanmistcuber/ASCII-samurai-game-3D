@@ -15,7 +15,8 @@ export type RealmId =
   | 'himavat-peaks'
   | 'red-canyon'
   | 'emerald-sanctuary'
-  | 'fuji-forest';
+  | 'fuji-forest'
+  | 'kuroi-labyrinth';
 
 export type RealmVisualTheme =
   | 'edo'
@@ -31,7 +32,8 @@ export type RealmVisualTheme =
   | 'alpine'
   | 'canyon'
   | 'sanctuary'
-  | 'fuji';
+  | 'fuji'
+  | 'labyrinth';
 
 export type SwordId = 'iron' | 'flame' | 'ice' | 'surya' | 'mythic';
 
@@ -95,7 +97,13 @@ export const ZEN_REALM_IDS: readonly RealmId[] = [
   'red-canyon',
   'fuji-forest',
 ];
-export const ALL_REALM_IDS: RealmId[] = [...REALM_ORDER, ...SECRET_REALM_IDS, 'fuji-forest'];
+export const MAZE_REALM_IDS: readonly RealmId[] = ['kuroi-labyrinth'];
+export const ALL_REALM_IDS: RealmId[] = [
+  ...REALM_ORDER,
+  ...SECRET_REALM_IDS,
+  'fuji-forest',
+  'kuroi-labyrinth',
+];
 
 /** Follow a canyon bird for 2m 15s (135s) to be guided to the Secret Cave. */
 export const CANYON_BIRD_FOLLOW_TARGET_SEC = 135;
@@ -513,6 +521,33 @@ export const REALMS: Record<RealmId, RealmDefinition> = {
     requiredKills: 0,
     zen: true,
   },
+  'kuroi-labyrinth': {
+    id: 'kuroi-labyrinth',
+    index: 15,
+    name: 'Kuroi Shadow Labyrinth',
+    subtitle: 'No-Map Trick-Wall Maze · Acquire Flashbangs & Evade Lethal Wardens',
+    regionTag: 'Blind Maze',
+    visualTheme: 'labyrinth',
+    seedOffset: 17891231,
+    defaultWeather: 'fog',
+    weatherPool: ['fog', 'clear'],
+    defaultTimeOfDay: 0.90,
+    biomeNames: {
+      0: 'Entrance Corridor',
+      1: 'Shifting Gate Halls',
+      2: 'Phantom Illusion Wing',
+      3: 'Warden Patrol Vault',
+      4: 'Exit Torii Sanctum',
+    },
+    skyTopRgb: [10, 8, 22],
+    skyHorizRgb: [42, 24, 58],
+    accentHex: '#f59e0b',
+    portalColorRgb: [245, 158, 11],
+    enemyRoster: ['labyrinth-warden'],
+    difficultyTier: 1.0,
+    requiredShrines: 0,
+    requiredKills: 0,
+  },
 };
 
 export interface SwordDefinition {
@@ -764,7 +799,7 @@ export function createInitialArmory(): ArmoryState {
 
 export function createInitialCampaign(): CampaignState {
   return {
-    unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon', 'fuji-forest'],
+    unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon', 'fuji-forest', 'kuroi-labyrinth'],
     completedRealms: [],
     realmStats: {},
   };

@@ -65,7 +65,10 @@ export function isRaycastWallTile(tile: TileType): boolean {
     tile === TileType.RockWall ||
     tile === TileType.MonumentWall ||
     tile === TileType.Waterfall ||
-    tile === TileType.GiantWaterfall
+    tile === TileType.GiantWaterfall ||
+    tile === TileType.MazeWall ||
+    tile === TileType.MazeShiftWall ||
+    tile === TileType.MazeIllusionWall
   );
 }
 
@@ -90,7 +93,8 @@ export function is3DPropTile(tile: TileType): boolean {
     tile === TileType.EmeraldCanopyTree ||
     tile === TileType.ForestBush ||
     tile === TileType.FujiTree ||
-    tile === TileType.SecretCave
+    tile === TileType.SecretCave ||
+    tile === TileType.MazeExitGate
   );
 }
 
@@ -268,6 +272,8 @@ export interface FirstPersonViewState {
   valleyDeath?: ValleyDeathAnimState | null;
   summitViewpoint?: boolean;
   bushDisturbances?: ReadonlyMap<number, BushDisturbance>;
+  flashbangScreenFlash?: number;
+  flashbangRevealTimer?: number;
 }
 
 /**
@@ -2408,6 +2414,23 @@ export class WolfensteinAsciiRenderer {
             fr = 214; fg = 204; fb = 188;
             br = 74; bg = 68; bb = 60;
           }
+        } else if (tile === TileType.MazeBouncePad) {
+          const pulse = Math.sin(tSec * 7.5 + fx * 6 + fy * 6) > 0;
+          ch = pulse ? 94 : 126; // '^' '~'
+          fr = 148; fg = 255; fb = 236;
+          br = 18; bg = 104; bb = 96;
+          floorEmissive = true;
+        } else if (tile === TileType.MazeSwitch) {
+          const pulse = Math.sin(tSec * 5.0) > 0;
+          ch = pulse ? 64 : 43; // '@' '+'
+          fr = 255; fg = 228; fb = 110;
+          br = 108; bg = 78; bb = 18;
+          floorEmissive = true;
+        } else if (tile === TileType.MazeExitGate) {
+          ch = 42;
+          fr = 196; fg = 255; fb = 224;
+          br = 22; bg = 128; bb = 88;
+          floorEmissive = true;
         } else if (tile === TileType.StoneRoad || tile === TileType.StoneFloor) {
           const seam = fx < 0.08 || fy < 0.08 || (Math.abs(fx - 0.5) < 0.05 && fy > 0.5);
           ch = seam ? 58 : ((wx + wy) & 1) === 0 ? 43 : 46;
@@ -2850,7 +2873,13 @@ export class WolfensteinAsciiRenderer {
         view.camY,
         rayDirX,
         rayDirY,
-        (wx, wy) => world.getTile(wx, wy),
+        (wx, wy) => {
+          const t = world.getTile(wx, wy);
+          if (t === TileType.MazeShiftWall && world.isMazeShiftWallOpenAt(wx, wy)) {
+            return TileType.StoneFloor;
+          }
+          return t;
+        },
         effectiveMaxDist
       );
 
@@ -2960,6 +2989,26 @@ export class WolfensteinAsciiRenderer {
           wBgB = tex.bgB;
           wBold = tex.bold;
           wEmissive = isWaterfallWall;
+          if (hit.tile === TileType.MazeShiftWall) {
+            const [gr, gg, gb] = world.getMazeGateColorAt(hit.mapX, hit.mapY);
+            if (wCh === 64 || wCh === 61) {
+              wR = gr;
+              wG = gg;
+              wB = gb;
+              wEmissive = true;
+            }
+          } else if (hit.tile === TileType.MazeIllusionWall && (view.flashbangRevealTimer ?? 0) > 0) {
+            // Flashbang reveals hidden phantom walls with shimmering cyan glyphs!
+            wCh = 126;
+            wR = 112;
+            wG = 236;
+            wB = 255;
+            wBgR = 24;
+            wBgG = 78;
+            wBgB = 118;
+            wBold = 1;
+            wEmissive = true;
+          }
         }
 
         if (hasWallBlood && battleDecals) {
@@ -3482,6 +3531,31 @@ export class WolfensteinAsciiRenderer {
       );
     }
 
+    // Z-buffered 3D Flashbang Pickup Orbs inside Kuroi Labyrinth
+    if (world.mazeLayout) {
+      const m = world.mazeLayout;
+      const orbPulse = Math.sin(tSec * 6.0) * 0.5 + 0.5;
+      for (let i = 0; i < m.flashbangPickups.length; i++) {
+        const p = m.flashbangPickups[i];
+        if (p.collected) continue;
+        const relX = p.x - view.camX;
+        const relY = p.y - view.camY;
+        const transformX = invDet * (dirY * relX - dirX * relY);
+        const transformY = invDet * (-planeY * relX + planeX * relY);
+        if (transformY <= 0.3 || transformY > effectiveMaxDist) continue;
+        const scX = Math.floor((cols * 0.5) * (1 + transformX / transformY));
+        if (scX < 1 || scX >= cols - 1 || transformY >= this.zBuffer[scX]) continue;
+        const scY = Math.floor(horizon + ((0.18 - orbPulse * 0.14) * rows) / transformY);
+        if (scY < 1 || scY >= rows - 1) continue;
+        terminal.setCell(scX, scY, 64, 255, 252, 214, 198, 156, 36, 1);
+        if (transformY < 10) {
+          terminal.setCell(scX - 1, scY, 42, 255, 224, 96, 0, 0, 0, 1);
+          terminal.setCell(scX + 1, scY, 42, 255, 224, 96, 0, 0, 0, 1);
+          terminal.setCell(scX, scY - 1, 43, 255, 250, 200, 0, 0, 0, 1);
+        }
+      }
+    }
+
     // ------------------------------------------------------------------
     // PASS 5.5: Dynamic Pure-ASCII Seasonal & Weather Overlays (skip raw rain streaks while submerged!)
     // ------------------------------------------------------------------
@@ -3550,6 +3624,20 @@ export class WolfensteinAsciiRenderer {
 
     if (view.cactusSpikeFlash && view.cactusSpikeFlash > 0.04) {
       this.drawCactusSpikeOverlay(terminal, view.cactusSpikeFlash, cols, rows);
+    }
+
+    // Brief golden-white Flashbang blind detonation flash
+    if (view.flashbangScreenFlash && view.flashbangScreenFlash > 0.04) {
+      const a = Math.min(0.86, view.flashbangScreenFlash * 0.86);
+      for (let r = 0; r < rows; r++) {
+        const rowOff = r * cols;
+        for (let c = 0; c < cols; c++) {
+          const idx = rowOff + c;
+          terminal.back.bgR[idx] = Math.min(255, terminal.back.bgR[idx] * (1 - a) + 255 * a);
+          terminal.back.bgG[idx] = Math.min(255, terminal.back.bgG[idx] * (1 - a) + 250 * a);
+          terminal.back.bgB[idx] = Math.min(255, terminal.back.bgB[idx] * (1 - a) + 220 * a);
+        }
+      }
     }
 
     if (view.portalWarpFlash && view.portalWarpFlash > 0.02) {
@@ -3670,7 +3758,7 @@ export class WolfensteinAsciiRenderer {
       const fSpec = FUJI_TREE_SPECS[getFujiTreeSizeTier(variant)];
       heightScale = fSpec.heightScale3D;
       widthScale = fSpec.widthScale3D;
-    } else if (tile === TileType.SecretCave) {
+    } else if (tile === TileType.SecretCave || tile === TileType.MazeExitGate) {
       heightScale = 2.15;
       widthScale = 1.85;
     } else if (tile === TileType.CanyonAbyss) {
@@ -4455,11 +4543,29 @@ export class WolfensteinAsciiRenderer {
               }
             }
           }
-        } else if (tile === TileType.SecretCave) {
-          // Red Canyon Hidden Secret Cave Archway -> Radiant Emerald Sanctuary Portal once unlocked!
+        } else if (tile === TileType.SecretCave || tile === TileType.MazeExitGate) {
+          const isMazeExit = tile === TileType.MazeExitGate;
+          // Red Canyon Hidden Secret Cave / Kuroi Labyrinth Luminous Exit Gate Archway
           const dxC = (u - 0.5) * 1.15;
           const archDist = v < 0.55 ? Math.hypot(dxC, (0.55 - v) * 1.1) : Math.abs(dxC);
-          if (archDist <= 0.54 && v > 0.06) {
+          if (isMazeExit && archDist <= 0.56 && v > 0.04) {
+            hit = true;
+            const insideExit = archDist < 0.36 && v > 0.2;
+            if (insideExit) {
+              emissive = true;
+              bold = 1;
+              const swirl = Math.sin(archDist * 20 - tSec * 5.0 + Math.atan2(v - 0.55, dxC) * 3);
+              ch = swirl > 0.35 ? 42 : swirl > -0.2 ? 64 : 126;
+              fr = 216; fg = 255; fb = 232;
+              br = 18; bg = 132; bb = 88;
+            } else {
+              emissive = true;
+              bold = 1;
+              ch = 61;
+              fr = 252; fg = 216; fb = 92;
+              br = 42; bg = 104; bb = 68;
+            }
+          } else if (archDist <= 0.54 && v > 0.06) {
             hit = true;
             const insideMouth = archDist < 0.34 && v > 0.22;
             const hangingVine = v < 0.42 && Math.sin(u * 28 + tSec * 1.5) > 0.52 && archDist >= 0.26;

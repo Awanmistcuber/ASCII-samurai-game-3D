@@ -442,6 +442,22 @@ export const ARCHETYPE_DEATH_STYLES: Record<EnemyArchetype, DeathBurstStyle> = {
     lifeRange: [0.62, 1.32],
     ringRadius: 2.9,
   },
+  'labyrinth-warden': {
+    archetype: 'labyrinth-warden',
+    pattern: 'spectral-dissolve',
+    primaryRgb: [46, 32, 68],
+    secondaryRgb: [220, 38, 38],
+    accentRgb: [251, 191, 36],
+    bloodRgb: [153, 27, 27],
+    glyphs: codes('#X@*!?'),
+    particleCount: 64,
+    burstSpeed: 7.4,
+    upwardVel: 4.5,
+    gravity: 5.5,
+    drag: 1.8,
+    lifeRange: [0.7, 1.4],
+    ringRadius: 3.1,
+  },
 };
 
 export function getDeathBurstStyle(archetype: EnemyArchetype): DeathBurstStyle {

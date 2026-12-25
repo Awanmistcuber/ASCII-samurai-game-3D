@@ -143,6 +143,7 @@ import {
 import {
   CANYON_BIRD_FOLLOW_TARGET_SEC,
   HIDDEN_QUESTS,
+  MAZE_REALM_IDS,
   REALMS,
   REALM_ORDER,
   SECRET_REALM_IDS,
@@ -161,6 +162,13 @@ import {
   isRealmUnlocked,
   unlockQuestReward,
 } from './realms';
+import {
+  FLASHBANG_BLIND_SEC,
+  MAZE_PIXEL_H,
+  MAZE_PIXEL_W,
+  generateMazeLayout,
+  isMazeGateOpen,
+} from './mazeWorld';
 import {
   SKILL_ORDER,
   SPAWN_SAFE_RADIUS,
@@ -727,13 +735,13 @@ test('12-realm campaign unlocks sequentially upon completing map shrines and que
   assert.ok(parsed);
   assert.equal(parsed.world.realmId, 'swarna-mandir');
   assert.equal(parsed.armory?.equippedSword, 'surya');
-  assert.deepEqual(parsed.campaign?.unlockedRealms, ['sakura-edo', 'himavat-peaks', 'red-canyon', 'fuji-forest', 'frost-peaks', 'haunted-village']);
+  assert.deepEqual(parsed.campaign?.unlockedRealms, ['sakura-edo', 'himavat-peaks', 'red-canyon', 'fuji-forest', 'kuroi-labyrinth', 'frost-peaks', 'haunted-village']);
   assert.deepEqual(parsed.campaign?.completedRealms, ['sakura-edo', 'frost-peaks']);
 });
 
 test('all 20 Japanese folklore yokai, Indian sacred animals & Alpine titans simulate cleanly and render 3D ASCII sprites', () => {
   const archetypes = Object.keys(ENEMY_SPECS) as EnemyArchetype[];
-  assert.equal(archetypes.length, 20, 'expected 20 enemy archetypes (13 Japanese folklore + 5 Indian sacred animals + Yeti & Bigfoot)');
+  assert.equal(archetypes.length, 21, 'expected 21 enemy archetypes (13 Japanese folklore + 5 Indian sacred animals + Yeti, Bigfoot & Labyrinth Warden)');
 
   const alwaysWalk = () => true;
   for (let i = 0; i < archetypes.length; i++) {
@@ -1247,7 +1255,7 @@ test('ASCII blood splatter decals stain ground and nearby walls, skip water/lava
 
 test('all 20 enemy archetypes have distinct look-and-color matched burst particle death styles', () => {
   const allArchetypes = Object.keys(ENEMY_SPECS) as (keyof typeof ENEMY_SPECS)[];
-  assert.equal(allArchetypes.length, 20, 'should cover all 20 enemy archetypes');
+  assert.equal(allArchetypes.length, 21, 'should cover all 21 enemy archetypes');
 
   const uniqueSignatures = new Set<string>();
   for (const arch of allArchetypes) {
@@ -1275,7 +1283,7 @@ test('all 20 enemy archetypes have distinct look-and-color matched burst particl
   }
 
   // Every single enemy archetype should have a distinct visual burst signature
-  assert.equal(uniqueSignatures.size, 20, 'every enemy archetype should have a unique death burst color/pattern signature');
+  assert.equal(uniqueSignatures.size, 21, 'every enemy archetype should have a unique death burst color/pattern signature');
 
   // Thematic spot checks
   assert.ok(getDeathBurstStyle('yurei').gravity < 0, 'Yurei spectral dissolve wisps should float upward');
@@ -1557,7 +1565,7 @@ test('monument interiors emit warm breathing sacred light sources and gently ris
 });
 
 test('ASCII Bestiary, Biome Lore, and Samurai Legends track discoveries and persist cleanly', () => {
-  assert.equal(BESTIARY_ORDER.length, 21, 'all 20 enemy archetypes plus river crocodile should be cataloged');
+  assert.equal(BESTIARY_ORDER.length, 22, 'all 21 enemy archetypes plus river crocodile should be cataloged');
   for (const id of BESTIARY_ORDER) {
     const entry = BESTIARY_ENTRIES[id];
     assert.ok(entry && entry.name.length > 0 && entry.lore.length > 20 && entry.tactic.length > 10);
@@ -1688,8 +1696,8 @@ test('2.5D isometric enemies render bespoke silhouettes across all 18 archetypes
     projectIsometric(wx, wy, wz, 20, 20, 0, 42, 21, 30, 640, 360);
 
   const archetypes = Object.keys(ENEMY_SPECS) as EnemyArchetype[];
-  assert.equal(archetypes.length, 20);
-  assert.equal(Object.keys(ENEMY_VISUAL_SPECS).length, 20);
+  assert.equal(archetypes.length, 21);
+  assert.equal(Object.keys(ENEMY_VISUAL_SPECS).length, 21);
 
   const states: Array<'patrol' | 'windup' | 'attack' | 'stagger' | 'dying'> = [
     'patrol',
@@ -4354,6 +4362,152 @@ test('Red Canyon Secret Cave never overlaps lethal gorge abyss and same-baseSeed
   assert.deepEqual(sanctB.canyonValleys, sanctA.canyonValleys);
   assert.deepEqual(sanctB.waterfalls, sanctA.waterfalls);
 });
+
+test('Kuroi Shadow Labyrinth: deterministic solvable maze, interactive walls, illusion walls, bounce pads & flashbang pickups', () => {
+  assert.ok(MAZE_REALM_IDS.includes('kuroi-labyrinth'));
+  assert.equal(REALM_ORDER.length, 12, 'Campaign REALM_ORDER length must remain 12');
+  assert.deepEqual(ZEN_REALM_IDS, ['himavat-peaks', 'red-canyon', 'fuji-forest']);
+  assert.equal(REALMS['kuroi-labyrinth'].visualTheme, 'labyrinth');
+
+  const layoutA = generateMazeLayout(424242);
+  const layoutB = generateMazeLayout(424242);
+  assert.equal(layoutA.width, MAZE_PIXEL_W);
+  assert.equal(layoutA.height, MAZE_PIXEL_H);
+  assert.equal(layoutA.solutionPathLength > 10, true, 'Maze must have a non-trivial solvable main path');
+  assert.equal(layoutA.gates.length >= 4, true, 'Maze must include interactive sliding gate walls');
+  assert.equal(layoutA.switches.length >= 2, true, 'Maze must include paired floor switches');
+  assert.equal(layoutA.bouncePads.length >= 2, true, 'Maze must include wind bounce pads');
+  assert.equal(layoutA.illusionTiles.length > 0, true, 'Maze must include walk-through illusion walls');
+  assert.equal(layoutA.flashbangPickups.length >= 8, true, 'Maze must scatter limited flashbang orbs');
+  assert.equal(layoutA.wardenSpawns.length >= 4, true, 'Maze must spawn multiple lethal Wardens');
+  assert.deepEqual(layoutB.exitX, layoutA.exitX);
+  assert.deepEqual(layoutB.exitY, layoutA.exitY);
+  assert.deepEqual(layoutB.gates, layoutA.gates);
+
+  // Verify BFS reachability from spawn to exit ignoring closed sliding gates (gates are toggleable!)
+  const world = new ProceduralWorld(424242, 'kuroi-labyrinth');
+  assert.equal(world.isMazeRealm(), true);
+  assert.ok(world.mazeLayout);
+
+  const visited = new Set<number>();
+  const startX = Math.floor(world.spawnX);
+  const startY = Math.floor(world.spawnY);
+  const exitX = Math.floor(world.mazeLayout!.exitX);
+  const exitY = Math.floor(world.mazeLayout!.exitY);
+  const queue: Array<[number, number]> = [[startX, startY]];
+  visited.add(startY * WORLD_WIDTH + startX);
+  let reachedExit = false;
+  const dirs = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+  while (queue.length > 0) {
+    const [cx, cy] = queue.shift()!;
+    if (Math.abs(cx - exitX) <= 2 && Math.abs(cy - exitY) <= 2) {
+      reachedExit = true;
+      break;
+    }
+    for (const [dx, dy] of dirs) {
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= WORLD_WIDTH || ny >= WORLD_HEIGHT) continue;
+      const key = ny * WORLD_WIDTH + nx;
+      if (visited.has(key)) continue;
+      const tile = world.getTile(nx, ny);
+      const passable = isTileWalkable(tile) || tile === TileType.MazeShiftWall;
+      if (!passable) continue;
+      visited.add(key);
+      queue.push([nx, ny]);
+    }
+  }
+  assert.equal(reachedExit, true, 'Exit gate must be reachable from spawn inside Kuroi Labyrinth');
+
+  // Illusion walls must look opaque while remaining walkable!
+  assert.equal(isTileWalkable(TileType.MazeIllusionWall), true);
+  assert.equal(world.isOpaque(world.mazeLayout!.illusionTiles[0].x, world.mazeLayout!.illusionTiles[0].y), true);
+
+  // Sliding gate toggle dynamically changes walkability & opacity
+  const gate = world.mazeLayout!.gates[0];
+  const gx = gate.tiles[0].x;
+  const gy = gate.tiles[0].y;
+  const initialOpen = world.getMazeGateOpen(gate.id);
+  assert.equal(world.isWalkable(gx, gy), initialOpen);
+  const toggled = world.toggleMazeGate(gate.id);
+  assert.equal(toggled, !initialOpen);
+  assert.equal(world.isWalkable(gx, gy), !initialOpen);
+
+  // Auto-cycling gate flips over time (compare opposite halves of cycle period)
+  const autoGate = world.mazeLayout!.gates.find((g) => g.autoCycleSec > 0);
+  if (autoGate) {
+    const tBase = autoGate.autoCycleSec - ((autoGate.id * 1.1) % autoGate.autoCycleSec) + 0.1;
+    assert.notEqual(
+      isMazeGateOpen(autoGate, autoGate.initialOpen, tBase + autoGate.autoCycleSec * 0.55),
+      isMazeGateOpen(autoGate, autoGate.initialOpen, tBase)
+    );
+  }
+});
+
+test('Kuroi Shadow Labyrinth: lethal Warden stats, blind stun prevents attacks, and map is sealed', () => {
+  const wardenSpec = ENEMY_SPECS['labyrinth-warden'];
+  assert.ok(wardenSpec, 'labyrinth-warden must exist in ENEMY_SPECS');
+  assert.ok(wardenSpec.hp >= 700, 'Warden must be very hard to kill');
+  assert.ok(wardenSpec.damage >= 40, 'Warden must deal huge health loss');
+
+  const world = new ProceduralWorld(77777, 'kuroi-labyrinth');
+  const warden = createEnemy(1, 'labyrinth-warden', world.spawnX + 1.4, world.spawnY, 1.0);
+  warden.blindTimer = FLASHBANG_BLIND_SEC;
+  const res = stepEnemyBehavior(
+    warden,
+    world.spawnX,
+    world.spawnY,
+    0.016,
+    0,
+    2,
+    (x, y) => world.isWalkable(x, y)
+  );
+  assert.equal(res.meleeHitDamage, 0, 'Blinded Warden must never damage the player');
+  assert.equal(res.slamAoeRadius, 0, 'Blinded Warden must never slam the player');
+  assert.ok((warden.blindTimer ?? 0) < FLASHBANG_BLIND_SEC, 'blindTimer must count down');
+
+  // Objective inside maze must not spoil exit bearing
+  const obj = resolveActiveObjective({
+    realmId: 'kuroi-labyrinth',
+    shrines: [],
+    relicAltars: [],
+    portals: [],
+    portalsOpen: false,
+    playerX: world.spawnX,
+    playerY: world.spawnY,
+    playerAngle: 0,
+    realmKills: 0,
+    secretCaveUnlocked: false,
+    secretCave: null,
+    wildlife: [],
+    birdFollowSec: 0,
+  });
+  assert.equal(obj.nearestTarget, null, 'Maze objective must never leak an exit compass/arrow bearing');
+
+  // Engine seals both minimap and Atlas modal while inside Kuroi Shadow Labyrinth (headless harness)
+  const engine = Object.create(SamuraiGameEngine.prototype) as any;
+  engine.phase = 'playing';
+  engine.world = world;
+  engine.worldMapOpen = false;
+  engine.armoryOpen = false;
+  engine.flashbangCharges = 0;
+  engine.flashbangCooldown = 0;
+  engine.reactionBanner = null;
+  engine.emitHud = () => {};
+  assert.equal(engine.isMazeRealm(), true);
+  assert.equal(engine.flashbangCharges, 0, 'Player must start with 0 flashbangs and acquire them inside the maze');
+  engine.toggleWorldMap();
+  assert.equal(engine.worldMapOpen, false, 'World Map modal must stay sealed inside Kuroi Labyrinth');
+  assert.match(engine.reactionBanner?.text ?? '', /MAP SEALED/i);
+  assert.equal(engine.triggerFlashbang(), false, 'Flashbang must fail when player has 0 charges');
+  assert.match(engine.reactionBanner?.text ?? '', /NO FLASHBANGS/i);
+});
+
 
 
 

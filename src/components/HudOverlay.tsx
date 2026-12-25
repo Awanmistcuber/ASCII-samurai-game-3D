@@ -27,6 +27,7 @@ interface HudOverlayProps {
   onTriggerCyclone: () => void;
   onTriggerBladeWave: () => void;
   onTriggerPlunge: () => void;
+  onTriggerFlashbang?: () => void;
   onToggleViewMode: () => void;
   onToggleIsoOrbitLock?: () => void;
   onTogglePause: () => void;
@@ -61,6 +62,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onTriggerCyclone,
   onTriggerBladeWave,
   onTriggerPlunge,
+  onTriggerFlashbang,
   onToggleViewMode,
   onToggleIsoOrbitLock,
   onTogglePause,
@@ -149,6 +151,30 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
           style={{
             opacity: Math.min(1, hud.cactusSpikeFlash),
             boxShadow: 'inset 0 0 76px 16px rgba(163, 230, 53, 0.34), inset 0 0 36px 8px rgba(220, 38, 38, 0.38)',
+          }}
+        />
+      )}
+
+      {/* Kuroi Labyrinth Warden Proximity Crimson Heartbeat Vignette */}
+      {hud.mazeActive && (hud.wardenDangerLevel ?? 0) > 0.05 && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none transition-opacity duration-150"
+          style={{
+            opacity: Math.min(0.9, hud.wardenDangerLevel ?? 0),
+            boxShadow: 'inset 0 0 110px 28px rgba(185, 28, 28, 0.56)',
+          }}
+        />
+      )}
+
+      {/* Kuroi Labyrinth Flashbang Detonation Screen Flash */}
+      {hud.mazeActive && (hud.flashbangScreenFlash ?? 0) > 0.04 && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 pointer-events-none"
+          style={{
+            opacity: Math.min(0.75, (hud.flashbangScreenFlash ?? 0) * 0.75),
+            backgroundColor: '#fef9c3',
           }}
         />
       )}
@@ -587,19 +613,32 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               <button
                 type="button"
                 tabIndex={-1}
-                aria-label="Open World Map"
-                title="World Map [Tab]"
+                aria-label={hud.mazeActive ? 'World Map Sealed in Labyrinth' : 'Open World Map'}
+                title={hud.mazeActive ? 'Map Sealed inside Kuroi Labyrinth' : 'World Map [Tab]'}
+                disabled={Boolean(hud.mazeActive)}
                 onClick={(e) => {
                   e.currentTarget.blur();
-                  onToggleMap();
+                  if (!hud.mazeActive) onToggleMap();
                 }}
-                className={`${isCompactLandscape ? 'w-7 h-7' : 'w-10 h-10 lg:w-9 lg:h-9'} flex items-center justify-center border border-[#3d332d] hover:border-[#b99c72] text-[#e6dccb] cursor-pointer`}
-                style={{ backgroundColor: 'rgba(13, 11, 15, 0.86)' }}
+                className={`${isCompactLandscape ? 'w-7 h-7' : 'w-10 h-10 lg:w-9 lg:h-9'} flex items-center justify-center border cursor-pointer disabled:cursor-not-allowed`}
+                style={{
+                  backgroundColor: hud.mazeActive ? 'rgba(28, 13, 16, 0.86)' : 'rgba(13, 11, 15, 0.86)',
+                  borderColor: hud.mazeActive ? '#7f1d1d' : '#3d332d',
+                  color: hud.mazeActive ? '#fca5a5' : '#e6dccb',
+                  opacity: hud.mazeActive ? 0.65 : 1,
+                }}
               >
-                <svg viewBox="0 0 24 24" className={isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z" />
-                  <path d="M9 4v14M15 6v14" />
-                </svg>
+                {hud.mazeActive ? (
+                  <svg viewBox="0 0 24 24" className={isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill="none" stroke="currentColor" strokeWidth="2">
+                    <rect x="5" y="11" width="14" height="10" rx="2" />
+                    <path d="M8 11V7a4 4 0 018 0v4" />
+                  </svg>
+                ) : (
+                  <svg viewBox="0 0 24 24" className={isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2V6z" />
+                    <path d="M9 4v14M15 6v14" />
+                  </svg>
+                )}
               </button>
 
               <button
@@ -945,7 +984,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
         </div>
       </div>
 
-      {/* Bottom-Left: Live Local Minimap (desktop / keyboard mode only — touch mode uses Top-Right Atlas icon so Left Joystick stays clear) */}
+      {/* Bottom-Left: Live Local Minimap (hidden/sealed inside Kuroi Shadow Labyrinth!) */}
       {(!touchControlsActive || (layoutPreviewMode && !isCompactLandscape)) && (
         <div
           data-hud-edit-id="minimap"
@@ -956,13 +995,24 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             ...getHudElementStyle(hudLayout, 'minimap'),
           }}
         >
-          <Minimap
-            minimap={hud.minimap}
-            playerX={hud.playerX}
-            playerY={hud.playerY}
-            nearestTarget={hud.nearestTarget}
-            onToggleMap={onToggleMap}
-          />
+          {hud.mazeActive ? (
+            <div
+              data-testid="maze-map-sealed-badge"
+              className="px-3 py-2 border border-[#7f1d1d] font-terminal text-[10px] tracking-wider uppercase text-[#fca5a5] flex flex-col gap-0.5"
+              style={{ backgroundColor: 'rgba(20, 10, 13, 0.90)' }}
+            >
+              <span className="font-bold text-[#fef08a]">MAP SEALED</span>
+              <span className="text-[#fca5a5]/90">BLIND MAZE · {(hud.flashbangRevealTimer ?? 0) > 0 ? `ILLUSIONS ${(hud.flashbangRevealTimer ?? 0).toFixed(1)}s` : 'NO MINIMAP'}</span>
+            </div>
+          ) : (
+            <Minimap
+              minimap={hud.minimap}
+              playerX={hud.playerX}
+              playerY={hud.playerY}
+              nearestTarget={hud.nearestTarget}
+              onToggleMap={onToggleMap}
+            />
+          )}
         </div>
       )}
 
@@ -1211,6 +1261,34 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 {hud.riposteReady ? 'RIPOSTE 1.85x!' : hud.parryCooldown > 0 ? `Parry ${hud.parryCooldown.toFixed(1)}s` : 'Parry'}
               </span>
             </button>
+
+            {hud.mazeActive && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-btn-flashbang"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onTriggerFlashbang?.();
+                }}
+                title="Throw Flashbang (Blinds Wardens & Reveals Illusion Walls) [C]"
+                className="px-2.5 py-1 border text-[11px] font-terminal cursor-pointer whitespace-nowrap tabular-nums"
+                style={{
+                  backgroundColor:
+                    (hud.flashbangCharges ?? 0) > 0 && (hud.flashbangCooldown ?? 0) <= 0
+                      ? 'rgba(66, 46, 12, 0.94)'
+                      : 'rgba(13, 11, 15, 0.84)',
+                  borderColor:
+                    (hud.flashbangCharges ?? 0) > 0 && (hud.flashbangCooldown ?? 0) <= 0 ? '#fde047' : '#4a3d34',
+                  color: (hud.flashbangCharges ?? 0) > 0 ? '#fef08a' : '#8c7e6d',
+                }}
+              >
+                <span className="text-[#d6b26f]">[C]</span>{' '}
+                {(hud.flashbangCooldown ?? 0) > 0
+                  ? `Flash ${(hud.flashbangCooldown ?? 0).toFixed(1)}s`
+                  : `Flashbang ${hud.flashbangCharges ?? 0}/${hud.maxFlashbangCharges ?? 5}`}
+              </button>
+            )}
 
             <button
               type="button"

@@ -54,6 +54,12 @@ export enum TileType {
   SecretCave = 36,
   ForestBush = 37,
   FujiTree = 38,
+  MazeWall = 39,
+  MazeShiftWall = 40,
+  MazeIllusionWall = 41,
+  MazeBouncePad = 42,
+  MazeSwitch = 43,
+  MazeExitGate = 44,
 }
 
 export type WildlifeKind =
@@ -268,7 +274,8 @@ export type EnemyArchetype =
   | 'king-cobra'
   | 'sacred-bull'
   | 'yeti'
-  | 'bigfoot';
+  | 'bigfoot'
+  | 'labyrinth-warden';
 
 export type EnemyState =
   | 'idle'
@@ -312,6 +319,7 @@ export interface EnemyEntity {
   koTimer: number;
   xpValue: number;
   scoreValue: number;
+  blindTimer?: number;
 }
 
 export interface Projectile {
@@ -599,6 +607,14 @@ export interface HudSnapshot {
   fujiStations?: Array<{ id: number; name: string; storeys: number; unlocked: boolean }>;
   fujiWildlifeBonusClaimed?: boolean;
   summitViewpointActive?: boolean;
+  mazeActive?: boolean;
+  flashbangCharges?: number;
+  maxFlashbangCharges?: number;
+  flashbangCooldown?: number;
+  flashbangScreenFlash?: number;
+  flashbangRevealTimer?: number;
+  wardenDangerLevel?: number;
+  mazeCompleted?: boolean;
 }
 
 export type ValleyDeathKind = 'canyon-rock-fall' | 'sanctuary-wave-drown';

@@ -3,6 +3,7 @@ import { ENEMY_SPECS } from '../engine/combat';
 import {
   HIDDEN_QUESTS,
   HiddenQuestId,
+  MAZE_REALM_IDS,
   REALMS,
   REALM_ORDER,
   RealmId,
@@ -217,6 +218,63 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                             borderColor: isCurrent ? '#4a3e36' : zr.accentHex,
                             color: isCurrent ? '#a89a86' : '#fff8ef',
                             backgroundColor: isCurrent ? '#141118' : 'rgba(18, 42, 30, 0.94)',
+                          }}
+                        >
+                          {isCurrent ? 'HERE' : 'WARP'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Dedicated Labyrinth Challenge Section */}
+              <div className="sm:col-span-2 mb-1.5 border border-[#7c2d12] bg-[#1a0f10] p-2.5 sm:p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[#fbbf24]">
+                    Blind Maze Trial — No Map Visual
+                  </h3>
+                  <span className="font-terminal text-[10px] text-[#fca5a5]">
+                    No Minimap · Flashbangs [C] · Sliding Walls [F] · Lethal Wardens
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-2">
+                  {MAZE_REALM_IDS.map((mId) => {
+                    const mr = REALMS[mId];
+                    const isCurrent = mId === realmId;
+                    const isDone = completedRealms.includes(mId);
+                    return (
+                      <div
+                        key={`maze-${mId}`}
+                        className="px-2.5 py-2 border flex items-center justify-between gap-2 min-w-0"
+                        style={{
+                          backgroundColor: isCurrent ? 'rgba(48, 22, 24, 0.96)' : 'rgba(22, 13, 16, 0.90)',
+                          borderColor: isCurrent ? '#f5d27a' : isDone ? '#3b7a6b' : mr.accentHex,
+                        }}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold truncate flex items-center gap-2" style={{ color: mr.accentHex }}>
+                            <span>{mr.name}</span>
+                            {isDone && (
+                              <span className="text-[9px] font-terminal px-1.5 py-0.5 border border-[#3b7a6b] text-[#6ee7b7]">
+                                ESCAPED
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] font-terminal text-[#d6b5a5] truncate">
+                            {mr.regionTag} · Illusion Walls · Wind Pads · Floor Switches · Find Glowing Flashbang Orbs
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          data-armory-maze-realm={mId}
+                          disabled={isCurrent}
+                          onClick={() => onWarpRealm(mId)}
+                          className="min-h-[32px] px-3 py-1 border font-terminal text-[10px] font-semibold cursor-pointer disabled:cursor-not-allowed shrink-0"
+                          style={{
+                            borderColor: isCurrent ? '#4a3e36' : '#fbbf24',
+                            color: isCurrent ? '#a89a86' : '#fef3c7',
+                            backgroundColor: isCurrent ? '#141118' : 'rgba(69, 26, 3, 0.94)',
                           }}
                         >
                           {isCurrent ? 'HERE' : 'WARP'}

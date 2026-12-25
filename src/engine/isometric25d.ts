@@ -509,6 +509,44 @@ export function getTileElevationInfo(
         isWall: false,
       };
 
+    case TileType.MazeWall:
+    case TileType.MazeIllusionWall:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 2.35,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
+
+    case TileType.MazeShiftWall:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 2.25,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: true,
+      };
+
+    case TileType.MazeBouncePad:
+    case TileType.MazeSwitch:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 0.08,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: false,
+      };
+
+    case TileType.MazeExitGate:
+      return {
+        groundZ: baseElev,
+        topZ: baseElev + 2.9,
+        isStair: false,
+        isRaisedLedge: false,
+        isWall: false,
+      };
+
     case TileType.TallPine:
       return {
         groundZ: baseElev,

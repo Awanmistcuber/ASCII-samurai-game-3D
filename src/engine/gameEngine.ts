@@ -73,6 +73,12 @@ import {
   isBushFragile,
 } from './fujiWorld';
 import {
+  FLASHBANG_BLIND_SEC,
+  FLASHBANG_RADIUS,
+  FLASHBANG_REVEAL_SEC,
+  MAX_FLASHBANG_CHARGES,
+} from './mazeWorld';
+import {
   ArmoryState,
   areAllMainRealmsCompleted,
   CANYON_BIRD_FOLLOW_TARGET_SEC,
@@ -373,6 +379,16 @@ export class SamuraiGameEngine {
   private fujiZoneLast: 'forest' | 'timberline' | 'whiteout' | 'summit' = 'forest';
   private curiousFishAnnounced = false;
   private summitViewpointActive = false;
+  // Kuroi Shadow Labyrinth state (blind maze, flashbangs, wardens, interactive pads)
+  private flashbangCharges = 0;
+  private flashbangCooldown = 0;
+  private flashbangScreenFlash = 0;
+  private flashbangRevealTimer = 0;
+  private wardenDangerLevel = 0;
+  private mazeSwitchCooldown = 0;
+  private mazeBounceCooldown = 0;
+  private mazeLastSwitchKey = -1;
+  private mazeCompleted = false;
   private fujiAttunedStations: Set<number> = new Set();
   private fujiWildlifeBonusClaimed = false;
   private sacredTreesVisited: Set<string> = new Set();
@@ -1645,6 +1661,16 @@ export class SamuraiGameEngine {
 
   public toggleWorldMap(): void {
     if (this.phase !== 'playing') return;
+    if (this.isMazeRealm()) {
+      this.worldMapOpen = false;
+      this.reactionBanner = {
+        text: 'MAP SEALED INSIDE THE LABYRINTH — NAVIGATE BY SIGHT!',
+        color: '#f59e0b',
+        timer: 2.2,
+      };
+      this.emitHud();
+      return;
+    }
     this.armoryOpen = false;
     this.worldMapOpen = !this.worldMapOpen;
     this.clearAllInputs();
@@ -1943,6 +1969,186 @@ export class SamuraiGameEngine {
 
   private isFujiRealm(): boolean {
     return REALMS[this.world.realmId].visualTheme === 'fuji';
+  }
+
+  private isMazeRealm(): boolean {
+    return REALMS[this.world.realmId].visualTheme === 'labyrinth';
+  }
+
+  public triggerFlashbang(): boolean {
+    if (this.phase !== 'playing' || !this.isMazeRealm()) return false;
+    if (this.flashbangCooldown > 0) return false;
+    if (this.flashbangCharges <= 0) {
+      this.reactionBanner = {
+        text: 'NO FLASHBANGS — FIND GLOWING ORBS IN THE MAZE!',
+        color: '#f87171',
+        timer: 1.8,
+      };
+      this.emitHud();
+      return false;
+    }
+
+    this.flashbangCharges -= 1;
+    this.flashbangCooldown = 1.25;
+    this.flashbangScreenFlash = 1.0;
+    this.flashbangRevealTimer = FLASHBANG_REVEAL_SEC;
+    this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.55);
+    this.audio.playFlashbang();
+
+    let blindedCount = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const enemy = this.enemies[i];
+      if (enemy.hp <= 0 || enemy.state === 'dying' || enemy.koTimer > 0) continue;
+      const dist = Math.hypot(enemy.x - this.playerX, enemy.y - this.playerY);
+      if (dist <= FLASHBANG_RADIUS) {
+        enemy.blindTimer = Math.max(enemy.blindTimer ?? 0, FLASHBANG_BLIND_SEC);
+        enemy.hitFlash = 0.5;
+        enemy.state = 'stagger';
+        enemy.stateTimer = Math.max(enemy.stateTimer, 1.1);
+        enemy.attackCooldown = Math.max(enemy.attackCooldown, 1.6);
+        const dx = enemy.x - this.playerX;
+        const dy = enemy.y - this.playerY;
+        const len = Math.max(0.01, Math.hypot(dx, dy));
+        enemy.vx = (dx / len) * 6.5;
+        enemy.vy = (dy / len) * 6.5;
+        blindedCount++;
+      }
+    }
+
+    this.reactionBanner = {
+      text:
+        blindedCount > 0
+          ? `FLASHBANG! ${blindedCount} WARDEN${blindedCount > 1 ? 'S' : ''} BLINDED · ILLUSIONS REVEALED!`
+          : 'FLASHBANG! ILLUSION WALLS REVEALED (5.5s)',
+      color: '#fef08a',
+      timer: 2.4,
+    };
+    this.emitHud();
+    return true;
+  }
+
+  private updateMazeMechanics(dt: number): void {
+    const m = this.world.mazeLayout;
+    if (!m) return;
+
+    this.world.setMazeClock(this.playTime);
+
+    if (this.flashbangCooldown > 0) {
+      this.flashbangCooldown = Math.max(0, this.flashbangCooldown - dt);
+    }
+    if (this.flashbangScreenFlash > 0) {
+      this.flashbangScreenFlash = Math.max(0, this.flashbangScreenFlash - dt * 1.9);
+    }
+    if (this.flashbangRevealTimer > 0) {
+      this.flashbangRevealTimer = Math.max(0, this.flashbangRevealTimer - dt);
+    }
+    if (this.mazeSwitchCooldown > 0) {
+      this.mazeSwitchCooldown = Math.max(0, this.mazeSwitchCooldown - dt);
+    }
+    if (this.mazeBounceCooldown > 0) {
+      this.mazeBounceCooldown = Math.max(0, this.mazeBounceCooldown - dt);
+    }
+
+    // 1. Collect limited Flashbang orbs inside the maze
+    for (let i = 0; i < m.flashbangPickups.length; i++) {
+      const p = m.flashbangPickups[i];
+      if (p.collected) continue;
+      if (Math.hypot(p.x - this.playerX, p.y - this.playerY) <= 1.85) {
+        if (this.flashbangCharges >= MAX_FLASHBANG_CHARGES) {
+          this.reactionBanner = {
+            text: `FLASHBANGS FULL (${MAX_FLASHBANG_CHARGES}/${MAX_FLASHBANG_CHARGES}) — PRESS [C] TO BLIND WARDENS`,
+            color: '#fbbf24',
+            timer: 1.5,
+          };
+          continue;
+        }
+        p.collected = true;
+        this.flashbangCharges = Math.min(MAX_FLASHBANG_CHARGES, this.flashbangCharges + 1);
+        this.score += p.secret ? 500 : 200;
+        this.audio.playPickupOrb();
+        this.reactionBanner = {
+          text: p.secret
+            ? `SECRET FLASHBANG! (${this.flashbangCharges}/${MAX_FLASHBANG_CHARGES}) · [C] TO BLIND`
+            : `FLASHBANG ACQUIRED (${this.flashbangCharges}/${MAX_FLASHBANG_CHARGES}) · PRESS [C]`,
+          color: '#fde047',
+          timer: 2.3,
+        };
+        this.emitHud();
+      }
+    }
+
+    // 2. Pressure-plate floor switches toggle paired Sliding Gate Walls
+    let onSwitchKey = -1;
+    for (let i = 0; i < m.switches.length; i++) {
+      const sw = m.switches[i];
+      if (Math.hypot(sw.x + 0.5 - this.playerX, sw.y + 0.5 - this.playerY) <= 1.25) {
+        onSwitchKey = sw.id;
+        if (this.mazeLastSwitchKey !== sw.id && this.mazeSwitchCooldown <= 0) {
+          const nowOpen = this.world.toggleMazeGate(sw.gateId);
+          this.mazeSwitchCooldown = 0.7;
+          this.audio.playGateSlide();
+          this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.14);
+          this.reactionBanner = {
+            text: nowOpen ? 'FLOOR SWITCH: SLIDING GATE OPENED!' : 'FLOOR SWITCH: SLIDING GATE SEALED!',
+            color: '#38bdf8',
+            timer: 1.8,
+          };
+          this.emitHud();
+        }
+        break;
+      }
+    }
+    this.mazeLastSwitchKey = onSwitchKey;
+
+    // 3. Wind-spring Bounce Pads launch the player down corridors (great for escaping Wardens!)
+    if (this.mazeBounceCooldown <= 0) {
+      for (let i = 0; i < m.bouncePads.length; i++) {
+        const bp = m.bouncePads[i];
+        if (Math.hypot(bp.x + 0.5 - this.playerX, bp.y + 0.5 - this.playerY) <= 1.2) {
+          this.mazeBounceCooldown = 0.85;
+          this.dashDirX = bp.dirX;
+          this.dashDirY = bp.dirY;
+          this.dashTimer = Math.max(this.dashTimer, 0.34);
+          this.playerVz = Math.max(this.playerVz, 5.2);
+          this.audio.playBouncePad();
+          this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.18);
+          this.reactionBanner = {
+            text: 'WIND PAD BOOST!',
+            color: '#2dd4bf',
+            timer: 1.2,
+          };
+          break;
+        }
+      }
+    }
+
+    // 4. Warden proximity heartbeat / danger vignette pulse
+    let closestWardenDist = 999;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (e.hp <= 0 || e.state === 'dying' || e.koTimer > 0 || (e.blindTimer ?? 0) > 0) continue;
+      if (e.archetype !== 'labyrinth-warden') continue;
+      const d = Math.hypot(e.x - this.playerX, e.y - this.playerY);
+      if (d < closestWardenDist) closestWardenDist = d;
+    }
+    const targetDanger = closestWardenDist < 15 ? Math.max(0, Math.min(1, 1 - (closestWardenDist - 3.5) / 11.5)) : 0;
+    this.wardenDangerLevel += (targetDanger - this.wardenDangerLevel) * Math.min(1, dt * 6);
+
+    // 5. Reaching the luminous Exit Gate completes Kuroi Shadow Labyrinth!
+    if (!this.mazeCompleted && Math.hypot(m.exitX - this.playerX, m.exitY - this.playerY) <= 2.3) {
+      this.mazeCompleted = true;
+      this.score += 3500;
+      if (!this.campaign.completedRealms.includes(this.world.realmId)) {
+        this.campaign.completedRealms.push(this.world.realmId);
+      }
+      this.audio.playShrineChime();
+      this.reactionBanner = {
+        text: 'LABYRINTH ESCAPED! +3,500',
+        color: '#fde047',
+        timer: 3.5,
+      };
+      this.finalizeOutcome(true);
+    }
   }
 
   private isHeightfieldRealm(): boolean {
@@ -2292,6 +2498,15 @@ export class SamuraiGameEngine {
     this.waterRippleTimer = 0;
     this.crocLeapOverlayTimer = 0;
     this.wasPlayerInWater = false;
+    this.flashbangCharges = 0;
+    this.flashbangCooldown = 0;
+    this.flashbangScreenFlash = 0;
+    this.flashbangRevealTimer = 0;
+    this.wardenDangerLevel = 0;
+    this.mazeSwitchCooldown = 0;
+    this.mazeBounceCooldown = 0;
+    this.mazeLastSwitchKey = -1;
+    this.mazeCompleted = false;
     this.clearPools();
     this.enemySpawnTimer = 14.0;
     this.spawnInitialEncounters();
@@ -2524,6 +2739,15 @@ export class SamuraiGameEngine {
   }
 
   private spawnInitialEncounters(): void {
+    if (this.isMazeRealm() && this.world.mazeLayout) {
+      const spawns = this.world.mazeLayout.wardenSpawns;
+      for (let i = 0; i < spawns.length; i++) {
+        this.enemies.push(
+          createEnemy(this.nextEnemyId++, 'labyrinth-warden', spawns[i].x, spawns[i].y, 1.0)
+        );
+      }
+      return;
+    }
     const realmDef = REALMS[this.world.realmId];
     const roster = realmDef.enemyRoster;
     if (this.isValleyRealm() || this.isFujiRealm() || roster.length === 0) return;
@@ -2954,6 +3178,10 @@ export class SamuraiGameEngine {
     this.processPlayerInput(dt);
     this.justPressedKeys.clear();
     if (this.phase !== 'playing') return;
+    if (this.isMazeRealm()) {
+      this.updateMazeMechanics(dt);
+      if (this.phase !== 'playing') return;
+    }
     this.updateProjectiles(dt);
     this.updateEnemies(dt);
     this.updateCrocodiles(dt);
@@ -3477,6 +3705,9 @@ export class SamuraiGameEngine {
     }
     if (this.justPressedKeys.has('KeyN') && this.isSkillUnlocked('cyclone')) {
       this.triggerCycloneSlash();
+    }
+    if (this.justPressedKeys.has('KeyC') && this.isMazeRealm()) {
+      this.triggerFlashbang();
     }
     if (this.justPressedKeys.has('KeyF')) {
       this.tryInteract();
@@ -4545,11 +4776,15 @@ export class SamuraiGameEngine {
       }
     }
 
-    enemy.hp -= totalDamage;
+    const isWarden = enemy.archetype === 'labyrinth-warden';
+    const effectiveDamage = isWarden
+      ? Math.max(2, Math.round(totalDamage * ((enemy.blindTimer ?? 0) > 0 ? 0.65 : 0.40)))
+      : totalDamage;
+    enemy.hp -= effectiveDamage;
     enemy.hitFlash = 0.11;
     this.hitSparkTimer = 0.18;
     const isAlpineTitan = enemy.archetype === 'yeti' || enemy.archetype === 'bigfoot';
-    const poiseKbScale = isAlpineTitan ? 0.28 : 1.0;
+    const poiseKbScale = isAlpineTitan || isWarden ? 0.25 : 1.0;
     enemy.vx = dirX * knockback * poiseKbScale;
     enemy.vy = dirY * knockback * poiseKbScale;
     const isIceBlade = this.armory.equippedSword === 'ice';
@@ -4852,8 +5087,11 @@ export class SamuraiGameEngine {
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const enemy = this.enemies[i];
-      const isRelentlessTitan = enemy.archetype === 'yeti' || enemy.archetype === 'bigfoot';
-      const despawnDist = isRelentlessTitan ? 64 : 52;
+      const isRelentlessTitan =
+        enemy.archetype === 'yeti' ||
+        enemy.archetype === 'bigfoot' ||
+        enemy.archetype === 'labyrinth-warden';
+      const despawnDist = enemy.archetype === 'labyrinth-warden' ? 220 : isRelentlessTitan ? 64 : 52;
       if (
         Math.hypot(enemy.x - this.playerX, enemy.y - this.playerY) > despawnDist ||
         this.world.isInMonumentSanctuary(enemy.x, enemy.y, 1.5)
@@ -5221,6 +5459,28 @@ export class SamuraiGameEngine {
       this.emitHud();
     }
 
+    // Sliding Gate Wall prompt inside Kuroi Shadow Labyrinth
+    if (this.isMazeRealm() && this.world.mazeLayout) {
+      const m = this.world.mazeLayout;
+      let nearestGateId = -1;
+      let nearestDist = 3.3;
+      for (let i = 0; i < m.gates.length; i++) {
+        const g = m.gates[i];
+        const d = Math.hypot(g.cx - this.playerX, g.cy - this.playerY);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearestGateId = g.id;
+        }
+      }
+      if (nearestGateId >= 0) {
+        const isOpen = this.world.getMazeGateOpen(nearestGateId);
+        this.interactPrompt = isOpen
+          ? '[F] Seal Sliding Wall (Blocks Wardens)'
+          : '[F] Open Sliding Wall';
+        return;
+      }
+    }
+
     // Secret Cave Entrance in Red Canyon Abyss (recessed into cliff wall; revealed after following the Canyon Bird!)
     if (this.isCanyonRealm() && this.world.secretCave && this.secretCaveUnlocked) {
       const dCave = Math.hypot(
@@ -5355,6 +5615,33 @@ export class SamuraiGameEngine {
   }
 
   private tryInteract(): void {
+    // Interactive Sliding Gate Walls inside Kuroi Shadow Labyrinth ([F] opens or slams shut to block Wardens!)
+    if (this.isMazeRealm() && this.world.mazeLayout) {
+      const m = this.world.mazeLayout;
+      let nearestGateId = -1;
+      let nearestDist = 3.3;
+      for (let i = 0; i < m.gates.length; i++) {
+        const g = m.gates[i];
+        const d = Math.hypot(g.cx - this.playerX, g.cy - this.playerY);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearestGateId = g.id;
+        }
+      }
+      if (nearestGateId >= 0) {
+        const nowOpen = this.world.toggleMazeGate(nearestGateId);
+        this.audio.playGateSlide();
+        this.cameraTrauma = Math.min(1, this.cameraTrauma + 0.16);
+        this.reactionBanner = {
+          text: nowOpen ? 'SLIDING WALL OPENED!' : 'SLIDING WALL SEALED — BLOCKS WARDENS!',
+          color: '#fde047',
+          timer: 1.9,
+        };
+        this.emitHud();
+        return;
+      }
+    }
+
     // Enter Secret Cave once the Canyon Bird has guided you for 2m 15s!
     if (this.isCanyonRealm() && this.world.secretCave && this.secretCaveUnlocked) {
       const dCave = Math.hypot(
@@ -6105,6 +6392,8 @@ export class SamuraiGameEngine {
         isoYawRad: this.isoYawRad,
         isoRotating: this.isoYawRingFade,
         viewTransitionFlash: this.viewTransitionFlash,
+        flashbangScreenFlash: this.flashbangScreenFlash,
+        flashbangRevealTimer: this.flashbangRevealTimer,
       };
 
       // Pass 1: Luminance-mapped Sobel ASCII isometric environment sorted back-to-front
@@ -6208,6 +6497,8 @@ export class SamuraiGameEngine {
           valleyDeath: this.valleyDeath,
           summitViewpoint: this.summitViewpointActive,
           bushDisturbances: this.isFujiRealm() ? this.bushDisturbances : undefined,
+          flashbangScreenFlash: this.flashbangScreenFlash,
+          flashbangRevealTimer: this.flashbangRevealTimer,
         },
         this.visibleLightsScratch,
         this.phase === 'title' ? [] : this.enemies,
@@ -6304,7 +6595,7 @@ export class SamuraiGameEngine {
       ? (this.wildlife.find((w) => w.kind === 'giant-bird' && (w.state === 'guide' || w.id === 3)) ?? null)
       : null;
     const minimap =
-      this.phase === 'playing'
+      this.phase === 'playing' && !this.isMazeRealm()
         ? sampleMinimapSnapshot(
             this.playerX,
             this.playerY,
@@ -6513,6 +6804,14 @@ export class SamuraiGameEngine {
         : undefined,
       fujiWildlifeBonusClaimed: this.fujiWildlifeBonusClaimed,
       summitViewpointActive: this.isFujiRealm() && this.summitViewpointActive,
+      mazeActive: this.isMazeRealm(),
+      flashbangCharges: this.flashbangCharges,
+      maxFlashbangCharges: MAX_FLASHBANG_CHARGES,
+      flashbangCooldown: Number(this.flashbangCooldown.toFixed(1)),
+      flashbangScreenFlash: Number(this.flashbangScreenFlash.toFixed(2)),
+      flashbangRevealTimer: Number(this.flashbangRevealTimer.toFixed(1)),
+      wardenDangerLevel: Number(this.wardenDangerLevel.toFixed(2)),
+      mazeCompleted: this.mazeCompleted,
       soundscape: this.settings.soundscape,
       soundscapeLabel: (() => {
         if (this.settings.soundscape === 'off') return 'Nature Only';

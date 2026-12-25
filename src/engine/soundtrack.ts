@@ -176,6 +176,7 @@ export function resolveJapaneseSoundscape(
     case 'haunted-village':
     case 'shadow-citadel':
     case 'swarna-mandir':
+    case 'kuroi-labyrinth':
       return 'crimson-shrine';
     case 'himavat-peaks':
     case 'frost-peaks':

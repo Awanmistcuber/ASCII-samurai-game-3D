@@ -20,6 +20,7 @@ interface TouchControllerOverlayProps {
   onCyclone: () => void;
   onBladeWave: () => void;
   onPlunge: () => void;
+  onFlashbang?: () => void;
   onInteract: () => void;
   onSelectStance: (stance: ElementType) => void;
   onCycleSword: () => void;
@@ -46,6 +47,7 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
   onCyclone,
   onBladeWave,
   onPlunge,
+  onFlashbang,
   onInteract,
   onSelectStance,
   onCycleSword,
@@ -350,6 +352,36 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
             }`}
           >
             TAP · {hud.interactPrompt.replace(/^\[F\]\s*/i, '')}
+          </button>
+        )}
+
+        {/* Kuroi Labyrinth Mobile Flashbang Orb Button */}
+        {hud.mazeActive && onFlashbang && (
+          <button
+            type="button"
+            data-testid="touch-btn-flashbang"
+            aria-label={`Throw Flashbang (${hud.flashbangCharges ?? 0} of ${hud.maxFlashbangCharges ?? 5} charges)`}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              onFlashbang();
+            }}
+            className={`pointer-events-auto touch-none border font-terminal font-bold active:scale-95 transition-transform whitespace-nowrap tabular-nums ${
+              isCompactLandscape ? 'min-h-[28px] px-2.5 py-0.5 text-[9px]' : 'min-h-[36px] px-3 py-1 text-[11px]'
+            }`}
+            style={{
+              backgroundColor:
+                (hud.flashbangCharges ?? 0) > 0 && (hud.flashbangCooldown ?? 0) <= 0
+                  ? 'rgba(66, 46, 12, 0.94)'
+                  : 'rgba(13, 11, 15, 0.80)',
+              borderColor:
+                (hud.flashbangCharges ?? 0) > 0 && (hud.flashbangCooldown ?? 0) <= 0 ? '#fde047' : '#4a3d34',
+              color: (hud.flashbangCharges ?? 0) > 0 ? '#fef08a' : '#8c7e6d',
+            }}
+          >
+            {(hud.flashbangCooldown ?? 0) > 0
+              ? `FLASH ${(hud.flashbangCooldown ?? 0).toFixed(1)}s`
+              : `FLASH ${hud.flashbangCharges ?? 0}/${hud.maxFlashbangCharges ?? 5}`}
           </button>
         )}
 

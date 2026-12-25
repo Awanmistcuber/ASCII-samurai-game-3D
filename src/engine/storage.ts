@@ -58,7 +58,7 @@ export function createInitialDeviceProfile(): SamuraiDeviceProfile {
   return {
     version: SAVE_VERSION,
     savedAt: Date.now(),
-    unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon', 'fuji-forest'],
+    unlockedRealms: ['sakura-edo', 'himavat-peaks', 'red-canyon', 'fuji-forest', 'kuroi-labyrinth'],
     completedRealms: [],
     realmStats: {},
     unlockedSwords: ['iron'],
@@ -85,6 +85,7 @@ export function mergeDeviceProfile(
       'himavat-peaks',
       'red-canyon',
       'fuji-forest',
+      'kuroi-labyrinth',
       ...base.unlockedRealms,
       ...(incoming.unlockedRealms ?? []),
     ])

@@ -109,6 +109,8 @@ export interface IsometricViewParams {
   isoYawRad?: number;
   isoRotating?: number;
   viewTransitionFlash: number;
+  flashbangScreenFlash?: number;
+  flashbangRevealTimer?: number;
 }
 
 interface IsoTilePalette {
@@ -276,6 +278,41 @@ function getIsoTilePalette(
 
     case TileType.SecretCave:
       return { topRgb: [94, 214, 162], sideRgb: [126, 64, 42], emissive: true };
+
+    case TileType.MazeWall:
+      return { topRgb: [112, 98, 152], sideRgb: [48, 42, 74] };
+
+    case TileType.MazeShiftWall:
+      return { topRgb: [224, 158, 52], sideRgb: [92, 58, 28], emissive: false };
+
+    case TileType.MazeIllusionWall: {
+      const shimmer = Math.sin(tSec * 5.2 + wx * 1.4 + wy * 1.1) > 0.72;
+      return {
+        topRgb: shimmer ? [116, 178, 224] : [114, 98, 158],
+        sideRgb: shimmer ? [52, 92, 128] : [50, 42, 78],
+      };
+    }
+
+    case TileType.MazeBouncePad:
+      return {
+        topRgb: [42 + wave * 42, 214 + wave * 34, 198 + wave * 44],
+        sideRgb: [18, 96, 88],
+        emissive: true,
+      };
+
+    case TileType.MazeSwitch:
+      return {
+        topRgb: [248, 204, 62],
+        sideRgb: [132, 98, 24],
+        emissive: true,
+      };
+
+    case TileType.MazeExitGate:
+      return {
+        topRgb: [72 + wave * 54, 246, 174 + wave * 36],
+        sideRgb: [22, 134, 92],
+        emissive: true,
+      };
 
     case TileType.TallPine:
       return { topRgb: [224, 242, 252], sideRgb: [42, 92, 68] };
@@ -777,7 +814,16 @@ export class IsometricHybridRenderer {
           Math.abs(ty - activeInteriorMon.y) <= activeInteriorMon.interiorRadius + 1 &&
           isoDepthRad(tx, ty, isoYawRad) > activeMonDepth + 1;
         let elev = rawElev;
-        if (isCutawayWall) {
+        if (tile === TileType.MazeShiftWall && world.isMazeShiftWallOpenAt(tx, ty)) {
+          // Open sliding gate retracts flush into the floor so players & light pass cleanly through
+          const cw = this.cutawayElevScratch;
+          cw.groundZ = rawElev.groundZ;
+          cw.topZ = rawElev.groundZ + 0.04;
+          cw.isStair = false;
+          cw.isRaisedLedge = false;
+          cw.isWall = false;
+          elev = cw;
+        } else if (isCutawayWall) {
           const cw = this.cutawayElevScratch;
           cw.groundZ = rawElev.groundZ;
           cw.topZ = 1.12;
@@ -883,14 +929,17 @@ export class IsometricHybridRenderer {
         ptG = Math.min(1.4, ptG);
         ptB = Math.min(1.4, ptB);
 
-        // Distance attenuation (gentle atmospheric fade near edges, affected by weather fog & Mt. Fuji whiteout)
+        // Distance attenuation (tight atmospheric blind-maze shroud in Kuroi Shadow Labyrinth!)
+        const isLabyrinthTheme = theme === 'labyrinth';
         const distFromCam = Math.hypot(tx + 0.5 - view.camX, ty + 0.5 - view.camY);
         const visRange = isFujiWhiteout
           ? 7.2
-          : 17.5 * weatherMods.visibilityScale;
+          : isLabyrinthTheme
+            ? 10.6
+            : 17.5 * weatherMods.visibilityScale;
         const distAtten = Math.max(
-          isFujiWhiteout ? 0.14 : 0.24,
-          Math.min(1.06, 1.08 - (distFromCam / visRange) * (isFujiWhiteout ? 0.92 : 0.68))
+          isLabyrinthTheme ? 0.06 : isFujiWhiteout ? 0.14 : 0.24,
+          Math.min(1.06, 1.08 - (distFromCam / visRange) * (isLabyrinthTheme ? 1.04 : isFujiWhiteout ? 0.92 : 0.68))
         );
 
         const basePalette = getIsoTilePalette(tile, theme, view.elapsedSec, tx, ty);
@@ -907,6 +956,31 @@ export class IsometricHybridRenderer {
           sideR = 38;
           sideG = 34;
           sideB = 44;
+        } else if (tile === TileType.MazeShiftWall) {
+          const [gr, gg, gb] = world.getMazeGateColorAt(tx, ty);
+          if (world.isMazeShiftWallOpenAt(tx, ty)) {
+            topR = gr * 0.42;
+            topG = gg * 0.42;
+            topB = gb * 0.42;
+            sideR = gr * 0.28;
+            sideG = gg * 0.28;
+            sideB = gb * 0.28;
+          } else {
+            topR = gr;
+            topG = gg;
+            topB = gb;
+            sideR = gr * 0.55;
+            sideG = gg * 0.55;
+            sideB = gb * 0.55;
+          }
+        } else if (tile === TileType.MazeIllusionWall && (view.flashbangRevealTimer ?? 0) > 0) {
+          const pulse = Math.sin(view.elapsedSec * 9.0) * 0.5 + 0.5;
+          topR = 72 + pulse * 86;
+          topG = 228;
+          topB = 255;
+          sideR = 32;
+          sideG = 148 + pulse * 52;
+          sideB = 212;
         }
 
         const isMonTile =
@@ -1668,6 +1742,52 @@ export class IsometricHybridRenderer {
         view.lightningFlash,
         view.elapsedSec
       );
+    }
+    // Flashbang pickup orbs projected in 2.5D isometric view
+    if (world.mazeLayout) {
+      const m = world.mazeLayout;
+      const orbPulse = Math.sin(view.elapsedSec * 6.2) * 0.5 + 0.5;
+      for (let i = 0; i < m.flashbangPickups.length; i++) {
+        const p = m.flashbangPickups[i];
+        if (p.collected) continue;
+        if (Math.hypot(p.x - view.camX, p.y - view.camY) > 14) continue;
+        const projPt = projectIsometricRad(
+          p.x,
+          p.y,
+          0.75 + orbPulse * 0.25,
+          view.camX,
+          view.camY,
+          view.camZ,
+          tileW,
+          tileH,
+          hScale,
+          centerX,
+          centerY,
+          isoYawRad
+        );
+        const col = Math.round(projPt.x);
+        const row = Math.round(projPt.y);
+        if (col >= 1 && row >= 1 && col < terminal.cols - 1 && row < terminal.rows - 1) {
+          terminal.setCell(col, row, 64, 255, 252, 210, 180, 148, 36, 1);
+          terminal.setCell(col - 1, row, 42, 255, 224, 96, 0, 0, 0, 1);
+          terminal.setCell(col + 1, row, 42, 255, 224, 96, 0, 0, 0, 1);
+        }
+      }
+    }
+    // Brief bright golden-white flashbang screen bloom
+    if (view.flashbangScreenFlash && view.flashbangScreenFlash > 0.04) {
+      const a = Math.min(0.88, view.flashbangScreenFlash * 0.88);
+      const tCols = terminal.cols;
+      const tRows = terminal.rows;
+      for (let r = 0; r < tRows; r++) {
+        const rowOff = r * tCols;
+        for (let c = 0; c < tCols; c++) {
+          const idx = rowOff + c;
+          terminal.back.bgR[idx] = Math.min(255, terminal.back.bgR[idx] * (1 - a) + 255 * a);
+          terminal.back.bgG[idx] = Math.min(255, terminal.back.bgG[idx] * (1 - a) + 250 * a);
+          terminal.back.bgB[idx] = Math.min(255, terminal.back.bgB[idx] * (1 - a) + 220 * a);
+        }
+      }
     }
   }
 
