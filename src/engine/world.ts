@@ -731,7 +731,21 @@ export class ProceduralWorld {
 
   private placeCanyonSecretCave(): SecretCavePoint {
     // Place the hidden cliffside cave directly IN FRONT of a solid red sandstone cliff wall massif
-    // on a guaranteed flat, reachable plateau east of the Grand Crimson Bridge (with clear south approach!)
+    // on a guaranteed flat, reachable plateau with a clear south approach (never over a gorge!).
+    const isClearPlateau = (cx: number, cy: number): boolean => {
+      if (cx < 20 || cy < 20 || cx > WORLD_WIDTH - 21 || cy > WORLD_HEIGHT - 21) return false;
+      if (Math.hypot(cx - this.spawnX, cy - this.spawnY) < 16) return false;
+      for (let dy = -4; dy <= 6; dy++) {
+        for (let dx = -4; dx <= 4; dx++) {
+          if (this.isCanyonGorgeChannel(cx + dx, cy + dy) || this.isCanyonBridgeAt(cx + dx, cy + dy)) {
+            return false;
+          }
+        }
+      }
+      const v = this.sampleClosestCanyonValley(cx, cy);
+      return !v || v.normDist > 1.18;
+    };
+
     const candidates: Array<[number, number]> = [
       [166, 122],
       [164, 130],
@@ -739,25 +753,37 @@ export class ProceduralWorld {
       [160, 118],
       [114, 114],
       [112, 144],
+      [172, 124],
+      [174, 132],
+      [116, 120],
+      [110, 136],
+      [146, 108],
+      [146, 150],
     ];
     for (const [cx, cy] of candidates) {
-      let clear = true;
-      for (let dy = -4; dy <= 5 && clear; dy++) {
-        for (let dx = -4; dx <= 4; dx++) {
-          if (this.isCanyonGorgeChannel(cx + dx, cy + dy) || this.isCanyonBridgeAt(cx + dx, cy + dy)) {
-            clear = false;
-            break;
-          }
-        }
-      }
-      const v = this.sampleClosestCanyonValley(cx, cy);
-      if (clear && (!v || v.normDist > 1.18)) {
+      if (isClearPlateau(cx, cy)) {
         return {
           x: cx,
           y: cy,
           name: 'Secret Cliff Cave · Emerald Blossom Sanctuary',
           targetRealm: 'emerald-sanctuary',
         };
+      }
+    }
+    // Deterministic ring search around spawn so NO seed ever drops the Secret Cave into a gorge
+    for (let radius = 18; radius <= 78; radius += 4) {
+      for (let step = 0; step < 24; step++) {
+        const ang = (step / 24) * Math.PI * 2;
+        const cx = Math.round(this.spawnX + Math.cos(ang) * radius);
+        const cy = Math.round(this.spawnY + Math.sin(ang) * radius);
+        if (isClearPlateau(cx, cy)) {
+          return {
+            x: cx,
+            y: cy,
+            name: 'Secret Cliff Cave · Emerald Blossom Sanctuary',
+            targetRealm: 'emerald-sanctuary',
+          };
+        }
       }
     }
     return {
@@ -1317,6 +1343,14 @@ export class ProceduralWorld {
 
     // Never cut lethal abyss into the immediate spawn overlook pad
     if (Math.hypot(ix - this.spawnX, iy - this.spawnY) <= 8.5) return false;
+
+    // Never cut lethal abyss into the Secret Cave mouth, cliff massif, or approach courtyard
+    if (this.isCanyon && this.secretCave) {
+      if (ix === this.secretCave.x && iy === this.secretCave.y) return false;
+      if (this.isCanyonSecretCaveWallAt(ix, iy) || this.isCanyonSecretCaveCourtyardAt(ix, iy)) {
+        return false;
+      }
+    }
 
     // Never cut lethal abyss into any of the 13 clustered explorable climbable valleys!
     const closestV = this.sampleClosestCanyonValley(ix, iy);

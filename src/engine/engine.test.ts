@@ -4310,6 +4310,51 @@ test('HUD layout & 3D rotation sensitivity sanitize, clamp, persist, and preserv
   assert.equal(loaded.hudLayout.burst?.scale, 1.3);
 });
 
+test('Red Canyon Secret Cave never overlaps lethal gorge abyss and same-baseSeed retry preserves canyon & sanctuary layout', () => {
+  const testSeeds = [
+    115838,
+    ...Array.from({ length: 24 }, (_, i) => (100000 + i * 7919) >>> 0),
+  ];
+  for (const seed of testSeeds) {
+    const world = new ProceduralWorld(seed, 'red-canyon');
+    const cave = world.secretCave;
+    assert.ok(cave, `Seed ${seed} must place a Secret Cave`);
+    const caveX: number = cave.x;
+    const caveY: number = cave.y;
+    assert.equal(world.isCanyonAbyssAt(caveX + 0.5, caveY + 0.5), false);
+    for (let dy = -2; dy <= 5; dy++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        const tx = caveX + dx;
+        const ty = caveY + dy;
+        assert.equal(
+          world.isCanyonAbyssAt(tx + 0.5, ty + 0.5),
+          false,
+          `Seed ${seed} cave footprint (${tx},${ty}) must never be lethal abyss`
+        );
+        assert.equal(
+          world.isCanyonGorgeChannel(tx, ty),
+          false,
+          `Seed ${seed} cave footprint (${tx},${ty}) must never be gorge channel`
+        );
+      }
+    }
+  }
+
+  // Verify exact deterministic match when replaying with world.baseSeed (both Red Canyon & Emerald Sanctuary cave map)
+  const baseSeed = 115838;
+  const canyonA = new ProceduralWorld(baseSeed, 'red-canyon');
+  const canyonB = new ProceduralWorld(canyonA.baseSeed, 'red-canyon');
+  assert.deepEqual(canyonB.secretCave, canyonA.secretCave);
+  assert.deepEqual(canyonB.canyonBridges, canyonA.canyonBridges);
+  assert.deepEqual(canyonB.canyonValleys, canyonA.canyonValleys);
+
+  const sanctA = new ProceduralWorld(baseSeed, 'emerald-sanctuary');
+  const sanctB = new ProceduralWorld(sanctA.baseSeed, 'emerald-sanctuary');
+  assert.deepEqual(sanctB.canyonBridges, sanctA.canyonBridges);
+  assert.deepEqual(sanctB.canyonValleys, sanctA.canyonValleys);
+  assert.deepEqual(sanctB.waterfalls, sanctA.waterfalls);
+});
+
 
 
 

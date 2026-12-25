@@ -95,7 +95,8 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
     const rem = s % 60;
     return `${m}:${String(rem).padStart(2, '0')}`;
   };
-  const unlockedCampaignCount = unlockedRealms.filter((id) => REALM_ORDER.includes(id)).length;
+  const normalRealmIds = REALM_ORDER.filter((id) => !ZEN_REALM_IDS.includes(id));
+  const unlockedCampaignCount = unlockedRealms.filter((id) => normalRealmIds.includes(id)).length;
 
   return (
     <div
@@ -113,7 +114,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
         <div className="shrink-0 flex items-center justify-between gap-2.5 border-b border-[#2e2724] px-3 py-2 sm:px-5 sm:py-3.5 bg-[#110f14]">
           <div className="min-w-0">
             <h2 className="font-display text-sm sm:text-lg md:text-xl font-bold tracking-wide text-[#f6eee0] truncate">
-              Campaign Realms ({unlockedCampaignCount}/{REALM_ORDER.length}) &amp; Armory
+              Campaign Realms ({unlockedCampaignCount}/{normalRealmIds.length}) &amp; Armory
             </h2>
             <p className="text-[10px] sm:text-xs font-terminal text-[#a89a86] mt-0.5 truncate">
               Complete each realm&apos;s shrines &amp; battle trials to unlock the next map
@@ -140,7 +141,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
               color: tab === 'realms' ? '#f9e9c4' : '#a89a86',
             }}
           >
-            <span className="hidden sm:inline">{REALM_ORDER.length} </span>Realms ({unlockedCampaignCount}/{REALM_ORDER.length})
+            <span className="hidden sm:inline">{normalRealmIds.length} </span>Realms ({unlockedCampaignCount}/{normalRealmIds.length})
           </button>
           <button
             type="button"
@@ -226,7 +227,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                 </div>
               </div>
 
-              {REALM_ORDER.map((rId) => {
+              {normalRealmIds.map((rId) => {
                 const r = REALMS[rId];
                 const isCurrent = rId === realmId;
                 const isUnlocked = unlockedRealms.includes(rId);
@@ -251,7 +252,7 @@ export const ArmoryModal: React.FC<ArmoryModalProps> = ({
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                           <span className="font-terminal text-[10px] font-bold text-[#9e907d] shrink-0">
-                            {String(r.index).padStart(2, '0')}/{REALM_ORDER.length}
+                            {String(r.index).padStart(2, '0')}/{normalRealmIds.length}
                           </span>
                           <span
                             className="text-xs font-semibold truncate"

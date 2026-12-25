@@ -2574,8 +2574,8 @@ export class SamuraiGameEngine {
         if (this.outcome?.victory) {
           this.continuePlaying();
         } else {
-          // Play Again stays on the exact map the player was currently playing on!
-          this.startNewGame(undefined, this.world.realmId);
+          // Play Again stays on the exact map AND seed the player was currently playing on!
+          this.startNewGame(this.world.baseSeed, this.world.realmId);
         }
       }
       return;

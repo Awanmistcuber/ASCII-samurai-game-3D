@@ -800,7 +800,7 @@ export default function App() {
       {hud.phase === 'gameover' && hud.outcome && (
         <GameOverModal
           outcome={hud.outcome}
-          onPlayAgain={() => handleStartNew(undefined, hud.realmId)}
+          onPlayAgain={() => handleStartNew(engineRef.current?.world.baseSeed, hud.realmId)}
           onReturnToTitle={handleReturnToTitle}
           onContinuePlaying={handleContinuePlaying}
           onRespawnAtCheckpoint={handleRespawnAtCheckpoint}
