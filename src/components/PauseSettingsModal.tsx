@@ -35,6 +35,10 @@ interface PauseSettingsModalProps {
   onOpenBestiary: () => void;
   onOpenControls: () => void;
   onOpenLayoutEditor: () => void;
+  fullscreenSupported?: boolean;
+  fullscreenStandalone?: boolean;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   bestiarySummary?: {
     defeatedUnique: number;
     totalEnemies: number;
@@ -64,6 +68,10 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
   onOpenBestiary,
   onOpenControls,
   onOpenLayoutEditor,
+  fullscreenSupported = false,
+  fullscreenStandalone = false,
+  isFullscreen = false,
+  onToggleFullscreen,
   bestiarySummary,
 }) => {
   const [tab, setTab] = useState<'saves' | 'settings'>(isFromTitle ? 'settings' : 'saves');
@@ -124,13 +132,25 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="min-h-[36px] sm:min-h-[40px] px-3.5 sm:px-4 py-1.5 sm:py-2 bg-[#c84b44] hover:bg-[#dc5850] text-[#fff8ef] text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0"
-          >
-            {isFromTitle ? 'Back to Title' : 'Resume'}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {!isFromTitle && fullscreenSupported && !fullscreenStandalone && !isFullscreen && onToggleFullscreen && (
+              <button
+                type="button"
+                data-testid="pause-btn-fullscreen"
+                onClick={onToggleFullscreen}
+                className="min-h-[36px] sm:min-h-[40px] px-3 sm:px-3.5 py-1.5 sm:py-2 bg-[#1c1720] hover:bg-[#2a2230] border border-[#e5c896]/70 text-[#f5d27a] text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Fullscreen
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[36px] sm:min-h-[40px] px-3.5 sm:px-4 py-1.5 sm:py-2 bg-[#c84b44] hover:bg-[#dc5850] text-[#fff8ef] text-xs font-semibold rounded-sm cursor-pointer whitespace-nowrap shrink-0"
+            >
+              {isFromTitle ? 'Back to Title' : 'Resume'}
+            </button>
+          </div>
         </div>
 
         {/* Navigation Tabs + Bestiary & Lore Compendium Access */}
@@ -502,6 +522,39 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
                 ))}
               </div>
             </div>
+
+            {/* Fullscreen Display Mode (Mobile, Tablet & Desktop) */}
+            {fullscreenSupported && !fullscreenStandalone && onToggleFullscreen && (
+              <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 bg-[#18151b] border border-[#3a312c]">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-[#f3e7d3]">
+                      Fullscreen Display
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 border font-terminal text-[9.5px] ${
+                        isFullscreen
+                          ? 'border-[#5eead4]/60 bg-[#0d2422] text-[#5eead4]'
+                          : 'border-[#4a3e36] bg-[#141118] text-[#a89a86]'
+                      }`}
+                    >
+                      {isFullscreen ? 'ON' : 'OFF'}
+                    </span>
+                  </div>
+                  <p className="font-terminal text-[10px] text-[#9b8d79] mt-0.5">
+                    Hide Chrome address bar &amp; tabs on mobile/tablet for maximum playfield
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="settings-btn-fullscreen"
+                  onClick={onToggleFullscreen}
+                  className="min-h-[36px] px-3.5 py-1.5 border border-[#e5c896] bg-[#241e27] hover:bg-[#322936] text-xs font-semibold text-[#f5d27a] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                </button>
+              </div>
+            )}
 
             {/* 3D Rotation Sensitivity & Custom HUD / Controller Layout */}
             <div className="pt-3 border-t border-[#2d2623] space-y-4">

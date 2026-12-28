@@ -1659,6 +1659,12 @@ export class SamuraiGameEngine {
     }
   }
 
+  public pauseGame(): void {
+    if (this.phase === 'playing') {
+      this.setPhase('paused');
+    }
+  }
+
   public toggleWorldMap(): void {
     if (this.phase !== 'playing') return;
     if (this.isMazeRealm()) {

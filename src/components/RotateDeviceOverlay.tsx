@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { GamePhase } from '../engine/types';
+import { requestFullscreenSafe } from '../hooks/useFullscreen';
 
 interface RotateDeviceOverlayProps {
   phase: GamePhase;
@@ -10,10 +11,7 @@ export const RotateDeviceOverlay: React.FC<RotateDeviceOverlayProps> = ({ phase 
 
   const handleTryLandscapeLock = async () => {
     try {
-      const rootEl = document.documentElement;
-      if (rootEl.requestFullscreen && !document.fullscreenElement) {
-        await rootEl.requestFullscreen();
-      }
+      await requestFullscreenSafe(true);
       const orientation = screen.orientation as ScreenOrientation & {
         lock?: (mode: 'landscape') => Promise<void>;
       };

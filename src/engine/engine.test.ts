@@ -227,6 +227,11 @@ import {
   getHudElementStyle,
   sanitizeHudLayout,
 } from './hudLayout';
+import {
+  isFullscreenApiSupported,
+  isFullscreenElementActive,
+  shouldPauseOnFullscreenExit,
+} from '../hooks/useFullscreen';
 import { DEFAULT_SETTINGS, EnemyArchetype, SaveGameData, TileType } from './types';
 import {
   createCanyonWildlife,
@@ -4507,6 +4512,99 @@ test('Kuroi Shadow Labyrinth: lethal Warden stats, blind stun prevents attacks, 
   assert.equal(engine.triggerFlashbang(), false, 'Flashbang must fail when player has 0 charges');
   assert.match(engine.reactionBanner?.text ?? '', /NO FLASHBANGS/i);
 });
+
+test('Mobile/tablet fullscreen helpers detect WebKit prefixes and pause cleanly on back / unexpected fullscreen exit', () => {
+  // Policy: unexpected exit while actively playing MUST trigger pause dialog
+  assert.equal(
+    shouldPauseOnFullscreenExit({
+      wasFullscreen: true,
+      isFullscreen: false,
+      manualExit: false,
+      phase: 'playing',
+    }),
+    true
+  );
+  // Manual exit via button, non-playing phase, or staying in fullscreen MUST NOT pause
+  assert.equal(
+    shouldPauseOnFullscreenExit({
+      wasFullscreen: true,
+      isFullscreen: false,
+      manualExit: true,
+      phase: 'playing',
+    }),
+    false
+  );
+  assert.equal(
+    shouldPauseOnFullscreenExit({
+      wasFullscreen: true,
+      isFullscreen: false,
+      manualExit: false,
+      phase: 'title',
+    }),
+    false
+  );
+  assert.equal(
+    shouldPauseOnFullscreenExit({
+      wasFullscreen: true,
+      isFullscreen: false,
+      manualExit: false,
+      phase: 'paused',
+    }),
+    false
+  );
+  assert.equal(
+    shouldPauseOnFullscreenExit({
+      wasFullscreen: false,
+      isFullscreen: false,
+      manualExit: false,
+      phase: 'playing',
+    }),
+    false
+  );
+
+  // Standard and WebKit API detection
+  const stdDoc = {
+    fullscreenElement: {} as Element,
+    fullscreenEnabled: true,
+    documentElement: { requestFullscreen: () => Promise.resolve() },
+  } as unknown as Document;
+  assert.equal(isFullscreenElementActive(stdDoc), true);
+  assert.equal(isFullscreenApiSupported(stdDoc), true);
+
+  const webkitDoc = {
+    webkitFullscreenElement: {} as Element,
+    webkitFullscreenEnabled: true,
+    documentElement: { webkitRequestFullscreen: () => Promise.resolve() },
+  } as unknown as Document;
+  assert.equal(isFullscreenElementActive(webkitDoc), true);
+  assert.equal(isFullscreenApiSupported(webkitDoc), true);
+
+  const unsupportedDoc = {
+    documentElement: {},
+  } as unknown as Document;
+  assert.equal(isFullscreenElementActive(unsupportedDoc), false);
+  assert.equal(isFullscreenApiSupported(unsupportedDoc), false);
+
+  // pauseGame() pauses from 'playing' without ever unpausing from 'paused' or affecting 'title'
+  const engine = Object.create(SamuraiGameEngine.prototype) as any;
+  const phases: string[] = [];
+  engine.phase = 'playing';
+  engine.setPhase = (next: string) => {
+    engine.phase = next;
+    phases.push(next);
+  };
+  engine.pauseGame();
+  assert.equal(engine.phase, 'paused');
+  engine.pauseGame();
+  assert.equal(engine.phase, 'paused');
+  assert.deepEqual(phases, ['paused']);
+
+  engine.phase = 'title';
+  engine.pauseGame();
+  assert.equal(engine.phase, 'title');
+  assert.deepEqual(phases, ['paused']);
+});
+
 
 
 

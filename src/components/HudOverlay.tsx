@@ -36,6 +36,9 @@ interface HudOverlayProps {
   onCycleSoundscape?: () => void;
   onFastTravelFujiStation?: (stationId: number) => void;
   onToggleSummitViewpoint?: () => void;
+  showFullscreenToggle?: boolean;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 const STANCE_ORDER: ElementType[] = ['kaze', 'hi', 'rai'];
@@ -71,6 +74,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onCycleSoundscape,
   onFastTravelFujiStation,
   onToggleSummitViewpoint,
+  showFullscreenToggle = false,
+  isFullscreen = false,
+  onToggleFullscreen,
 }) => {
   const [fujiStationsOpen, setFujiStationsOpen] = React.useState(false);
   React.useEffect(() => {
@@ -666,6 +672,44 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                   <circle cx="17.8" cy="13" r="1" fill="currentColor" stroke="none" />
                 </svg>
               </button>
+
+              {showFullscreenToggle && onToggleFullscreen && (
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="hud-btn-fullscreen"
+                  aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                  title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleFullscreen();
+                  }}
+                  className={`${isCompactLandscape ? 'w-7 h-7' : 'w-10 h-10 lg:w-9 lg:h-9'} flex items-center justify-center border cursor-pointer`}
+                  style={{
+                    backgroundColor: isFullscreen
+                      ? 'rgba(32, 26, 22, 0.92)'
+                      : 'rgba(13, 11, 15, 0.86)',
+                    borderColor: isFullscreen ? '#e5c896' : '#3d332d',
+                    color: isFullscreen ? '#f5d27a' : '#e6dccb',
+                  }}
+                >
+                  {isFullscreen ? (
+                    <svg viewBox="0 0 24 24" className={isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M8 3v3a2 2 0 0 1-2 2H3" />
+                      <path d="M21 8h-3a2 2 0 0 1-2-2V3" />
+                      <path d="M3 16h3a2 2 0 0 1 2 2v3" />
+                      <path d="M16 21v-3a2 2 0 0 1 2-2h3" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" className={isCompactLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 8V5a2 2 0 0 1 2-2h3" />
+                      <path d="M16 3h3a2 2 0 0 1 2 2v3" />
+                      <path d="M21 16v3a2 2 0 0 1-2 2h-3" />
+                      <path d="M8 21H5a2 2 0 0 1-2-2v-3" />
+                    </svg>
+                  )}
+                </button>
+              )}
 
               <button
                 type="button"

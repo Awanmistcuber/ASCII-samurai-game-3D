@@ -31,6 +31,7 @@ import {
   SaveSlotSummary,
 } from './engine/types';
 import { TOTAL_WORLD_TILES } from './engine/world';
+import { useFullscreen } from './hooks/useFullscreen';
 import {
   resolveTouchControlsEnabled,
   useViewportDevice,
@@ -206,11 +207,132 @@ export default function App() {
   );
 
   const device = useViewportDevice();
+  const isMobileOrTablet = device.isPhone || device.isTablet || device.hasTouch;
   const touchControlsActive = resolveTouchControlsEnabled(settings.touchControls, device);
 
   const refreshSlots = useCallback(() => {
     setSaveSlots(listSaveSlots(SamuraiGameEngine.getBiomeForSeed));
   }, []);
+
+  // Latest-state refs for popstate and fullscreenchange handlers
+  const hudRef = useRef(hud);
+  hudRef.current = hud;
+  const controlsGuideModeRef = useRef(controlsGuideMode);
+  controlsGuideModeRef.current = controlsGuideMode;
+  const bestiaryOpenRef = useRef(bestiaryOpen);
+  bestiaryOpenRef.current = bestiaryOpen;
+  const bestiaryDirectFromPlayRef = useRef(bestiaryDirectFromPlay);
+  bestiaryDirectFromPlayRef.current = bestiaryDirectFromPlay;
+  const layoutEditorOpenRef = useRef(layoutEditorOpen);
+  layoutEditorOpenRef.current = layoutEditorOpen;
+  const titleSettingsOpenRef = useRef(titleSettingsOpen);
+  titleSettingsOpenRef.current = titleSettingsOpen;
+  const zenMapsOpenRef = useRef(zenMapsOpen);
+  zenMapsOpenRef.current = zenMapsOpen;
+  const pausedByBackOrFsRef = useRef(false);
+  const historyGuardPushedRef = useRef(false);
+
+  const handleUnexpectedFullscreenExit = useCallback(() => {
+    if (hudRef.current.phase === 'playing') {
+      pausedByBackOrFsRef.current = true;
+      refreshSlots();
+      engineRef.current?.pauseGame();
+    }
+  }, [refreshSlots]);
+
+  const fullscreen = useFullscreen({
+    onUnexpectedExit: handleUnexpectedFullscreenExit,
+  });
+
+  const maybeEnterMobileFullscreen = useCallback(() => {
+    if (
+      isMobileOrTablet &&
+      fullscreen.isSupported &&
+      !fullscreen.isStandalone &&
+      !fullscreen.isFullscreen
+    ) {
+      void fullscreen.enterFullscreen(device.isPhone);
+    }
+  }, [isMobileOrTablet, fullscreen, device.isPhone]);
+
+  const handleToggleFullscreen = useCallback(() => {
+    pausedByBackOrFsRef.current = false;
+    void fullscreen.toggleFullscreen(device.isPhone);
+  }, [fullscreen, device.isPhone]);
+
+  // Keep a single browser-history sentinel while actively playing so hitting Back pauses instead of leaving the page
+  useEffect(() => {
+    if (hud.phase === 'playing' && !historyGuardPushedRef.current) {
+      try {
+        window.history.pushState({ kazeNoKenGuard: 'playing' }, '');
+        historyGuardPushedRef.current = true;
+      } catch {
+        // Ignore restricted history API contexts
+      }
+    }
+  }, [hud.phase]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      historyGuardPushedRef.current = false;
+      const curHud = hudRef.current;
+
+      if (curHud.phase === 'title') {
+        if (titleSettingsOpenRef.current) {
+          setTitleSettingsOpen(false);
+        } else if (zenMapsOpenRef.current) {
+          setZenMapsOpen(false);
+        }
+        return;
+      }
+
+      if (curHud.phase === 'playing') {
+        const rePushGuard = () => {
+          try {
+            window.history.pushState({ kazeNoKenGuard: 'playing' }, '');
+            historyGuardPushedRef.current = true;
+          } catch {
+            // Ignore restricted history API contexts
+          }
+        };
+
+        if (controlsGuideModeRef.current !== null) {
+          setControlsGuideMode(null);
+          rePushGuard();
+          return;
+        }
+        if (layoutEditorOpenRef.current) {
+          setLayoutEditorOpen(false);
+          rePushGuard();
+          return;
+        }
+        if (bestiaryOpenRef.current && bestiaryDirectFromPlayRef.current) {
+          setBestiaryOpen(false);
+          setBestiaryDirectFromPlay(false);
+          rePushGuard();
+          return;
+        }
+        if (curHud.worldMapOpen) {
+          engineRef.current?.toggleWorldMap();
+          rePushGuard();
+          return;
+        }
+        if (curHud.armoryOpen) {
+          engineRef.current?.toggleArmory();
+          rePushGuard();
+          return;
+        }
+
+        // Hitting Back during gameplay opens the Paused dialog box
+        pausedByBackOrFsRef.current = true;
+        refreshSlots();
+        engineRef.current?.pauseGame();
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [refreshSlots]);
 
   // Mount the ASCII terminal engine once outside re-rendering React UI
   useEffect(() => {
@@ -254,29 +376,33 @@ export default function App() {
 
   const handleStartNew = useCallback(
     (seed?: number, realmId?: RealmId) => {
+      maybeEnterMobileFullscreen();
       setTitleSettingsOpen(false);
       setBestiaryOpen(false);
       setBestiaryDirectFromPlay(false);
       setArtsDrawerOpen(false);
+      pausedByBackOrFsRef.current = false;
       engineRef.current?.startNewGame(seed, realmId);
       refreshSlots();
       setControlsGuideMode('launch');
     },
-    [refreshSlots]
+    [refreshSlots, maybeEnterMobileFullscreen]
   );
 
   const handleStartZenRealm = useCallback(
     (realmId: RealmId) => {
+      maybeEnterMobileFullscreen();
       setTitleSettingsOpen(false);
       setZenMapsOpen(false);
       setBestiaryOpen(false);
       setBestiaryDirectFromPlay(false);
       setArtsDrawerOpen(false);
+      pausedByBackOrFsRef.current = false;
       engineRef.current?.startNewGame(undefined, realmId);
       refreshSlots();
       setControlsGuideMode('launch');
     },
-    [refreshSlots]
+    [refreshSlots, maybeEnterMobileFullscreen]
   );
 
   const handleRespawnAtCheckpoint = useCallback(() => {
@@ -289,12 +415,14 @@ export default function App() {
 
   const handleContinue = useCallback(() => {
     if (!latestSave) return;
+    maybeEnterMobileFullscreen();
     setTitleSettingsOpen(false);
     setBestiaryOpen(false);
     setBestiaryDirectFromPlay(false);
+    pausedByBackOrFsRef.current = false;
     engineRef.current?.loadGameFromSlot(latestSave.slot);
     setControlsGuideMode('launch');
-  }, [latestSave]);
+  }, [latestSave, maybeEnterMobileFullscreen]);
 
   // Wire engine keyboard callbacks (Title Enter/Space -> Controls Briefing, [,] -> Bestiary, Enter/Esc -> Dismiss)
   useEffect(() => {
@@ -331,12 +459,14 @@ export default function App() {
   );
 
   const handleLoadSlot = useCallback((slot: number) => {
+    maybeEnterMobileFullscreen();
     setTitleSettingsOpen(false);
     setBestiaryOpen(false);
     setBestiaryDirectFromPlay(false);
+    pausedByBackOrFsRef.current = false;
     engineRef.current?.loadGameFromSlot(slot);
     setControlsGuideMode('launch');
-  }, []);
+  }, [maybeEnterMobileFullscreen]);
 
   const handleDeleteSlot = useCallback(
     (slot: number) => {
@@ -355,16 +485,18 @@ export default function App() {
     (json: string) => {
       const parsed = parseSaveImport(json);
       if (!parsed || !engineRef.current) return false;
+      maybeEnterMobileFullscreen();
       setTitleSettingsOpen(false);
       setBestiaryOpen(false);
       setBestiaryDirectFromPlay(false);
+      pausedByBackOrFsRef.current = false;
       engineRef.current.loadGameData(parsed);
       engineRef.current.saveGameToSlot(0);
       refreshSlots();
       setControlsGuideMode('launch');
       return true;
     },
-    [refreshSlots]
+    [refreshSlots, maybeEnterMobileFullscreen]
   );
 
   const handleUpdateSettings = useCallback((partial: Partial<GameSettings>) => {
@@ -468,11 +600,16 @@ export default function App() {
   }, []);
 
   const handleTogglePause = useCallback(() => {
+    if (hudRef.current.phase === 'paused' && pausedByBackOrFsRef.current) {
+      pausedByBackOrFsRef.current = false;
+      maybeEnterMobileFullscreen();
+    }
     refreshSlots();
     engineRef.current?.togglePause();
-  }, [refreshSlots]);
+  }, [refreshSlots, maybeEnterMobileFullscreen]);
 
   const handleReturnToTitle = useCallback(() => {
+    pausedByBackOrFsRef.current = false;
     refreshSlots();
     engineRef.current?.returnToTitle();
   }, [refreshSlots]);
@@ -637,6 +774,13 @@ export default function App() {
           onCycleSoundscape={handleCycleSoundscape}
           onFastTravelFujiStation={(stationId) => engineRef.current?.fastTravelFujiStation(stationId)}
           onToggleSummitViewpoint={() => engineRef.current?.toggleSummitViewpoint()}
+          showFullscreenToggle={
+            fullscreen.isSupported &&
+            !fullscreen.isStandalone &&
+            (isMobileOrTablet || fullscreen.isFullscreen)
+          }
+          isFullscreen={fullscreen.isFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
         />
       )}
 
@@ -747,6 +891,10 @@ export default function App() {
             }}
             onOpenControls={() => setControlsGuideMode('reference')}
             onOpenLayoutEditor={handleOpenLayoutEditor}
+            fullscreenSupported={fullscreen.isSupported}
+            fullscreenStandalone={fullscreen.isStandalone}
+            isFullscreen={fullscreen.isFullscreen}
+            onToggleFullscreen={handleToggleFullscreen}
             bestiarySummary={(() => {
               const p = engineRef.current.getCompendiumProgress();
               return {
