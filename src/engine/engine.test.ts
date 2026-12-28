@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildRealmGuidePlan,
+  computeGuidewayPathPoints,
+  computeRelativeDirectionHint,
+} from './guideway';
+import {
   ARCHETYPE_DEATH_STYLES,
   BattleDecalSystem,
   PLAYER_BLOOD_RGB,
@@ -4603,6 +4608,66 @@ test('Mobile/tablet fullscreen helpers detect WebKit prefixes and pause cleanly 
   engine.pauseGame();
   assert.equal(engine.phase, 'title');
   assert.deepEqual(phases, ['paused']);
+});
+
+test('New-player Guideway builds realm steps, directional cues, golden path points, and respects blind maze', () => {
+  assert.equal(computeRelativeDirectionHint(0), 'Straight ahead');
+  assert.equal(computeRelativeDirectionHint(0.65), 'Slightly right');
+  assert.equal(computeRelativeDirectionHint(1.8), 'Turn right');
+  assert.equal(computeRelativeDirectionHint(-1.8), 'Turn left');
+  assert.equal(computeRelativeDirectionHint(Math.PI), 'Behind you — turn around');
+
+  const pathPts = computeGuidewayPathPoints(10, 10, 26, 10, 12, 2, 0, 1.5);
+  assert.ok(pathPts.length >= 4);
+  for (let i = 1; i < pathPts.length; i++) {
+    assert.ok(pathPts[i].dist > pathPts[i - 1].dist);
+    assert.ok(pathPts[i].x > pathPts[i - 1].x);
+    assert.equal(pathPts[i].y, 10);
+  }
+  // Never emit path points if already standing at target
+  assert.deepEqual(computeGuidewayPathPoints(10, 10, 10.6, 10), []);
+
+  const baseHud = {
+    realmId: 'sakura-edo' as const,
+    realmName: 'Sakura Edo',
+    portalsOpen: false,
+    shrinesAttuned: 0,
+    realmRequiredShrines: 5,
+    totalShrines: 5,
+    realmKills: 0,
+    realmRequiredKills: 4,
+    completedRealms: [] as any[],
+    nearestTarget: {
+      kind: 'relic' as const,
+      label: 'Ember',
+      dist: 20,
+      dir: 'NE',
+      relativeAngle: 0.1,
+      worldX: 25,
+      worldY: 25,
+    },
+    secretCaveUnlocked: false,
+    birdFollowSec: 0,
+    birdFollowTargetSec: 135,
+  };
+  const startPlan = buildRealmGuidePlan(baseHud);
+  assert.equal(startPlan.showWayline, true);
+  assert.equal(startPlan.directionHint, 'Straight ahead · 20m NE');
+  assert.equal(startPlan.steps[0].status, 'active');
+  assert.equal(startPlan.steps[1].status, 'pending');
+
+  const midPlan = buildRealmGuidePlan({ ...baseHud, portalsOpen: true, shrinesAttuned: 2 });
+  assert.equal(midPlan.steps[0].status, 'done');
+  assert.equal(midPlan.steps[1].status, 'active');
+  assert.equal(midPlan.steps[1].progressText, '2/5');
+
+  const mazePlan = buildRealmGuidePlan({ ...baseHud, realmId: 'kuroi-labyrinth', flashbangCharges: 2, maxFlashbangCharges: 5 });
+  assert.equal(mazePlan.showWayline, false);
+  assert.equal(mazePlan.directionHint, null);
+
+  const fujiPlan = buildRealmGuidePlan({ ...baseHud, realmId: 'fuji-forest', fujiStoreys: 42, shrinesAttuned: 2 });
+  assert.equal(fujiPlan.headline, 'Climb 100F Mount Fuji');
+  assert.equal(fujiPlan.steps[1].progressText, '42F/100F');
 });
 
 

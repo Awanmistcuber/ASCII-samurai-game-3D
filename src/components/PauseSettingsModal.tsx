@@ -452,6 +452,23 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
                   {settings.muted ? 'MUTED' : `${Math.round(settings.volume * 100)}%`}
                 </span>
               </button>
+
+              <button
+                type="button"
+                data-testid="settings-toggle-guideway"
+                onClick={() =>
+                  onUpdateSettings({ showGuideway: settings.showGuideway === false ? true : false })
+                }
+                className="px-3 py-2.5 bg-[#18151b] border border-[#312a27] flex items-center justify-between text-xs cursor-pointer sm:col-span-2"
+              >
+                <span>Golden Guideway Path (3D &amp; 2.5D)</span>
+                <span
+                  className="font-terminal font-bold"
+                  style={{ color: settings.showGuideway !== false ? '#facc15' : '#8c7f70' }}
+                >
+                  {settings.showGuideway !== false ? 'ON' : 'OFF'}
+                </span>
+              </button>
             </div>
 
             {/* Meditative Japanese Koto & Shakuhachi Ambient Soundscapes */}

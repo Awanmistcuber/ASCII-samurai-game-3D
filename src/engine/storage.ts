@@ -444,6 +444,10 @@ export function loadSettings(store: KeyValueStore | null = getDefaultStore()): G
           : DEFAULT_SETTINGS.soundscape,
       rotationSensitivity3D: clampRotationSensitivity(parsed.rotationSensitivity3D),
       hudLayout: sanitizeHudLayout(parsed.hudLayout),
+      showGuideway:
+        typeof parsed.showGuideway === 'boolean'
+          ? parsed.showGuideway
+          : DEFAULT_SETTINGS.showGuideway,
     };
   } catch {
     return { ...DEFAULT_SETTINGS, hudLayout: {} };

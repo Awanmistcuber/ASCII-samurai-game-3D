@@ -1,4 +1,5 @@
 import React from 'react';
+import { buildRealmGuidePlan } from '../engine/guideway';
 import { getHudElementStyle, HudLayoutConfig } from '../engine/hudLayout';
 import { REALMS, SWORDS } from '../engine/realms';
 import { ElementType, HudSnapshot, STANCES } from '../engine/types';
@@ -39,6 +40,11 @@ interface HudOverlayProps {
   showFullscreenToggle?: boolean;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
+  guidewayPanelOpen?: boolean;
+  showGuidewayPath?: boolean;
+  onToggleGuidewayPanel?: () => void;
+  onToggleGuidewayPath?: () => void;
+  onOpenFullGuide?: () => void;
 }
 
 const STANCE_ORDER: ElementType[] = ['kaze', 'hi', 'rai'];
@@ -77,6 +83,11 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   showFullscreenToggle = false,
   isFullscreen = false,
   onToggleFullscreen,
+  guidewayPanelOpen = false,
+  showGuidewayPath = true,
+  onToggleGuidewayPanel,
+  onToggleGuidewayPath,
+  onOpenFullGuide,
 }) => {
   const [fujiStationsOpen, setFujiStationsOpen] = React.useState(false);
   React.useEffect(() => {
@@ -98,6 +109,28 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   const showLungMeter = hud.submerged || hud.oxygen < hud.maxOxygen;
   const compactTop = isCompactLandscape || touchControlsActive;
   const hasMultipleSwords = hud.unlockedSwords.length > 1;
+  const guidePlan = React.useMemo(
+    () => buildRealmGuidePlan(hud),
+    [
+      hud.realmId,
+      hud.realmName,
+      hud.portalsOpen,
+      hud.shrinesAttuned,
+      hud.realmRequiredShrines,
+      hud.totalShrines,
+      hud.realmKills,
+      hud.realmRequiredKills,
+      hud.completedRealms,
+      hud.nearestTarget,
+      hud.secretCaveUnlocked,
+      hud.birdFollowSec,
+      hud.birdFollowTargetSec,
+      hud.fujiStoreys,
+      hud.flashbangCharges,
+      hud.maxFlashbangCharges,
+      hud.mazeCompleted,
+    ]
+  );
 
   if (hud.summitViewpointActive) {
     return (
@@ -391,7 +424,168 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                 </span>
               </button>
             )}
+
+            {onToggleGuidewayPanel && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="guideway-toggle-btn"
+                aria-expanded={guidewayPanelOpen}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleGuidewayPanel();
+                }}
+                title="Toggle Mission Guideway [H]"
+                className={`pointer-events-auto border font-terminal flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap ${
+                  isCompactLandscape
+                    ? 'min-h-[24px] px-1.5 py-0.5 text-[9px]'
+                    : compactTop
+                      ? 'min-h-[34px] px-2 py-1 text-[10px] sm:text-[11px]'
+                      : 'px-2.5 py-1 text-[11px]'
+                }`}
+                style={{
+                  backgroundColor: guidewayPanelOpen
+                    ? 'rgba(42, 30, 10, 0.92)'
+                    : 'rgba(13, 11, 15, 0.84)',
+                  borderColor: guidewayPanelOpen ? '#facc15' : '#5e4b2c',
+                  color: guidewayPanelOpen ? '#fef08a' : '#e5c896',
+                }}
+              >
+                <span className="text-[#facc15]">◆</span>
+                <span className="font-bold tracking-wider">GUIDE</span>
+                {!compactTop && <span className="text-[#9e907d]">[H]</span>}
+              </button>
+            )}
           </div>
+
+          {/* Live Collapsible Mission Guideway Card (New-Player Purpose & Step-by-Step Roadmap) */}
+          {guidewayPanelOpen && !layoutPreviewMode && (
+            <div
+              data-testid="mission-guideway-panel"
+              className={`pointer-events-auto border border-[#785a28] ${
+                isCompactLandscape
+                  ? 'px-2 py-1.5 max-w-[232px]'
+                  : 'px-3 py-2 max-w-[266px] sm:max-w-[292px]'
+              }`}
+              style={{ backgroundColor: 'rgba(14, 11, 16, 0.91)' }}
+            >
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="font-terminal text-[10px] font-bold tracking-wider uppercase text-[#facc15] truncate">
+                  ◆ {guidePlan.headline}
+                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  {guidePlan.showWayline && onToggleGuidewayPath && (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      data-testid="guideway-path-toggle"
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onToggleGuidewayPath();
+                      }}
+                      title="Toggle golden in-world stepping stones"
+                      className="px-1.5 py-0.5 border font-terminal text-[9px] font-bold cursor-pointer"
+                      style={{
+                        borderColor: showGuidewayPath ? '#b45309' : '#3a312c',
+                        color: showGuidewayPath ? '#fde047' : '#8c7f70',
+                        backgroundColor: showGuidewayPath ? 'rgba(66, 42, 8, 0.7)' : 'rgba(20, 17, 23, 0.8)',
+                      }}
+                    >
+                      {showGuidewayPath ? 'PATH ON' : 'PATH OFF'}
+                    </button>
+                  )}
+                  {onToggleGuidewayPanel && (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onToggleGuidewayPanel();
+                      }}
+                      title="Hide Guideway [H]"
+                      className="px-1.5 py-0.5 border border-[#3a312c] bg-[#18151b] font-terminal text-[9px] text-[#b8a995] hover:text-white cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {!isCompactLandscape && (
+                <p className="text-[10.5px] font-terminal text-[#d6cab7] leading-snug mb-1.5">
+                  {guidePlan.purpose}
+                </p>
+              )}
+
+              {guidePlan.directionHint && (
+                <div className="mb-1.5 px-2 py-0.5 border border-[#5f471e] bg-[#21190b]/90 font-terminal text-[10px] font-bold text-[#fef08a] truncate">
+                  ➤ {guidePlan.directionHint}
+                </div>
+              )}
+
+              <div className="space-y-1">
+                {guidePlan.steps.map((step, idx) => {
+                  const done = step.status === 'done';
+                  const active = step.status === 'active';
+                  return (
+                    <div
+                      key={step.id}
+                      className="flex items-start justify-between gap-2 text-[10px] font-terminal leading-tight"
+                    >
+                      <div className="flex items-start gap-1.5 min-w-0">
+                        <span
+                          className="shrink-0 font-bold"
+                          style={{
+                            color: done ? '#34d399' : active ? '#facc15' : '#6f645a',
+                          }}
+                        >
+                          {done ? '✓' : active ? '▸' : `${idx + 1}.`}
+                        </span>
+                        <span
+                          className="truncate"
+                          style={{
+                            color: done ? '#86efac' : active ? '#fef3c7' : '#9c8e7b',
+                            textDecoration: done ? 'line-through' : 'none',
+                          }}
+                        >
+                          {step.title}
+                        </span>
+                      </div>
+                      {step.progressText && (
+                        <span
+                          className="shrink-0 tabular-nums font-semibold"
+                          style={{ color: done ? '#6ee7b7' : active ? '#fde047' : '#7a6f62' }}
+                        >
+                          {step.progressText}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {!isCompactLandscape && (
+                <div className="mt-1.5 pt-1 border-t border-[#2f2720] flex items-center justify-between gap-2">
+                  <span className="font-terminal text-[9.5px] text-[#9e907d] truncate">
+                    {guidePlan.showWayline ? 'Follow gold chevrons in-world' : 'Blind Maze · Trust your eyes'}
+                  </span>
+                  {onOpenFullGuide && (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        onOpenFullGuide();
+                      }}
+                      className="font-terminal text-[9.5px] underline decoration-dotted text-[#fde68a] hover:text-white cursor-pointer shrink-0"
+                    >
+                      Legend &amp; Keys
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Active Monument Sightseeing Guide Plaque (compact on phone landscape so left joystick stays clear) */}
           {hud.activeMonument && (
@@ -455,18 +649,25 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
               compact={compactTop}
             />
 
-          {/* Single plain objective line pointing toward nearest goal */}
+          {/* Single plain objective line pointing toward nearest goal (click to toggle full Guideway) */}
           {hud.objectiveText && (
-            <div
+            <button
+              type="button"
+              tabIndex={-1}
               data-testid="objective-line"
-              className={`px-2 py-0.5 border border-[#4a3d2b] font-terminal font-medium text-[#f5e7cb] truncate hud-stroke ${
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleGuidewayPanel?.();
+              }}
+              title="Click to open/close Mission Guideway [H]"
+              className={`pointer-events-auto px-2 py-0.5 border border-[#4a3d2b] hover:border-[#facc15] font-terminal font-medium text-[#f5e7cb] truncate hud-stroke cursor-pointer transition-colors ${
                 isCompactLandscape ? 'max-w-[260px] text-[9px]' : 'max-w-[49vw] sm:max-w-[540px] text-[10px] sm:text-[11px]'
               }`}
               style={{ backgroundColor: 'rgba(13, 11, 15, 0.88)' }}
             >
               <span className="text-[#facc15] mr-1.5">◆</span>
               <span>{hud.objectiveText}</span>
-            </div>
+            </button>
           )}
 
           {hud.reactionBanner && (

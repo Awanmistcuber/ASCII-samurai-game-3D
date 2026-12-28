@@ -237,6 +237,7 @@ export interface GameSettings {
   volume: number;
   rotationSensitivity3D: number;
   hudLayout: import('./hudLayout').HudLayoutConfig;
+  showGuideway: boolean;
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -252,6 +253,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   volume: 0.55,
   rotationSensitivity3D: 1.0,
   hudLayout: {},
+  showGuideway: true,
 };
 
 export type EnemyArchetype =

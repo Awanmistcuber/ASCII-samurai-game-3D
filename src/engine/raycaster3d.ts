@@ -22,6 +22,8 @@ import {
   getFujiTreeSizeTier,
   getFujiTreeWeatherStyle,
 } from './fujiWorld';
+import { computeGuidewayPathPoints } from './guideway';
+import { TargetMarkerSnapshot } from './progression';
 import { PortalPoint, REALMS, RealmId, RealmVisualTheme, RelicAltarPoint, SWORDS, SwordId } from './realms';
 import {
   ElementalTrailProfile,
@@ -274,6 +276,8 @@ export interface FirstPersonViewState {
   bushDisturbances?: ReadonlyMap<number, BushDisturbance>;
   flashbangScreenFlash?: number;
   flashbangRevealTimer?: number;
+  /** Active mission target for in-world golden guideway trail (null in blind maze or when disabled) */
+  guidewayTarget?: TargetMarkerSnapshot | null;
 }
 
 /**
@@ -3618,6 +3622,25 @@ export class WolfensteinAsciiRenderer {
       this.drawWadingWaterRim(terminal, cols, rows, tSec);
     }
 
+    if (view.guidewayTarget && view.showKatana && !view.valleyDeath && !view.summitViewpoint) {
+      this.drawGuideway3D(
+        terminal,
+        world,
+        view,
+        view.guidewayTarget,
+        dirX,
+        dirY,
+        planeX,
+        planeY,
+        horizon,
+        cols,
+        rows,
+        isHeightfield3D,
+        alpineEyeZ,
+        alpineElevScale
+      );
+    }
+
     if (view.showKatana && !view.valleyDeath) {
       this.drawFirstPersonEffectsAndKatana(terminal, view, cols, rows, tSec);
     }
@@ -5870,6 +5893,131 @@ export class WolfensteinAsciiRenderer {
   /**
    * Upgraded First-Person Samurai Katana + 3-Hit Choreography + Elemental Blade Effects + 3D Ward Shield Viewmodel!
    */
+  /**
+   * Projects animated golden stepping-stone chevrons along the ground toward the active
+   * mission target, plus a crisp floating goal tag or edge turn cue when off-screen.
+   */
+  private drawGuideway3D(
+    terminal: AsciiTerminalBuffer,
+    world: ProceduralWorld,
+    view: FirstPersonViewState,
+    target: TargetMarkerSnapshot,
+    dirX: number,
+    dirY: number,
+    planeX: number,
+    planeY: number,
+    horizon: number,
+    cols: number,
+    rows: number,
+    isHeightfield3D: boolean,
+    alpineEyeZ: number,
+    alpineElevScale: number
+  ): void {
+    const invDet = 1.0 / (planeX * dirY - dirX * planeY);
+    const tSec = view.elapsedSec;
+    const isFuji = REALMS[world.realmId].visualTheme === 'fuji';
+    const isValley =
+      REALMS[world.realmId].visualTheme === 'canyon' ||
+      REALMS[world.realmId].visualTheme === 'sanctuary';
+
+    const getTerrainZ = (wx: number, wy: number) =>
+      isFuji || isValley ? world.getTerrainElevation(wx, wy) : world.getAlpineElevation(wx, wy);
+
+    // 1. Animated golden ground stepping stones leading from the player toward the goal
+    const points = computeGuidewayPathPoints(
+      view.camX,
+      view.camY,
+      target.worldX,
+      target.worldY,
+      13.5,
+      1.85,
+      tSec,
+      1.75
+    );
+    for (let i = 0; i < points.length; i++) {
+      const pt = points[i];
+      const relX = pt.x - view.camX;
+      const relY = pt.y - view.camY;
+      const transformX = invDet * (dirY * relX - dirX * relY);
+      const transformY = invDet * (-planeY * relX + planeX * relY);
+      if (transformY <= 0.45) continue;
+      const sx = Math.floor((cols / 2) * (1 + transformX / transformY));
+      if (sx < 2 || sx >= cols - 2) continue;
+
+      let sy: number;
+      if (isHeightfield3D) {
+        const gz = getTerrainZ(pt.x, pt.y) + 0.08;
+        sy = Math.floor(horizon + ((alpineEyeZ - gz) * alpineElevScale) / transformY);
+      } else {
+        sy = Math.floor(horizon + (rows * 0.45) / transformY);
+      }
+      if (sy < 2 || sy >= rows - 2) continue;
+
+      const blocked = transformY > this.zBuffer[sx] + 0.35;
+      const wave = 0.72 + 0.28 * Math.sin(tSec * 5.2 - i * 1.1);
+      const shade = blocked ? wave * 0.42 : wave;
+      const r = Math.round(252 * shade);
+      const g = Math.round(211 * shade);
+      const b = Math.round(77 * shade);
+      const ch = i % 2 === 0 ? '◆' : '·';
+      terminal.drawText(sx, sy, ch, r, g, b, blocked ? 0 : 1);
+      if (!blocked && transformY < 6.5 && sx > 1 && sx < cols - 2) {
+        terminal.drawText(sx - 1, sy, '‹', Math.round(210 * shade), Math.round(160 * shade), 42, 0);
+        terminal.drawText(sx + 1, sy, '›', Math.round(210 * shade), Math.round(160 * shade), 42, 0);
+      }
+    }
+
+    // 2. Floating goal marker & distance tag (always readable across terrain & distance)
+    const relX = target.worldX - view.camX;
+    const relY = target.worldY - view.camY;
+    const transformX = invDet * (dirY * relX - dirX * relY);
+    const transformY = invDet * (-planeY * relX + planeX * relY);
+    const kindWord =
+      target.kind === 'relic'
+        ? 'RELIC'
+        : target.kind === 'portal'
+          ? 'PORTAL'
+          : target.kind === 'cave'
+            ? 'CAVE'
+            : target.kind === 'bird'
+              ? 'CONDOR'
+              : 'SHRINE';
+    const tag = `◆ ${kindWord} ${target.dist}m`;
+    const pulse = 0.8 + 0.2 * Math.sin(tSec * 4.5);
+    const tr = Math.round(253 * pulse);
+    const tg = Math.round(224 * pulse);
+    const tb = Math.round(71 * pulse);
+
+    if (transformY > 0.6) {
+      const sx = Math.floor((cols / 2) * (1 + transformX / transformY));
+      if (sx >= 3 && sx < cols - 3) {
+        let baseRow: number;
+        if (isHeightfield3D) {
+          const gz = getTerrainZ(target.worldX, target.worldY) + 0.85;
+          baseRow = Math.floor(horizon + ((alpineEyeZ - gz) * alpineElevScale) / transformY);
+        } else {
+          baseRow = Math.floor(horizon - (rows * 0.14) / Math.max(2.2, transformY));
+        }
+        const labelRow = Math.max(3, Math.min(rows - 6, baseRow - 1));
+        const tx = Math.max(2, Math.min(cols - tag.length - 2, sx - Math.floor(tag.length / 2)));
+        terminal.drawText(tx, labelRow, tag, tr, tg, tb, 1);
+        const markerRow = Math.min(rows - 4, labelRow + 1);
+        terminal.drawText(sx, markerRow, '▼', 250, 204, 21, 1);
+        return;
+      }
+    }
+
+    // 3. Target is left, right, or behind camera — crisp edge turn cue
+    const midRow = Math.max(6, Math.min(rows - 6, horizon));
+    if (target.relativeAngle < 0) {
+      const leftCue = `‹ ${kindWord} ${target.dist}m`;
+      terminal.drawText(2, midRow, leftCue, tr, tg, tb, 1);
+    } else {
+      const rightCue = `${kindWord} ${target.dist}m ›`;
+      terminal.drawText(Math.max(2, cols - rightCue.length - 2), midRow, rightCue, tr, tg, tb, 1);
+    }
+  }
+
   private drawFirstPersonEffectsAndKatana(
     terminal: AsciiTerminalBuffer,
     view: FirstPersonViewState,

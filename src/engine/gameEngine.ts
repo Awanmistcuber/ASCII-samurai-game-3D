@@ -6348,6 +6348,24 @@ export class SamuraiGameEngine {
     const sakuraProximity = this.settings.weatherEffects
       ? this.getSakuraProximityAt(camX, camY)
       : 0;
+    const guidewayTarget =
+      this.settings.showGuideway !== false && this.phase === 'playing' && !this.isMazeRealm()
+        ? resolveActiveObjective({
+            realmId: this.world.realmId,
+            playerX: this.playerX,
+            playerY: this.playerY,
+            playerAngle: this.playerAngle,
+            shrines: this.world.shrines,
+            relicAltars: this.world.relicAltars,
+            portals: this.world.portals,
+            portalsOpen: this.isPortalsOpenNow(),
+            realmKills: this.campaign.realmStats[this.world.realmId]?.kills ?? 0,
+            secretCaveUnlocked: this.secretCaveUnlocked,
+            secretCave: this.world.secretCave,
+            wildlife: this.wildlife,
+            birdFollowSec: this.birdFollowSec,
+          }).nearestTarget
+        : null;
 
     if (this.viewMode === 'isometric' && this.phase !== 'title') {
       const isoView = {
@@ -6400,6 +6418,7 @@ export class SamuraiGameEngine {
         viewTransitionFlash: this.viewTransitionFlash,
         flashbangScreenFlash: this.flashbangScreenFlash,
         flashbangRevealTimer: this.flashbangRevealTimer,
+        guidewayTarget,
       };
 
       // Pass 1: Luminance-mapped Sobel ASCII isometric environment sorted back-to-front
@@ -6505,6 +6524,7 @@ export class SamuraiGameEngine {
           bushDisturbances: this.isFujiRealm() ? this.bushDisturbances : undefined,
           flashbangScreenFlash: this.flashbangScreenFlash,
           flashbangRevealTimer: this.flashbangRevealTimer,
+          guidewayTarget,
         },
         this.visibleLightsScratch,
         this.phase === 'title' ? [] : this.enemies,

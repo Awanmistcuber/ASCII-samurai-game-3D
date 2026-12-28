@@ -32,6 +32,8 @@ import {
   getFujiTreeSizeTier,
   getFujiTreeWeatherStyle,
 } from './fujiWorld';
+import { computeGuidewayPathPoints } from './guideway';
+import { TargetMarkerSnapshot } from './progression';
 import { REALMS, RealmVisualTheme, SWORDS, SwordId } from './realms';
 import {
   pickTrailCharCode,
@@ -111,6 +113,8 @@ export interface IsometricViewParams {
   viewTransitionFlash: number;
   flashbangScreenFlash?: number;
   flashbangRevealTimer?: number;
+  /** Active mission target for in-world golden guideway trail (null in blind maze or when disabled) */
+  guidewayTarget?: TargetMarkerSnapshot | null;
 }
 
 interface IsoTilePalette {
@@ -2168,6 +2172,11 @@ export class IsometricHybridRenderer {
       const gZ = getTileElevationInfo(TileType.RelicAltar, r.x, r.y, getTile, getBaseElev).groundZ;
       const pt = proj(r.x + 0.5, r.y + 0.5, gZ + 0.35);
       this.drawRelicBeacon(ctx, pt.x, pt.y, r.colorRgb, r.title, view.elapsedSec);
+    }
+
+    // Animated golden guideway stepping stones leading new players toward the active mission goal
+    if (view.guidewayTarget && view.showHero && !view.valleyDeath && !view.summitViewpoint) {
+      this.drawGoldenGuideway25D(ctx, view, view.guidewayTarget, proj, getTile, getBaseElev, tileWPx);
     }
 
     // Collect foreground entities into pooled reusable array for strict back-to-front painter's sort
@@ -5254,6 +5263,114 @@ export class IsometricHybridRenderer {
     ctx.strokeText(label, x, y - 30 + bob);
     ctx.fillStyle = col;
     ctx.fillText(label, x, y - 30 + bob);
+    ctx.restore();
+  }
+
+  private drawGoldenGuideway25D(
+    ctx: CanvasRenderingContext2D,
+    view: IsometricViewParams,
+    target: TargetMarkerSnapshot,
+    proj: (wx: number, wy: number, wz: number) => { x: number; y: number; depth: number },
+    getTile: (wx: number, wy: number) => TileType,
+    getBaseElev: ((wx: number, wy: number) => number) | undefined,
+    tileWPx: number
+  ): void {
+    const tSec = view.elapsedSec;
+    const s = tileWPx / 42;
+    const pts = computeGuidewayPathPoints(
+      view.playerX,
+      view.playerY,
+      target.worldX,
+      target.worldY,
+      11.5,
+      1.35,
+      tSec,
+      1.1
+    );
+
+    ctx.save();
+    // 1. Ground stepping-stone chevrons pointing smoothly toward the mission target
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const gZ = getTileElevationInfo(getTile(p.x, p.y), p.x, p.y, getTile, getBaseElev).groundZ;
+      const cur = proj(p.x, p.y, gZ + 0.08);
+      const ahead = proj(
+        p.x + (target.worldX - view.playerX) * 0.04,
+        p.y + (target.worldY - view.playerY) * 0.04,
+        gZ + 0.08
+      );
+      const ang = Math.atan2(ahead.y - cur.y, ahead.x - cur.x);
+      const fade = (1 - p.t * 0.42) * (0.68 + 0.32 * Math.sin(tSec * 5.2 - i * 0.95));
+
+      ctx.save();
+      ctx.translate(cur.x, cur.y);
+      ctx.rotate(ang);
+      ctx.globalAlpha = fade;
+
+      // Soft warm outer chevron glow
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+      ctx.lineWidth = 4.2 * s;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-4.8 * s, -4.4 * s);
+      ctx.lineTo(3.2 * s, 0);
+      ctx.lineTo(-4.8 * s, 4.4 * s);
+      ctx.stroke();
+
+      // Crisp bright ivory-gold inner chevron
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.9 * s;
+      ctx.beginPath();
+      ctx.moveTo(-4.8 * s, -4.4 * s);
+      ctx.lineTo(3.2 * s, 0);
+      ctx.lineTo(-4.8 * s, 4.4 * s);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Pulsing golden ring & floating distance tag at target when inside visible range
+    const dist = Math.hypot(target.worldX - view.playerX, target.worldY - view.playerY);
+    if (dist <= 18) {
+      const tz = getTileElevationInfo(
+        getTile(target.worldX, target.worldY),
+        target.worldX,
+        target.worldY,
+        getTile,
+        getBaseElev
+      ).groundZ;
+      const tpt = proj(target.worldX, target.worldY, tz + 0.08);
+      const pulseR = (18 + Math.sin(tSec * 4.5) * 4) * s;
+      ctx.globalAlpha = 0.72;
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 2.1 * s;
+      ctx.beginPath();
+      ctx.ellipse(tpt.x, tpt.y, pulseR, pulseR * 0.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const kindWord =
+        target.kind === 'relic'
+          ? 'RELIC'
+          : target.kind === 'portal'
+            ? 'PORTAL'
+            : target.kind === 'cave'
+              ? 'CAVE'
+              : target.kind === 'bird'
+                ? 'CONDOR'
+                : 'SHRINE';
+      const label = `◆ ${kindWord} ${target.dist}m`;
+      const bob = Math.sin(tSec * 4) * 3 * s;
+      ctx.globalAlpha = 0.96;
+      ctx.font = `bold ${Math.max(10, Math.round(10.5 * s))}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = 'rgba(8, 7, 10, 0.92)';
+      ctx.strokeText(label, tpt.x, tpt.y - 46 * s + bob);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText(label, tpt.x, tpt.y - 46 * s + bob);
+    }
+
     ctx.restore();
   }
 

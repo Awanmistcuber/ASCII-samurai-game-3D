@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArmoryModal } from './components/ArmoryModal';
 import { BestiaryLoreModal } from './components/BestiaryLoreModal';
 import { ControlsGuideModal } from './components/ControlsGuideModal';
+import { buildRealmGuidePlan } from './engine/guideway';
 import { GameOverModal } from './components/GameOverModal';
 import { HudLayoutEditor } from './components/HudLayoutEditor';
 import { HudOverlay } from './components/HudOverlay';
@@ -148,6 +149,9 @@ export default function App() {
   const [bestiaryDirectFromPlay, setBestiaryDirectFromPlay] = useState(false);
   const [controlsGuideMode, setControlsGuideMode] = useState<'launch' | 'reference' | null>(null);
   const [artsDrawerOpen, setArtsDrawerOpen] = useState(false);
+  const [guidewayPanelOpen, setGuidewayPanelOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerHeight > 500 : true
+  );
   const [perfOpen, setPerfOpen] = useState(false);
   const [layoutEditorOpen, setLayoutEditorOpen] = useState(false);
   const [draftHudLayout, setDraftHudLayout] = useState<HudLayoutConfig>({});
@@ -191,6 +195,16 @@ export default function App() {
       ) {
         e.preventDefault();
         setArtsDrawerOpen((prev) => !prev);
+      } else if (
+        e.code === 'KeyH' &&
+        hud.phase === 'playing' &&
+        !hud.worldMapOpen &&
+        !hud.armoryOpen &&
+        controlsGuideMode === null &&
+        !bestiaryOpen
+      ) {
+        e.preventDefault();
+        setGuidewayPanelOpen((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -781,6 +795,13 @@ export default function App() {
           }
           isFullscreen={fullscreen.isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
+          guidewayPanelOpen={guidewayPanelOpen}
+          showGuidewayPath={settings.showGuideway !== false}
+          onToggleGuidewayPanel={() => setGuidewayPanelOpen((prev) => !prev)}
+          onToggleGuidewayPath={() =>
+            handleUpdateSettings({ showGuideway: settings.showGuideway === false ? true : false })
+          }
+          onOpenFullGuide={() => setControlsGuideMode('reference')}
         />
       )}
 
@@ -945,11 +966,13 @@ export default function App() {
       {controlsGuideMode !== null && !device.needsLandscapeRotation && (
         <ControlsGuideModal
           defaultPlatform={touchControlsActive ? 'mobile' : 'pc'}
+          defaultTab={controlsGuideMode === 'reference' ? 'mission' : undefined}
           mode={controlsGuideMode}
           isCompactLandscape={device.isCompactLandscape}
           unlockedSkills={hud.unlockedSkills}
           shieldUnlocked={hud.shieldUnlocked}
           swordsCount={hud.unlockedSwords.length}
+          realmPlan={buildRealmGuidePlan(hud)}
           onContinue={() => setControlsGuideMode(null)}
         />
       )}
