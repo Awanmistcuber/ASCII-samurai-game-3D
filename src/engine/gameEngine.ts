@@ -6555,6 +6555,22 @@ export class SamuraiGameEngine {
         this.dirtyScratch
       );
 
+      if (
+        guidewayTarget &&
+        this.phase !== 'title' &&
+        !this.valleyDeath &&
+        !this.summitViewpointActive
+      ) {
+        this.raycaster.renderGuidewayOverlay3D(
+          this.ctx,
+          this.canvasW,
+          this.canvasH,
+          this.world,
+          this.elapsedSec,
+          guidewayTarget
+        );
+      }
+
       if (this.viewTransitionFlash > 0.01) {
         this.ctx.save();
         this.ctx.fillStyle = `rgba(229, 200, 150, ${(this.viewTransitionFlash * 0.14).toFixed(3)})`;

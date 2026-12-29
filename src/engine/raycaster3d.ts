@@ -297,6 +297,19 @@ export class WolfensteinAsciiRenderer {
   private alpineCellZBuffer = new Float32Array(0);
   private useAlpineCellZ = false;
   private readonly objectsScratch: Renderable3DObject[] = [];
+  private lastGuidewayState: {
+    camX: number;
+    camY: number;
+    dirX: number;
+    dirY: number;
+    planeX: number;
+    planeY: number;
+    horizonNorm: number;
+    isHeightfield3D: boolean;
+    alpineEyeZ: number;
+    alpineElevScaleNorm: number;
+    cols: number;
+  } | null = null;
   private readonly activeRipplesScratch: Array<{ x: number; y: number; r1: number; r2: number; alpha: number }> =
     Array.from({ length: 8 }, () => ({ x: 0, y: 0, r1: 0, r2: 0, alpha: 0 }));
 
@@ -3622,24 +3635,20 @@ export class WolfensteinAsciiRenderer {
       this.drawWadingWaterRim(terminal, cols, rows, tSec);
     }
 
-    if (view.guidewayTarget && view.showKatana && !view.valleyDeath && !view.summitViewpoint) {
-      this.drawGuideway3D(
-        terminal,
-        world,
-        view,
-        view.guidewayTarget,
-        dirX,
-        dirY,
-        planeX,
-        planeY,
-        horizon,
-        cols,
-        rows,
-        isHeightfield3D,
-        alpineEyeZ,
-        alpineElevScale
-      );
-    }
+    // Cache exact camera projection state so renderGuidewayOverlay3D draws crisp Canvas2D chevrons
+    this.lastGuidewayState = {
+      camX: view.camX,
+      camY: view.camY,
+      dirX,
+      dirY,
+      planeX,
+      planeY,
+      horizonNorm: horizon / Math.max(1, rows),
+      isHeightfield3D,
+      alpineEyeZ,
+      alpineElevScaleNorm: alpineElevScale / Math.max(1, rows),
+      cols,
+    };
 
     if (view.showKatana && !view.valleyDeath) {
       this.drawFirstPersonEffectsAndKatana(terminal, view, cols, rows, tSec);
@@ -5970,84 +5979,65 @@ export class WolfensteinAsciiRenderer {
    * Upgraded First-Person Samurai Katana + 3-Hit Choreography + Elemental Blade Effects + 3D Ward Shield Viewmodel!
    */
   /**
-   * Projects animated golden stepping-stone chevrons along the ground toward the active
-   * mission target, plus a crisp floating goal tag or edge turn cue when off-screen.
+   * Renders a crisp, glowing Canvas2D hovering golden chevron guideway directly over
+   * the flushed 3D ASCII canvas — mirroring the exact visual language of 2.5D mode.
    */
-  private drawGuideway3D(
-    terminal: AsciiTerminalBuffer,
+  public renderGuidewayOverlay3D(
+    ctx: CanvasRenderingContext2D,
+    canvasW: number,
+    canvasH: number,
     world: ProceduralWorld,
-    view: FirstPersonViewState,
-    target: TargetMarkerSnapshot,
-    dirX: number,
-    dirY: number,
-    planeX: number,
-    planeY: number,
-    horizon: number,
-    cols: number,
-    rows: number,
-    isHeightfield3D: boolean,
-    alpineEyeZ: number,
-    alpineElevScale: number
+    tSec: number,
+    target: TargetMarkerSnapshot
   ): void {
-    const invDet = 1.0 / (planeX * dirY - dirX * planeY);
-    const tSec = view.elapsedSec;
+    const cam = this.lastGuidewayState;
+    if (!cam || canvasW <= 0 || canvasH <= 0) return;
+
+    const invDet = 1.0 / (cam.planeX * cam.dirY - cam.dirX * cam.planeY);
+    const horizonY = cam.horizonNorm * canvasH;
     const isFuji = REALMS[world.realmId].visualTheme === 'fuji';
     const isValley =
       REALMS[world.realmId].visualTheme === 'canyon' ||
       REALMS[world.realmId].visualTheme === 'sanctuary';
-
     const getTerrainZ = (wx: number, wy: number) =>
       isFuji || isValley ? world.getTerrainElevation(wx, wy) : world.getAlpineElevation(wx, wy);
 
-    // 1. Animated golden ground stepping stones leading from the player toward the goal
-    const points = computeGuidewayPathPoints(
-      view.camX,
-      view.camY,
-      target.worldX,
-      target.worldY,
-      13.5,
-      1.85,
-      tSec,
-      1.75
-    );
-    for (let i = 0; i < points.length; i++) {
-      const pt = points[i];
-      const relX = pt.x - view.camX;
-      const relY = pt.y - view.camY;
-      const transformX = invDet * (dirY * relX - dirX * relY);
-      const transformY = invDet * (-planeY * relX + planeX * relY);
-      if (transformY <= 0.45) continue;
-      const sx = Math.floor((cols / 2) * (1 + transformX / transformY));
-      if (sx < 2 || sx >= cols - 2) continue;
-
-      let sy: number;
-      if (isHeightfield3D) {
-        const gz = getTerrainZ(pt.x, pt.y) + 0.08;
-        sy = Math.floor(horizon + ((alpineEyeZ - gz) * alpineElevScale) / transformY);
+    const projectWorld = (
+      wx: number,
+      wy: number,
+      flatHoverFrac: number,
+      heightOffset: number
+    ): { x: number; y: number; depth: number } | null => {
+      const rx = wx - cam.camX;
+      const ry = wy - cam.camY;
+      const tx = invDet * (cam.dirY * rx - cam.dirX * ry);
+      const ty = invDet * (-cam.planeY * rx + cam.planeX * ry);
+      if (ty <= 0.42) return null;
+      const px = (canvasW * 0.5) * (1 + tx / ty);
+      let py: number;
+      if (cam.isHeightfield3D) {
+        const gz = getTerrainZ(wx, wy) + heightOffset;
+        py = horizonY + ((cam.alpineEyeZ - gz) * (cam.alpineElevScaleNorm * canvasH)) / ty;
       } else {
-        sy = Math.floor(horizon + (rows * 0.45) / transformY);
+        py = horizonY + (canvasH * flatHoverFrac) / ty;
       }
-      if (sy < 2 || sy >= rows - 2) continue;
+      return { x: px, y: py, depth: ty };
+    };
 
-      const blocked = transformY > this.zBuffer[sx] + 0.35;
-      const wave = 0.72 + 0.28 * Math.sin(tSec * 5.2 - i * 1.1);
-      const shade = blocked ? wave * 0.42 : wave;
-      const r = Math.round(252 * shade);
-      const g = Math.round(211 * shade);
-      const b = Math.round(77 * shade);
-      const ch = i % 2 === 0 ? '◆' : '·';
-      terminal.drawText(sx, sy, ch, r, g, b, blocked ? 0 : 1);
-      if (!blocked && transformY < 6.5 && sx > 1 && sx < cols - 2) {
-        terminal.drawText(sx - 1, sy, '‹', Math.round(210 * shade), Math.round(160 * shade), 42, 0);
-        terminal.drawText(sx + 1, sy, '›', Math.round(210 * shade), Math.round(160 * shade), 42, 0);
-      }
-    }
+    const isOccludedAt = (px: number, depth: number): boolean => {
+      const col = Math.max(0, Math.min(cam.cols - 1, Math.floor((px / canvasW) * cam.cols)));
+      return depth > this.zBuffer[col] + 0.35;
+    };
 
-    // 2. Floating goal marker & distance tag (always readable across terrain & distance)
-    const relX = target.worldX - view.camX;
-    const relY = target.worldY - view.camY;
-    const transformX = invDet * (dirY * relX - dirX * relY);
-    const transformY = invDet * (-planeY * relX + planeX * relY);
+    const totalDx = target.worldX - cam.camX;
+    const totalDy = target.worldY - cam.camY;
+    const totalDist = Math.hypot(totalDx, totalDy);
+    if (totalDist < 0.01) return;
+    const ux = totalDx / totalDist;
+    const uy = totalDy / totalDist;
+    const rightX = -uy;
+    const rightY = ux;
+
     const kindWord =
       target.kind === 'relic'
         ? 'RELIC'
@@ -6058,40 +6048,197 @@ export class WolfensteinAsciiRenderer {
             : target.kind === 'bird'
               ? 'CONDOR'
               : 'SHRINE';
-    const tag = `◆ ${kindWord} ${target.dist}m`;
-    const pulse = 0.8 + 0.2 * Math.sin(tSec * 4.5);
-    const tr = Math.round(253 * pulse);
-    const tg = Math.round(224 * pulse);
-    const tb = Math.round(71 * pulse);
 
-    if (transformY > 0.6) {
-      const sx = Math.floor((cols / 2) * (1 + transformX / transformY));
-      if (sx >= 3 && sx < cols - 3) {
-        let baseRow: number;
-        if (isHeightfield3D) {
-          const gz = getTerrainZ(target.worldX, target.worldY) + 0.85;
-          baseRow = Math.floor(horizon + ((alpineEyeZ - gz) * alpineElevScale) / transformY);
-        } else {
-          baseRow = Math.floor(horizon - (rows * 0.14) / Math.max(2.2, transformY));
-        }
-        const labelRow = Math.max(3, Math.min(rows - 6, baseRow - 1));
-        const tx = Math.max(2, Math.min(cols - tag.length - 2, sx - Math.floor(tag.length / 2)));
-        terminal.drawText(tx, labelRow, tag, tr, tg, tb, 1);
-        const markerRow = Math.min(rows - 4, labelRow + 1);
-        terminal.drawText(sx, markerRow, '▼', 250, 204, 21, 1);
-        return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // 1. Smooth 3D perspective hovering golden chevrons matching 2.5D mode
+    const pts = computeGuidewayPathPoints(
+      cam.camX,
+      cam.camY,
+      target.worldX,
+      target.worldY,
+      16.0,
+      1.75,
+      tSec,
+      1.55
+    );
+
+    const baseHalfW = 0.24;
+    const baseTipLen = 0.42;
+    const uiScale = Math.max(0.75, Math.min(1.35, canvasH / 640));
+
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const bob = Math.sin(tSec * 3.8 - i * 0.85) * 0.02;
+      const flatHover = 0.32 + bob;
+      const heightOff = 0.24 + bob * 1.4;
+
+      const center = projectWorld(p.x, p.y, flatHover, heightOff);
+      if (!center) continue;
+      if (center.x < -80 || center.x > canvasW + 80 || center.y < -40 || center.y > canvasH + 40) {
+        continue;
       }
+
+      const left = projectWorld(
+        p.x - ux * baseTipLen * 0.45 - rightX * baseHalfW,
+        p.y - uy * baseTipLen * 0.45 - rightY * baseHalfW,
+        flatHover + 0.015,
+        heightOff - 0.02
+      );
+      const tip = projectWorld(
+        p.x + ux * baseTipLen * 0.78,
+        p.y + uy * baseTipLen * 0.78,
+        flatHover - 0.028,
+        heightOff + 0.055
+      );
+      const right = projectWorld(
+        p.x - ux * baseTipLen * 0.45 + rightX * baseHalfW,
+        p.y - uy * baseTipLen * 0.45 + rightY * baseHalfW,
+        flatHover + 0.015,
+        heightOff - 0.02
+      );
+      if (!left || !tip || !right) continue;
+
+      const blocked = isOccludedAt(center.x, center.depth);
+      const wave = 0.62 + 0.38 * Math.sin(tSec * 5.6 - i * 0.98);
+      const distFade = Math.max(0.42, 1 - p.t * 0.42);
+      const alpha = distFade * wave * (blocked ? 0.34 : 0.95);
+      const perspScale = Math.max(0.55, Math.min(2.1, 6.2 / center.depth)) * uiScale;
+
+      ctx.globalAlpha = alpha;
+
+      // Soft warm elliptical glow hovering beneath each unblocked chevron
+      if (!blocked && center.depth < 13) {
+        const gw = Math.max(8, 22 * perspScale);
+        const gh = Math.max(3, 6 * perspScale);
+        ctx.fillStyle = 'rgba(250, 204, 21, 0.14)';
+        ctx.beginPath();
+        ctx.ellipse(center.x, center.y + 4 * perspScale, gw, gh, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Soft golden outer chevron glow (exact 2.5D styling)
+      ctx.strokeStyle = blocked ? 'rgba(250, 204, 21, 0.32)' : 'rgba(250, 204, 21, 0.56)';
+      ctx.lineWidth = Math.max(2.6, (blocked ? 3.2 : 5.4) * perspScale);
+      ctx.beginPath();
+      ctx.moveTo(left.x, left.y);
+      ctx.lineTo(tip.x, tip.y);
+      ctx.lineTo(right.x, right.y);
+      ctx.stroke();
+
+      // Crisp bright ivory-gold inner chevron
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = Math.max(1.2, (blocked ? 1.4 : 2.3) * perspScale);
+      ctx.beginPath();
+      ctx.moveTo(left.x, left.y);
+      ctx.lineTo(tip.x, tip.y);
+      ctx.lineTo(right.x, right.y);
+      ctx.stroke();
     }
 
-    // 3. Target is left, right, or behind camera — crisp edge turn cue
-    const midRow = Math.max(6, Math.min(rows - 6, horizon));
-    if (target.relativeAngle < 0) {
-      const leftCue = `‹ ${kindWord} ${target.dist}m`;
-      terminal.drawText(2, midRow, leftCue, tr, tg, tb, 1);
-    } else {
-      const rightCue = `${kindWord} ${target.dist}m ›`;
-      terminal.drawText(Math.max(2, cols - rightCue.length - 2), midRow, rightCue, tr, tg, tb, 1);
+    // 2. Target pulsing ground ring & clean outlined beacon label
+    const targetGround = projectWorld(target.worldX, target.worldY, 0.45, 0.08);
+    const targetBeacon = projectWorld(target.worldX, target.worldY, -0.14, 1.05);
+    const pulse = 0.8 + 0.2 * Math.sin(tSec * 4.5);
+
+    if (
+      targetBeacon &&
+      targetBeacon.x >= 26 &&
+      targetBeacon.x <= canvasW - 26 &&
+      targetBeacon.depth > 0.6
+    ) {
+      if (targetGround && targetGround.depth <= 24 && !isOccludedAt(targetGround.x, targetGround.depth)) {
+        const ringScale = Math.max(0.45, Math.min(2.0, 8 / targetGround.depth)) * uiScale;
+        const rx = (22 + Math.sin(tSec * 4.5) * 4.5) * ringScale;
+        const ry = rx * 0.32;
+        ctx.globalAlpha = 0.72;
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = Math.max(1.6, 2.4 * ringScale);
+        ctx.beginPath();
+        ctx.ellipse(targetGround.x, targetGround.y, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      const bobPx = Math.sin(tSec * 4.0) * 3.5 * uiScale;
+      const lx = Math.max(58, Math.min(canvasW - 58, targetBeacon.x));
+      const ly = Math.max(36, Math.min(canvasH - 56, targetBeacon.y + bobPx));
+      const fontPx = Math.round(Math.max(11, 13 * uiScale));
+      const label = `◆ ${kindWord} ${target.dist}m`;
+
+      ctx.globalAlpha = 0.96 * pulse;
+      ctx.font = `bold ${fontPx}px "JetBrains Mono", monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3.8;
+      ctx.strokeStyle = 'rgba(8, 7, 10, 0.92)';
+      ctx.strokeText(label, lx, ly);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText(label, lx, ly);
+
+      // Small glowing downward chevron right beneath the label
+      const tipY = ly + Math.round(fontPx * 0.95);
+      ctx.globalAlpha = 0.9 * pulse;
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+      ctx.lineWidth = 3.6 * uiScale;
+      ctx.beginPath();
+      ctx.moveTo(lx - 5 * uiScale, tipY - 3 * uiScale);
+      ctx.lineTo(lx, tipY + 3 * uiScale);
+      ctx.lineTo(lx + 5 * uiScale, tipY - 3 * uiScale);
+      ctx.stroke();
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.7 * uiScale;
+      ctx.beginPath();
+      ctx.moveTo(lx - 5 * uiScale, tipY - 3 * uiScale);
+      ctx.lineTo(lx, tipY + 3 * uiScale);
+      ctx.lineTo(lx + 5 * uiScale, tipY - 3 * uiScale);
+      ctx.stroke();
+
+      ctx.restore();
+      return;
     }
+
+    // 3. Off-screen / behind-camera sleek glowing Canvas2D turn chevrons
+    const edgeY = Math.max(72, Math.min(canvasH - 72, horizonY));
+    const isLeft = target.relativeAngle < 0;
+    const dir = isLeft ? -1 : 1;
+    const baseEdgeX = isLeft ? 22 * uiScale : canvasW - 22 * uiScale;
+    const fontPx = Math.round(Math.max(11, 13 * uiScale));
+    const cue = `${kindWord} ${target.dist}m`;
+
+    for (let k = 0; k < 3; k++) {
+      const cx = baseEdgeX - dir * (k * 10 * uiScale);
+      const wave = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(tSec * 6.4 - k * 1.1));
+      ctx.globalAlpha = wave;
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
+      ctx.lineWidth = 4.4 * uiScale;
+      ctx.beginPath();
+      ctx.moveTo(cx - dir * 5.5 * uiScale, edgeY - 7 * uiScale);
+      ctx.lineTo(cx + dir * 4 * uiScale, edgeY);
+      ctx.lineTo(cx - dir * 5.5 * uiScale, edgeY + 7 * uiScale);
+      ctx.stroke();
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 2.0 * uiScale;
+      ctx.beginPath();
+      ctx.moveTo(cx - dir * 5.5 * uiScale, edgeY - 7 * uiScale);
+      ctx.lineTo(cx + dir * 4 * uiScale, edgeY);
+      ctx.lineTo(cx - dir * 5.5 * uiScale, edgeY + 7 * uiScale);
+      ctx.stroke();
+    }
+
+    const textX = isLeft ? baseEdgeX + 18 * uiScale : baseEdgeX - 18 * uiScale;
+    ctx.globalAlpha = 0.96 * pulse;
+    ctx.font = `bold ${fontPx}px "JetBrains Mono", monospace`;
+    ctx.textAlign = isLeft ? 'left' : 'right';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 3.8;
+    ctx.strokeStyle = 'rgba(8, 7, 10, 0.92)';
+    ctx.strokeText(cue, textX, edgeY);
+    ctx.fillStyle = '#fef08a';
+    ctx.fillText(cue, textX, edgeY);
+
+    ctx.restore();
   }
 
   private drawFirstPersonEffectsAndKatana(
