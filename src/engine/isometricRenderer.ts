@@ -443,6 +443,12 @@ export class IsometricHybridRenderer {
       topZ: number;
       botZ: number;
     };
+    propOcclusion?: {
+      topPxY: number;
+      botPxY: number;
+      topZ: number;
+      botZ: number;
+    };
     draw: () => { minPxX: number; minPxY: number; maxPxX: number; maxPxY: number };
   }> = [];
   private readonly labelWidthCache = new Map<string, number>();
@@ -946,7 +952,15 @@ export class IsometricHybridRenderer {
           Math.min(1.06, 1.08 - (distFromCam / visRange) * (isLabyrinthTheme ? 1.04 : isFujiWhiteout ? 0.92 : 0.68))
         );
 
-        const basePalette = getIsoTilePalette(tile, theme, view.elapsedSec, tx, ty);
+        const asciiTileForPalette =
+          tile === TileType.SakuraTree || tile === TileType.Bamboo
+            ? TileType.Grass
+            : tile === TileType.Chest ||
+                tile === TileType.Lantern ||
+                tile === TileType.Brazier
+              ? TileType.StoneFloor
+              : tile;
+        const basePalette = getIsoTilePalette(asciiTileForPalette, theme, view.elapsedSec, tx, ty);
         let topR = basePalette.topRgb[0];
         let topG = basePalette.topRgb[1];
         let topB = basePalette.topRgb[2];
@@ -1048,9 +1062,12 @@ export class IsometricHybridRenderer {
         ) {
           if (season === 'spring') {
             if (tile === TileType.SakuraTree) {
-              topR = Math.min(255, topR + 18);
-              topG = Math.min(255, topG + 14);
-              topB = Math.min(255, topB + 22);
+              // Scattered fallen cherry blossom petals on the ground beneath crisp Canvas2D sakura tree
+              if (theme !== 'frost' && theme !== 'haunted' && theme !== 'india-temple' && theme !== 'india-divine') {
+                topR = topR * 0.48 + 244 * 0.52;
+                topG = topG * 0.48 + 168 * 0.52;
+                topB = topB * 0.48 + 202 * 0.52;
+              }
             } else if (
               tile === TileType.Grass &&
               ((tx * 17 + ty * 31) & 7) === 0 &&
@@ -1230,6 +1247,13 @@ export class IsometricHybridRenderer {
             Math.min(elev.groundZ - 0.55, minNeighborZ - 0.75)
           );
         }
+        const isHybridGroundProp =
+          tile === TileType.SakuraTree ||
+          tile === TileType.Bamboo ||
+          tile === TileType.Chest ||
+          tile === TileType.Lantern ||
+          tile === TileType.Brazier;
+        const writesWallDepth = elev.isWall && !isHybridGroundProp;
         const baseZ =
           theme === 'alpine'
             ? tile === TileType.TallPine
@@ -1252,17 +1276,24 @@ export class IsometricHybridRenderer {
             : wfSite.crestZ
           : isCaveCliff
             ? elev.groundZ + 3.8
-            : tile === TileType.ForestBush || tile === TileType.FujiTree
-              ? elev.groundZ + (isFujiTheme ? 0.04 : 0.14)
-              : tile === TileType.TallPine ||
-                  tile === TileType.RedHoodoo ||
-                  tile === TileType.SaguaroCactus ||
-                  tile === TileType.DesertFlora ||
-                  tile === TileType.WildflowerMeadow ||
-                  tile === TileType.EmeraldCanopyTree ||
-                  tile === TileType.SecretCave
-                ? elev.groundZ + 0.14
-                : elev.topZ;
+            : tile === TileType.ForestBush ||
+                  tile === TileType.FujiTree ||
+                  tile === TileType.SakuraTree ||
+                  tile === TileType.Bamboo
+              ? elev.groundZ + (isFujiTheme ? 0.04 : 0.0)
+              : tile === TileType.Chest ||
+                  tile === TileType.Lantern ||
+                  tile === TileType.Brazier
+                ? elev.groundZ
+                : tile === TileType.TallPine ||
+                    tile === TileType.RedHoodoo ||
+                    tile === TileType.SaguaroCactus ||
+                    tile === TileType.DesertFlora ||
+                    tile === TileType.WildflowerMeadow ||
+                    tile === TileType.EmeraldCanopyTree ||
+                    tile === TileType.SecretCave
+                  ? elev.groundZ + 0.14
+                  : elev.topZ;
         const topZ =
           canyonRainWaterZ !== null && tile !== TileType.Water
             ? Math.max(baseTopZ, canyonRainWaterZ)
@@ -1414,7 +1445,7 @@ export class IsometricHybridRenderer {
               const idx = row * cols + col;
               terminal.setCell(col, row, ch, fr, fg, fb, br, bg, bb, bold);
               this.heightBuf[idx] = topZ - fracV * (topZ - baseZ) * 0.35;
-              this.depthBuf[idx] = depth + (elev.isWall ? 0.45 : 0.05);
+              this.depthBuf[idx] = depth + (writesWallDepth ? 0.45 : 0.05);
               this.faceBuf[idx] = faceId;
             }
           };
@@ -1530,8 +1561,13 @@ export class IsometricHybridRenderer {
                 : ((Math.floor(localU * 4) + Math.floor(localV * 4)) & 1) === 0;
               micro = checker ? 1.06 : 0.88;
             } else if (tile === TileType.SakuraTree || tile === TileType.Bamboo) {
+              // Soft ambient occlusion ground shadow directly beneath the ASCII tree trunk/grove
               const d = isCardinal ? Math.hypot(relX, relY) : Math.hypot(localU * 2, localV * 2);
-              micro = 1.12 - d * 0.32;
+              micro = 0.72 + Math.min(0.28, d * 0.34);
+            } else if (tile === TileType.Lantern || tile === TileType.Brazier) {
+              // Warm illuminated stone pool directly beneath the ASCII tōrō lantern / brazier
+              const d = isCardinal ? Math.hypot(relX, relY) : Math.hypot(localU * 2, localV * 2);
+              micro = 1.24 - Math.min(0.34, d * 0.42);
             }
 
             const colShaded = computeAtmosphericIsoColor(
@@ -1550,9 +1586,9 @@ export class IsometricHybridRenderer {
             // Reserve dense bright glyphs (@ $ %) for walls, stair rims & emissives; keep walkable floors richly textured
             const lumBoost = palette.emissive
               ? Math.min(1, colShaded.luminance + 0.14)
-              : elev.isWall
+              : elev.isWall && !isHybridGroundProp
                 ? colShaded.luminance
-                : Math.min(0.72, colShaded.luminance * (isMonInteriorTile ? 0.92 : 0.84));
+                : Math.min(0.68, colShaded.luminance * (isMonInteriorTile ? 0.92 : 0.80));
             let ch = mapLuminanceToAscii(lumBoost);
             let fr = colShaded.fr;
             let fg = colShaded.fg;
@@ -1602,7 +1638,7 @@ export class IsometricHybridRenderer {
             const idx = row * cols + col;
             terminal.setCell(col, row, ch, fr, fg, fb, br, bg, bb, bold);
             this.heightBuf[idx] = topZ;
-            this.depthBuf[idx] = depth + (elev.isWall ? 0.45 : 0);
+            this.depthBuf[idx] = depth + (writesWallDepth ? 0.45 : 0);
             this.faceBuf[idx] = elev.isStair ? 4 : 1;
           }
         }
@@ -3904,6 +3940,194 @@ export class IsometricHybridRenderer {
       }
     }
 
+    // 0.06. Crisp Depth-Sorted 2.5D ASCII Sakura Trees, Bamboo Groves, Stone Lanterns/Braziers & Chests
+    // (strictly occluded behind closer walls via vertical-Z interpolation and dimmed by distance fog)
+    {
+      const scanR = 17;
+      const cx0 = Math.floor(view.camX);
+      const cy0 = Math.floor(view.camY);
+      const propSeason: SeasonType = view.season ?? 'spring';
+      const propSnow = Math.max(0, Math.min(1, view.snowBuildup ?? 0));
+      const propWeatherMods = getWeatherModifiers(
+        view.weather,
+        view.weatherIntensity,
+        view.lightningFlash
+      );
+      const propIsFujiWhiteout =
+        isFujiOverlay && getFujiAltitudeAtmosphere(view.playerZ).zone === 'whiteout';
+      const propIsLabyrinth = theme === 'labyrinth';
+      const propVisRange = propIsFujiWhiteout
+        ? 7.2
+        : propIsLabyrinth
+          ? 10.6
+          : 17.5 * propWeatherMods.visibilityScale;
+      const propCullDist = Math.min(17.5, propVisRange * 1.06);
+      const propScale = tileWPx / 42;
+      const fogRgb: [number, number, number] = propIsFujiWhiteout
+        ? [206, 218, 228]
+        : [10, 18, 26];
+
+      for (let ty = cy0 - scanR; ty <= cy0 + scanR; ty++) {
+        for (let tx = cx0 - scanR; tx <= cx0 + scanR; tx++) {
+          const t = getTile(tx, ty);
+          if (
+            t !== TileType.SakuraTree &&
+            t !== TileType.Bamboo &&
+            t !== TileType.Chest &&
+            t !== TileType.Lantern &&
+            t !== TileType.Brazier
+          ) {
+            continue;
+          }
+          const pxW = tx + 0.5;
+          const pyW = ty + 0.5;
+          const distFromCam = Math.hypot(pxW - view.camX, pyW - view.camY);
+          if (distFromCam > propCullDist) continue;
+          const distAtten = Math.max(
+            propIsLabyrinth ? 0.06 : propIsFujiWhiteout ? 0.14 : 0.24,
+            Math.min(
+              1.0,
+              1.08 -
+                (distFromCam / propVisRange) *
+                  (propIsLabyrinth ? 1.04 : propIsFujiWhiteout ? 0.92 : 0.68)
+            )
+          );
+          const elevInfo = getTileElevationInfo(t, tx, ty, getTile, getBaseElev);
+          const gZ = elevInfo.groundZ;
+          const seed = (((tx * 73856093) ^ (ty * 19349663)) >>> 0);
+          if (t === TileType.SakuraTree) {
+            const basePtPre = proj(pxW, pyW, gZ);
+            items.push({
+              depth: depthOf(pxW, pyW) + 0.08,
+              wx: pxW,
+              wy: pyW,
+              wz: gZ + 0.5,
+              propOcclusion: {
+                topPxY: basePtPre.y - 78 * propScale,
+                botPxY: basePtPre.y,
+                topZ: gZ + 2.15,
+                botZ: gZ,
+              },
+              draw: () => {
+                this.drawCrispSakuraTree25D(
+                  ctx,
+                  basePtPre,
+                  propScale,
+                  theme,
+                  propSeason,
+                  propSnow,
+                  seed,
+                  view.elapsedSec,
+                  distAtten,
+                  fogRgb
+                );
+                return {
+                  minPxX: basePtPre.x - 46 * propScale,
+                  minPxY: basePtPre.y - 86 * propScale,
+                  maxPxX: basePtPre.x + 46 * propScale,
+                  maxPxY: basePtPre.y + 14 * propScale,
+                };
+              },
+            });
+          } else if (t === TileType.Bamboo) {
+            const basePtPre = proj(pxW, pyW, gZ);
+            items.push({
+              depth: depthOf(pxW, pyW) + 0.07,
+              wx: pxW,
+              wy: pyW,
+              wz: gZ + 0.5,
+              propOcclusion: {
+                topPxY: basePtPre.y - 92 * propScale,
+                botPxY: basePtPre.y,
+                topZ: gZ + 2.35,
+                botZ: gZ,
+              },
+              draw: () => {
+                this.drawCrispBambooGrove25D(
+                  ctx,
+                  basePtPre,
+                  propScale,
+                  propSeason,
+                  propSnow,
+                  seed,
+                  view.elapsedSec,
+                  distAtten,
+                  fogRgb
+                );
+                return {
+                  minPxX: basePtPre.x - 44 * propScale,
+                  minPxY: basePtPre.y - 98 * propScale,
+                  maxPxX: basePtPre.x + 44 * propScale,
+                  maxPxY: basePtPre.y + 12 * propScale,
+                };
+              },
+            });
+          } else if (t === TileType.Lantern || t === TileType.Brazier) {
+            const basePtPre = proj(pxW, pyW, gZ);
+            const isBrazier = t === TileType.Brazier;
+            items.push({
+              depth: depthOf(pxW, pyW) + 0.12,
+              wx: pxW,
+              wy: pyW,
+              wz: gZ + 0.35,
+              propOcclusion: {
+                topPxY: basePtPre.y - (isBrazier ? 44 : 68) * propScale,
+                botPxY: basePtPre.y,
+                topZ: gZ + (isBrazier ? 1.25 : 1.95),
+                botZ: gZ,
+              },
+              draw: () => {
+                this.drawCrispAsciiLantern25D(
+                  ctx,
+                  basePtPre,
+                  propScale,
+                  isBrazier,
+                  propSnow,
+                  seed,
+                  view.elapsedSec,
+                  distAtten,
+                  fogRgb
+                );
+                return {
+                  minPxX: basePtPre.x - 32 * propScale,
+                  minPxY: basePtPre.y - (isBrazier ? 52 : 76) * propScale,
+                  maxPxX: basePtPre.x + 32 * propScale,
+                  maxPxY: basePtPre.y + 14 * propScale,
+                };
+              },
+            });
+          } else {
+            const ctrPre = proj(pxW, pyW, gZ);
+            items.push({
+              depth: depthOf(pxW, pyW) + 0.14,
+              wx: pxW,
+              wy: pyW,
+              wz: gZ + 0.15,
+              draw: () => {
+                this.drawCrispChest25D(
+                  ctx,
+                  pxW,
+                  pyW,
+                  gZ,
+                  proj,
+                  propScale,
+                  view.elapsedSec,
+                  distAtten,
+                  fogRgb
+                );
+                return {
+                  minPxX: ctrPre.x - 34 * propScale,
+                  minPxY: ctrPre.y - 46 * propScale,
+                  maxPxX: ctrPre.x + 34 * propScale,
+                  maxPxY: ctrPre.y + 14 * propScale,
+                };
+              },
+            });
+          }
+        }
+      }
+    }
+
     // 0.08. Rare Passive Wildlife (Canyon Cougar/Condor/Bat, Sanctuary Cranes/Deer/Butterflies, Fuji Rabbits/Raccoons/Squirrels/Birds/River Fish)
     for (let i = 0; i < wildlife.length; i++) {
       const w = wildlife[i];
@@ -4053,6 +4277,24 @@ export class IsometricHybridRenderer {
           item.waterfallOcclusion.botPxY,
           item.waterfallOcclusion.topZ,
           item.waterfallOcclusion.botZ
+        );
+      } else if (offCanvas && item.propOcclusion) {
+        // Vertical-Z wall occlusion for tall props (Sakura trees & Bamboo groves) so walls strictly cover them
+        this.applyPropTerrainOcclusion(
+          ctx,
+          offCanvas,
+          terminal,
+          canvasW,
+          canvasH,
+          bounds.minPxX,
+          bounds.minPxY,
+          bounds.maxPxX,
+          bounds.maxPxY,
+          item.depth,
+          item.propOcclusion.topPxY,
+          item.propOcclusion.botPxY,
+          item.propOcclusion.topZ,
+          item.propOcclusion.botZ
         );
       } else if (offCanvas && !item.skipWallOcclusion) {
         // Height-Based Wall Occlusion: re-blit any closer taller ASCII wall cells cleanly over this entity
@@ -4737,6 +4979,97 @@ export class IsometricHybridRenderer {
   }
 
   /**
+   * Vertical-Z wall occlusion for tall 2.5D props (Sakura trees & Bamboo groves).
+   * Strictly re-blits closer raised walls/cliffs and opaque vertical wall faces (faceBuf 2/3)
+   * over the tree while leaving roots and shadows unclipped against flat ground.
+   */
+  private applyPropTerrainOcclusion(
+    ctx: CanvasRenderingContext2D,
+    offCanvas: HTMLCanvasElement,
+    terminal: AsciiTerminalBuffer,
+    canvasW: number,
+    canvasH: number,
+    minPxX: number,
+    minPxY: number,
+    maxPxX: number,
+    maxPxY: number,
+    propDepth: number,
+    topPxY: number,
+    botPxY: number,
+    topZ: number,
+    botZ: number
+  ): void {
+    const cols = terminal.cols;
+    const rows = terminal.rows;
+    const cw = terminal.cellW;
+    const ch = terminal.cellH;
+    const scaleX = canvasW / Math.max(1, cols);
+    const scaleY = canvasH / Math.max(1, rows);
+
+    const c0 = Math.max(0, Math.floor(minPxX / scaleX));
+    const c1 = Math.min(cols - 1, Math.ceil(maxPxX / scaleX));
+    const r0 = Math.max(0, Math.floor(minPxY / scaleY));
+    const r1 = Math.min(rows - 1, Math.ceil(maxPxY / scaleY));
+    const spanY = Math.max(1, botPxY - topPxY);
+
+    const transform = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+    const effScaleX = transform ? Math.hypot(transform.a, transform.b) : 1;
+    const effScaleY = transform ? Math.hypot(transform.c, transform.d) : 1;
+    const isDownscaling =
+      canvasW * effScaleX < cols * cw * 0.99 || canvasH * effScaleY < rows * ch * 0.99;
+    ctx.imageSmoothingEnabled = isDownscaling;
+    if (isDownscaling && 'imageSmoothingQuality' in ctx) {
+      ctx.imageSmoothingQuality = 'high';
+    }
+
+    for (let r = r0; r <= r1; r++) {
+      const rowOff = r * cols;
+      const py = (r + 0.5) * scaleY;
+      const frac = Math.max(0, Math.min(1, (py - topPxY) / spanY));
+      const pixelZ = topZ + frac * (botZ - topZ);
+
+      for (let c = c0; c <= c1; c++) {
+        const idx = rowOff + c;
+        if (this.depthBuf[idx] <= propDepth + 0.5) continue;
+        const hVal = this.heightBuf[idx];
+        if (hVal <= botZ + 0.35) continue;
+        const faceId = this.faceBuf[idx];
+        const isSolidWallFace = faceId === 2 || faceId === 3;
+        if (isSolidWallFace || hVal > pixelZ - 0.15) {
+          ctx.drawImage(
+            offCanvas,
+            c * cw,
+            r * ch,
+            cw,
+            ch,
+            c * scaleX,
+            r * scaleY,
+            scaleX + 0.5,
+            scaleY + 0.5
+          );
+        }
+      }
+    }
+  }
+
+  private dimHexForFog(
+    hex: string,
+    distAtten: number,
+    fogRgb: [number, number, number]
+  ): string {
+    if (distAtten >= 0.99) return hex;
+    const a = Math.max(0.08, Math.min(1, distAtten));
+    const clean = hex.charCodeAt(0) === 35 ? hex.slice(1) : hex;
+    const r0 = parseInt(clean.slice(0, 2), 16);
+    const g0 = parseInt(clean.slice(2, 4), 16);
+    const b0 = parseInt(clean.slice(4, 6), 16);
+    const r = Math.round(fogRgb[0] + (r0 - fogRgb[0]) * a);
+    const g = Math.round(fogRgb[1] + (g0 - fogRgb[1]) * a);
+    const b = Math.round(fogRgb[2] + (b0 - fogRgb[2]) * a);
+    return `rgb(${r},${g},${b})`;
+  }
+
+  /**
    * 2.5D World-Space Valley Death Animation:
    * - Red Canyon ('canyon-rock-fall'): Tumbling samurai falling into the gorge -> jagged crimson boulders at the valley bottom -> explosive rock impact shatter, dust ring & crumpled samurai!
    * - Emerald Sanctuary ('sanctuary-wave-drown'): Plunging samurai hit by towering swirling water waves, splash plume, vortex ripples & frantic rising bubbles as the waters pull him under!
@@ -5263,6 +5596,572 @@ export class IsometricHybridRenderer {
     ctx.strokeText(label, x, y - 30 + bob);
     ctx.fillStyle = col;
     ctx.fillText(label, x, y - 30 + bob);
+    ctx.restore();
+  }
+
+  private drawAsciiRowWithBacking(
+    ctx: CanvasRenderingContext2D,
+    rowStr: string,
+    cx: number,
+    cy: number,
+    cellW: number,
+    cellH: number,
+    colorForCell: (ch: string, colIdx: number) => string | null,
+    backFill: string
+  ): void {
+    const len = rowStr.length;
+    const startX = cx - (len * cellW) * 0.5;
+    // Pass 1: crisp terminal cell backing behind every non-space character so glyphs stay razor sharp
+    ctx.fillStyle = backFill;
+    for (let i = 0; i < len; i++) {
+      const ch = rowStr[i];
+      if (ch === ' ') continue;
+      ctx.fillRect(
+        startX + i * cellW - 0.35,
+        cy - cellH * 0.52,
+        cellW + 0.7,
+        cellH + 0.45
+      );
+    }
+    // Pass 2: individually shaded monospace ASCII glyphs
+    for (let i = 0; i < len; i++) {
+      const ch = rowStr[i];
+      if (ch === ' ') continue;
+      const col = colorForCell(ch, i);
+      if (!col) continue;
+      ctx.fillStyle = col;
+      ctx.fillText(ch, startX + (i + 0.5) * cellW, cy);
+    }
+  }
+
+  private drawCrispSakuraTree25D(
+    ctx: CanvasRenderingContext2D,
+    basePt: { x: number; y: number; depth: number },
+    s: number,
+    theme: RealmVisualTheme,
+    season: SeasonType,
+    snowBuildup: number,
+    seed: number,
+    tSec: number,
+    distAtten = 1,
+    fogRgb: [number, number, number] = [10, 18, 26]
+  ): void {
+    if (s <= 0.12) return;
+    const rng = (offset: number): number => {
+      const x = Math.sin((seed + offset * 127.1) * 12.9898) * 43758.5453;
+      return x - Math.floor(x);
+    };
+
+    const bx = basePt.x;
+    const by = basePt.y;
+    const scale = s * (0.9 + rng(1) * 0.2);
+    const cellW = 4.6 * scale;
+    const cellH = 5.4 * scale;
+    const fontPx = Math.max(5.5, 8.2 * scale);
+    const sway = Math.sin(tSec * 1.15 + (seed & 0xff) * 0.17) * 2.2 * scale;
+    const flip = (seed & 4) !== 0;
+
+    // Realm- & season-aware blossom palette
+    let darkCol = '#9d4363';
+    let midCol = '#e27fa3';
+    let lightCol = '#ffc7dc';
+    let hiCol = '#fff0f6';
+    let barkDark = '#4a2f26';
+    let barkMid = '#734a3c';
+    let barkHi = '#a1705d';
+    if (theme === 'frost' || theme === 'alpine') {
+      darkCol = '#6b709c';
+      midCol = '#b5b8e3';
+      lightCol = '#e6e8ff';
+      hiCol = '#ffffff';
+      barkDark = '#303442';
+      barkMid = '#52586c';
+      barkHi = '#7b839c';
+    } else if (theme === 'haunted') {
+      darkCol = '#4c264f';
+      midCol = '#8a4c94';
+      lightCol = '#ca8dd4';
+      hiCol = '#f2c9fa';
+      barkDark = '#291f30';
+      barkMid = '#463554';
+      barkHi = '#6c5380';
+    } else if (theme === 'india-temple' || theme === 'india-divine') {
+      darkCol = '#a33c48';
+      midCol = '#e87970';
+      lightCol = '#ffd0b0';
+      hiCol = '#fff4e0';
+    } else if (season === 'autumn') {
+      darkCol = '#7d261d';
+      midCol = '#c94f2d';
+      lightCol = '#f09448';
+      hiCol = '#ffd27a';
+    } else if (season === 'winter') {
+      darkCol = '#7b5d74';
+      midCol = '#b88ca8';
+      lightCol = '#e6c8da';
+      hiCol = '#faf0f6';
+    }
+    darkCol = this.dimHexForFog(darkCol, distAtten, fogRgb);
+    midCol = this.dimHexForFog(midCol, distAtten, fogRgb);
+    lightCol = this.dimHexForFog(lightCol, distAtten, fogRgb);
+    hiCol = this.dimHexForFog(hiCol, distAtten, fogRgb);
+    barkDark = this.dimHexForFog(barkDark, distAtten, fogRgb);
+    barkMid = this.dimHexForFog(barkMid, distAtten, fogRgb);
+    barkHi = this.dimHexForFog(barkHi, distAtten, fogRgb);
+    const snowCol = this.dimHexForFog('#eef6ff', distAtten, fogRgb);
+    const shadowCol = this.dimHexForFog('#18242e', distAtten, fogRgb);
+    const backFill = `rgba(${fogRgb[0]},${fogRgb[1]},${fogRgb[2]},${(0.55 + distAtten * 0.25).toFixed(2)})`;
+
+    const variant = seed & 1;
+    const rawRows =
+      variant === 0
+        ? [
+            "     ..'*@*'..   ",
+            '   .*@o@@@o@*.   ',
+            ' .*#@@@***@@@#*. ',
+            '(@*#@@@#o#@@@*@) ',
+            '.*o@#@@@*@*@@@#@*',
+            " '~*@#*#@@@#*@*~'",
+            "   '~~*==+==*~~' ",
+            '     \\_ || _/    ',
+            '       \\||/      ',
+            '        ||       ',
+            '        ||       ',
+            '       /||\\      ',
+            '     _/ || \\_    ',
+            "    ..,:''':,..  ",
+          ]
+        : [
+            "    ..'*o@*'..   ",
+            '  .*@@*@@@*@@*.  ',
+            '.*#@@@o***o@@@#*.',
+            '(*@*@@@#*#@@@*@*)',
+            ' .*@#@@@*@*@@@#@.',
+            "  '~*@#**#@#*~'  ",
+            "    '~~*==*~~'   ",
+            '     \\_ || _/    ',
+            '       \\||/      ',
+            '       (||)      ',
+            '        ||       ',
+            '       /||\\      ',
+            '     _/ || \\_    ',
+            "    ..,:''':,..  ",
+          ];
+
+    ctx.save();
+    ctx.font = `bold ${fontPx.toFixed(1)}px "JetBrains Mono", monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const rowCount = rawRows.length;
+    for (let r = 0; r < rowCount; r++) {
+      let rowStr = rawRows[r];
+      if (flip && r <= 6) {
+        rowStr = rowStr
+          .split('')
+          .reverse()
+          .map((c) => (c === '(' ? ')' : c === ')' ? '(' : c === '/' ? '\\' : c === '\\' ? '/' : c))
+          .join('');
+      }
+      const heightFrac = Math.max(0, 1 - r / (rowCount - 1));
+      const rowSway = r <= 6 ? sway * (0.45 + heightFrac * 0.55) : r <= 8 ? sway * 0.25 : 0;
+      const cy = by - (rowCount - 1 - r) * cellH;
+      const isCanopy = r <= 6;
+      const isGround = r === rowCount - 1;
+      const isTopSnowRow = snowBuildup > 0.25 && r <= 2;
+
+      this.drawAsciiRowWithBacking(
+        ctx,
+        rowStr,
+        bx + rowSway,
+        cy,
+        cellW,
+        cellH,
+        (ch, colIdx) => {
+          if (isGround) {
+            if (ch === "'" || ch === ',') return season === 'spring' ? lightCol : midCol;
+            return shadowCol;
+          }
+          if (!isCanopy) {
+            if (colIdx <= 6) return barkHi;
+            if (ch === '|' && colIdx >= 8) return barkMid;
+            return barkDark;
+          }
+          if (isTopSnowRow && (ch === '*' || ch === '.' || ch === "'" || (snowBuildup > 0.55 && ch === 'o'))) {
+            return snowCol;
+          }
+          if (r === 6 || ch === '~' || ch === '=' || ch === '+') return ch === '=' || ch === '+' ? barkMid : darkCol;
+          if (r === 5) return ch === '@' ? midCol : darkCol;
+          if (ch === '*' || ch === "'") return r <= 2 ? hiCol : lightCol;
+          if (ch === 'o' || ch === '.') return lightCol;
+          if (ch === '(' || ch === ')') return darkCol;
+          if (ch === '#') return midCol;
+          return r <= 2 ? hiCol : colIdx < rowStr.length * 0.52 ? lightCol : midCol;
+        },
+        backFill
+      );
+    }
+
+    // 3 tiny drifting ASCII blossom petals
+    const petalGlyphs = ['*', "'", ','];
+    ctx.fillStyle = hiCol;
+    for (let i = 0; i < 3; i++) {
+      const drift = (tSec * 0.55 + rng(40 + i) * 7) % 1;
+      const px = bx + (rng(50 + i) - 0.5) * 58 * scale + Math.sin(tSec * 2 + i * 2) * 5 * scale + sway * 0.6;
+      const py = by - 56 * scale + drift * 52 * scale;
+      ctx.globalAlpha = Math.sin(drift * Math.PI) * 0.85;
+      ctx.fillText(petalGlyphs[i], px, py);
+    }
+
+    ctx.restore();
+  }
+
+  private drawCrispBambooGrove25D(
+    ctx: CanvasRenderingContext2D,
+    basePt: { x: number; y: number; depth: number },
+    s: number,
+    season: SeasonType,
+    snowBuildup: number,
+    seed: number,
+    tSec: number,
+    distAtten = 1,
+    fogRgb: [number, number, number] = [10, 18, 26]
+  ): void {
+    if (s <= 0.12) return;
+    const rng = (offset: number): number => {
+      const x = Math.sin((seed + offset * 91.7) * 12.9898) * 43758.5453;
+      return x - Math.floor(x);
+    };
+
+    const bx = basePt.x;
+    const by = basePt.y;
+    const scale = s * (0.92 + rng(1) * 0.18);
+    const cellW = 4.4 * scale;
+    const cellH = 5.4 * scale;
+    const fontPx = Math.max(5.5, 8.2 * scale);
+    const sway = Math.sin(tSec * 1.45 + (seed & 0xff) * 0.13) * 2.5 * scale;
+    const flip = (seed & 2) !== 0;
+
+    const isAutumn = season === 'autumn';
+    const isWinter = season === 'winter';
+    const stalkDark = this.dimHexForFog(isAutumn ? '#4b5724' : '#24522a', distAtten, fogRgb);
+    const stalkMid = this.dimHexForFog(isAutumn ? '#899639' : '#4f9e48', distAtten, fogRgb);
+    const stalkHi = this.dimHexForFog(isAutumn ? '#bfd064' : '#96db72', distAtten, fogRgb);
+    const nodeRingCol = this.dimHexForFog(isAutumn ? '#e2eb9a' : '#c6f0aa', distAtten, fogRgb);
+    const leafDark = this.dimHexForFog(isAutumn ? '#6b6d24' : isWinter ? '#355c3f' : '#327536', distAtten, fogRgb);
+    const leafMid = this.dimHexForFog(isAutumn ? '#b0ac35' : isWinter ? '#568c5c' : '#5ab04e', distAtten, fogRgb);
+    const leafHi = this.dimHexForFog(isAutumn ? '#e0d562' : isWinter ? '#89ba85' : '#99e06e', distAtten, fogRgb);
+    const snowCol = this.dimHexForFog('#eef6ff', distAtten, fogRgb);
+    const shadowCol = this.dimHexForFog('#16241a', distAtten, fogRgb);
+    const backFill = `rgba(${fogRgb[0]},${fogRgb[1]},${fogRgb[2]},${(0.55 + distAtten * 0.25).toFixed(2)})`;
+
+    const rawRows = [
+      "   ,'\\  |  /`,   ",
+      '  ~/\\\\  H  //\\~  ',
+      "  '  \\==+==/  '  ",
+      '      | | |      ',
+      " ,'\\  H | H  /`, ",
+      '~/\\\\ /|\\|/\\\\ //\\~',
+      "'   \\|  |  |/   '",
+      '     |  H  |     ',
+      '     H  |  |  /\\ ',
+      '     |  |  H /\\\\ ',
+      "     |  H  |  '  ",
+      '     H  |  |     ',
+      '     |  |  H     ',
+      '     |  H  |     ',
+      '    [|][|][|]    ',
+      "   ..,:'''::,..  ",
+    ];
+
+    ctx.save();
+    ctx.font = `bold ${fontPx.toFixed(1)}px "JetBrains Mono", monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const rowCount = rawRows.length;
+    for (let r = 0; r < rowCount; r++) {
+      let rowStr = rawRows[r];
+      if (flip) {
+        rowStr = rowStr
+          .split('')
+          .reverse()
+          .map((c) => (c === '/' ? '\\' : c === '\\' ? '/' : c === '[' ? ']' : c === ']' ? '[' : c))
+          .join('');
+      }
+      const heightFrac = Math.max(0, 1 - r / (rowCount - 1));
+      const rowSway = sway * heightFrac * heightFrac;
+      const cy = by - (rowCount - 1 - r) * cellH;
+      const isGround = r === rowCount - 1;
+      const isTopSnowRow = snowBuildup > 0.28 && r <= 2;
+
+      this.drawAsciiRowWithBacking(
+        ctx,
+        rowStr,
+        bx + rowSway,
+        cy,
+        cellW,
+        cellH,
+        (ch, colIdx) => {
+          if (isGround) {
+            return ch === "'" || ch === ',' ? leafDark : shadowCol;
+          }
+          if (ch === 'H' || ch === '+' || ch === '=') {
+            return nodeRingCol;
+          }
+          if (ch === '|' || ch === '[' || ch === ']') {
+            if (colIdx <= 6) return stalkHi;
+            if (colIdx <= 9) return stalkMid;
+            return stalkDark;
+          }
+          // Twig branches & drooping lanceolate leaf blades
+          if (isTopSnowRow && (ch === '~' || ch === "'" || ch === ',')) {
+            return snowCol;
+          }
+          if (ch === "'" || ch === ',' || ch === '~') return leafHi;
+          if (r <= 2 || r === 4 || r === 8) return colIdx < rowStr.length * 0.5 ? leafHi : leafMid;
+          return ch === '/' ? leafMid : leafDark;
+        },
+        backFill
+      );
+    }
+
+    ctx.restore();
+  }
+
+  private drawCrispAsciiLantern25D(
+    ctx: CanvasRenderingContext2D,
+    basePt: { x: number; y: number; depth: number },
+    s: number,
+    isBrazier: boolean,
+    snowBuildup: number,
+    seed: number,
+    tSec: number,
+    distAtten = 1,
+    fogRgb: [number, number, number] = [10, 18, 26]
+  ): void {
+    if (s <= 0.12) return;
+    const bx = basePt.x;
+    const by = basePt.y;
+    const scale = s;
+    const cellW = 4.8 * scale;
+    const cellH = 5.4 * scale;
+    const fontPx = Math.max(5.5, 8.6 * scale);
+    const flicker = Math.sin(tSec * 9.2 + (seed & 0xff) * 0.7) * 0.5 + Math.sin(tSec * 15.7 + seed * 0.3) * 0.5;
+    const frameIdx = Math.abs(Math.floor(tSec * 6.5 + (seed & 7))) % 4;
+
+    const stoneDark = this.dimHexForFog(isBrazier ? '#383d46' : '#616873', distAtten, fogRgb);
+    const stoneMid = this.dimHexForFog(isBrazier ? '#58606d' : '#8f97a3', distAtten, fogRgb);
+    const stoneHi = this.dimHexForFog(isBrazier ? '#7c8594' : '#c8d0dc', distAtten, fogRgb);
+    const snowCol = this.dimHexForFog('#eef6ff', distAtten, fogRgb);
+    const shadowCol = this.dimHexForFog('#181c22', distAtten, fogRgb);
+    // Keep warm flame glow luminous even in night/fog!
+    const flameAtten = Math.min(1, distAtten + 0.32);
+    const flameGold = this.dimHexForFog('#ffe27a', flameAtten, fogRgb);
+    const flameCore = this.dimHexForFog('#fff7c2', flameAtten, fogRgb);
+    const flameOrange = this.dimHexForFog('#ff8c38', flameAtten, fogRgb);
+    const backFill = `rgba(${fogRgb[0]},${fogRgb[1]},${fogRgb[2]},${(0.60 + distAtten * 0.24).toFixed(2)})`;
+
+    ctx.save();
+
+    // Soft radial warm lantern / brazier glow halo
+    const glowY = by - (isBrazier ? 24 : 36) * scale;
+    const glowR = (isBrazier ? 28 : 34) * scale * (0.94 + flicker * 0.08);
+    const glowAlpha = (isBrazier ? 0.30 : 0.24) * flameAtten * (0.92 + flicker * 0.12);
+    const grad = ctx.createRadialGradient(bx, glowY, 1, bx, glowY, glowR);
+    grad.addColorStop(0, `rgba(255, 206, 92, ${glowAlpha.toFixed(3)})`);
+    grad.addColorStop(0.5, `rgba(255, 138, 44, ${(glowAlpha * 0.42).toFixed(3)})`);
+    grad.addColorStop(1, 'rgba(255, 110, 20, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(bx, glowY, glowR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.font = `bold ${fontPx.toFixed(1)}px "JetBrains Mono", monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if (isBrazier) {
+      const topFlames = ['  ~^~  ', '  ^*~  ', '  ~*~  ', '  ^~^  '];
+      const coreFlames = [' (*@*) ', ' (~O~) ', ' (*O*) ', ' (^@^) '];
+      const rows = [
+        ` ${topFlames[frameIdx]} `,
+        ` ${coreFlames[frameIdx]} `,
+        ' \\^###^/ ',
+        '  \\===/  ',
+        '  /| |\\  ',
+        ' //   \\\\ ',
+        '[_=====_]',
+        "..'''''..",
+      ];
+      const rowCount = rows.length;
+      for (let r = 0; r < rowCount; r++) {
+        const cy = by - (rowCount - 1 - r) * cellH;
+        this.drawAsciiRowWithBacking(
+          ctx,
+          rows[r],
+          bx,
+          cy,
+          cellW,
+          cellH,
+          (ch, colIdx) => {
+            if (r === rowCount - 1) return ch === "'" ? flameOrange : shadowCol;
+            if (r === 0) return ch === '^' ? flameGold : flameOrange;
+            if (r === 1) return ch === '@' || ch === 'O' ? flameCore : ch === '*' || ch === '~' || ch === '^' ? flameGold : flameOrange;
+            if (r === 2 && (ch === '^' || ch === '#')) return ch === '^' ? flameOrange : stoneMid;
+            if (colIdx <= 3) return stoneHi;
+            if (ch === '=' || ch === '_') return stoneMid;
+            return stoneDark;
+          },
+          backFill
+        );
+      }
+    } else {
+      // Classic Japanese tōrō stone lantern (inspired by the 3D temple lamp!)
+      const fireBoxes = ['|[*@*]|', '|[*O*]|', '|[@*@]|', '|[*#*]|'];
+      const rows = [
+        '    ^    ',
+        '   /=\\   ',
+        ' _/===\\_ ',
+        '/-------\\',
+        ' |#####| ',
+        ` ${fireBoxes[frameIdx]} `,
+        ' |=====| ',
+        '  || ||  ',
+        '  || ||  ',
+        ' _||_||_ ',
+        '[=======]',
+        "..'''''..",
+      ];
+      const rowCount = rows.length;
+      for (let r = 0; r < rowCount; r++) {
+        const cy = by - (rowCount - 1 - r) * cellH;
+        const isRoofSnow = snowBuildup > 0.22 && r <= 3;
+        this.drawAsciiRowWithBacking(
+          ctx,
+          rows[r],
+          bx,
+          cy,
+          cellW,
+          cellH,
+          (ch, colIdx) => {
+            if (r === rowCount - 1) return ch === "'" ? flameGold : shadowCol;
+            if (r === 5 && colIdx >= 2 && colIdx <= 6) {
+              if (ch === '@' || ch === 'O') return flameCore;
+              if (ch === '*' || ch === '#') return flameGold;
+              return flameOrange;
+            }
+            if (r === 4 && ch === '#') return flameOrange;
+            if (isRoofSnow && (r === 1 || r === 2 || ch === '/' || ch === '\\' || ch === '-' || ch === '_')) {
+              return snowCol;
+            }
+            if (r === 0 && ch === '^') return flameGold;
+            if (colIdx <= 3) return stoneHi;
+            if (ch === '=' || ch === '-' || ch === '_') return stoneMid;
+            return stoneDark;
+          },
+          backFill
+        );
+      }
+    }
+
+    ctx.restore();
+  }
+
+  private drawCrispChest25D(
+    ctx: CanvasRenderingContext2D,
+    wx: number,
+    wy: number,
+    gZ: number,
+    proj: (wx: number, wy: number, wz: number) => { x: number; y: number; depth: number },
+    s: number,
+    tSec: number,
+    distAtten = 1,
+    fogRgb: [number, number, number] = [10, 18, 26]
+  ): void {
+    if (s <= 0.12) return;
+    const ctr = proj(wx, wy, gZ);
+    const bx = ctr.x;
+    const by = ctr.y;
+    const scale = s;
+    const cellW = 4.6 * scale;
+    const cellH = 5.4 * scale;
+    const fontPx = Math.max(5.5, 8.6 * scale);
+
+    const woodDark = this.dimHexForFog('#4a270f', distAtten, fogRgb);
+    const woodMid = this.dimHexForFog('#7c4620', distAtten, fogRgb);
+    const woodHi = this.dimHexForFog('#a86330', distAtten, fogRgb);
+    const goldAtten = Math.min(1, distAtten + 0.2);
+    const goldDark = this.dimHexForFog('#8f621c', distAtten, fogRgb);
+    const goldMid = this.dimHexForFog('#e5b64c', goldAtten, fogRgb);
+    const goldHi = this.dimHexForFog('#ffe896', Math.min(1, distAtten + 0.26), fogRgb);
+    const keyHole = this.dimHexForFog('#1d1108', distAtten, fogRgb);
+    const shadowCol = this.dimHexForFog('#161c22', distAtten, fogRgb);
+    const backFill = `rgba(${fogRgb[0]},${fogRgb[1]},${fogRgb[2]},${(0.62 + distAtten * 0.24).toFixed(2)})`;
+
+    // Pure-ASCII wooden treasure chest with vaulted lid, brass straps & keyhole clasp
+    const rows = [
+      '  ._______.  ',
+      ' /#===#===#\\ ',
+      '|#===#=#===#|',
+      '|===#[O]#===|',
+      '|---#---#---|',
+      '[_==#===#==_]',
+      " ..:''''':.. ",
+    ];
+
+    ctx.save();
+    ctx.font = `bold ${fontPx.toFixed(1)}px "JetBrains Mono", monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const rowCount = rows.length;
+    for (let r = 0; r < rowCount; r++) {
+      const cy = by - (rowCount - 1 - r) * cellH;
+      this.drawAsciiRowWithBacking(
+        ctx,
+        rows[r],
+        bx,
+        cy,
+        cellW,
+        cellH,
+        (ch, colIdx) => {
+          if (r === rowCount - 1) {
+            return ch === "'" ? goldMid : shadowCol;
+          }
+          // Ornate brass keyhole lockplate in center of front face
+          if (r === 3 && colIdx >= 5 && colIdx <= 7) {
+            return ch === 'O' ? keyHole : goldHi;
+          }
+          // Twin vertical brass straps & gold rim brackets
+          if (ch === '#') return r <= 2 ? goldHi : goldMid;
+          if (ch === '|' || ch === '/' || ch === '\\' || ch === '[' || ch === ']') {
+            return colIdx <= 2 ? goldHi : goldMid;
+          }
+          if (ch === '_' || ch === '.') {
+            return r === 0 ? goldHi : goldDark;
+          }
+          // Mahogany plank lid & body shading
+          if (r === 1) return woodHi;
+          if (r === 2) return colIdx < 6 ? woodHi : woodMid;
+          if (r === 4) return woodDark;
+          return woodMid;
+        },
+        backFill
+      );
+    }
+
+    // 3 gentle drifting pure-ASCII golden glint sparkles above the chest lid
+    const sparkleChars = ['*', '+', "'"];
+    for (let i = 0; i < 3; i++) {
+      const phase = (tSec * 0.9 + i * 0.37 + (wx + wy) * 0.19) % 1;
+      const gx = bx + Math.sin(tSec * 2.1 + i * 2.4) * 18 * scale;
+      const gy = by - 36 * scale - phase * 12 * scale;
+      ctx.globalAlpha = Math.sin(phase * Math.PI) * 0.9;
+      ctx.fillStyle = i === 0 ? goldHi : goldMid;
+      ctx.fillText(sparkleChars[i], gx, gy);
+    }
+
     ctx.restore();
   }
 

@@ -3720,8 +3720,8 @@ export class WolfensteinAsciiRenderer {
     let bottomLift = 0.0;
 
     if (tile === TileType.Bamboo) {
-      heightScale = 1.65;
-      widthScale = 1.05;
+      heightScale = 1.68;
+      widthScale = 1.36;
     } else if (tile === TileType.SakuraTree) {
       heightScale = 1.72;
       widthScale = 1.55;
@@ -3837,57 +3837,133 @@ export class WolfensteinAsciiRenderer {
         let keepBg = false;
 
         if (tile === TileType.Bamboo) {
-          // 3 staggered cylindrical bamboo culms with horizontal rings and top leaf fronds
+          // 3 staggered cylindrical bamboo culms with horizontal rings, twigs & drooping leaf sprays
           const uSway = u + sway * (1 - v);
           const stalks: readonly [number, number, number][] = [
-            [0.24, 0.085, 0.95],
-            [0.52, 0.095, 1.05],
-            [0.78, 0.08, 0.85],
+            [0.27, 0.068, 0.94],
+            [0.50, 0.076, 1.06],
+            [0.73, 0.064, 0.86],
           ];
           for (let s = 0; s < 3; s++) {
-            const [cx, halfR, bright] = stalks[s];
+            const [cx, baseR, bright] = stalks[s];
+            // Natural slight upward taper on bamboo culms
+            const halfR = baseR * (0.80 + v * 0.24);
             const distFromCenter = (uSway - cx) / halfR; // -1..1 across cylinder
-            if (Math.abs(distFromCenter) <= 1.0 && v > 0.06) {
+            if (Math.abs(distFromCenter) <= 1.0 && v > 0.05) {
               hit = true;
               // 3D Cylindrical normal lighting (left lit, right shaded)
               const cylShade = (0.55 + Math.cos((distFromCenter + 0.25) * 1.35) * 0.55) * bright;
-              const isNode = ((v * 6.5 + s * 0.35) % 1) < 0.09;
+              const isNode = ((v * 6.5 + s * 0.35) % 1) < 0.085;
               if (isNode) {
                 ch = 61; // '=' bamboo joint ring
-                fr = 178 * cylShade;
-                fg = 224 * cylShade;
-                fb = 132 * cylShade;
+                fr = 186 * cylShade;
+                fg = 228 * cylShade;
+                fb = 136 * cylShade;
                 br = 46 * cylShade;
                 bg = 86 * cylShade;
-                bb = 42 * cylShade;
+                bb = 40 * cylShade;
                 bold = 1;
               } else {
                 ch = distFromCenter < -0.2 ? 124 : distFromCenter > 0.35 ? 58 : 35; // '|' '#' ':'
                 fr = 94 * cylShade;
                 fg = 204 * cylShade;
                 fb = 112 * cylShade;
-                br = 28 * cylShade;
-                bg = 82 * cylShade;
-                bb = 38 * cylShade;
+                br = 26 * cylShade;
+                bg = 78 * cylShade;
+                bb = 36 * cylShade;
                 bold = distFromCenter < 0 ? 1 : 0;
               }
               break;
             }
           }
-          // Feathered bamboo leaf tufts hanging near upper third
-          if (!hit && v < 0.42) {
-            const leafWave = Math.sin(uSway * 19 + v * 14 + variant) * Math.cos(uSway * 11 - v * 9);
-            const env = 1 - Math.abs(uSway - 0.5) * 1.9 - v * 1.3;
-            if (leafWave + env > 0.38) {
-              hit = true;
-              ch = uSway < 0.5 ? 47 : 92; // '/' or '\'
-              const leafLit = 0.72 + (1 - v) * 0.45;
-              fr = 118 * leafLit;
-              fg = 226 * leafLit;
-              fb = 128 * leafLit;
-              br = 26 * leafLit;
-              bg = 74 * leafLit;
-              bb = 34 * leafLit;
+
+          // Anchored arching bamboo twigs & tapered drooping lanceolate leaf blades (never floating stripes!)
+          if (!hit && v < 0.58) {
+            const nodes: readonly [number, number, number, number][] = [
+              // [culmX, nodeY, side (-1 left / +1 right), lengthScale]
+              [0.27, 0.14, -1, 1.0],
+              [0.27, 0.30, 1, 0.85],
+              [0.27, 0.42, -1, 0.88],
+              [0.50, 0.09, -1, 1.05],
+              [0.50, 0.12, 1, 1.05],
+              [0.50, 0.26, -1, 0.92],
+              [0.50, 0.36, 1, 0.92],
+              [0.73, 0.18, 1, 0.98],
+              [0.73, 0.32, -1, 0.82],
+              [0.73, 0.44, 1, 0.86],
+            ];
+            for (let n = 0; n < nodes.length && !hit; n++) {
+              const [nx, ny, dir, lenScale] = nodes[n];
+              const tipX = nx + dir * 0.115 * lenScale;
+              const tipY = ny - 0.032;
+
+              // Slender twig stem connecting culm node to leaf spray
+              const txSpan = tipX - nx;
+              const tySpan = tipY - ny;
+              const tTwig =
+                ((uSway - nx) * txSpan + (v - ny) * tySpan) /
+                Math.max(1e-5, txSpan * txSpan + tySpan * tySpan);
+              if (tTwig >= 0 && tTwig <= 1) {
+                const px = nx + txSpan * tTwig;
+                const py = ny + tySpan * tTwig - Math.sin(tTwig * Math.PI) * 0.014;
+                if (Math.hypot((uSway - px) * 1.1, v - py) < 0.016) {
+                  hit = true;
+                  ch = dir > 0 ? 47 : 92; // '/' or '\'
+                  fr = 128;
+                  fg = 198;
+                  fb = 96;
+                  br = 20;
+                  bg = 56;
+                  bb = 24;
+                  keepBg = true;
+                  break;
+                }
+              }
+
+              // Fan of 3 slender tapered drooping leaf blades per twig tip
+              for (let l = 0; l < 3; l++) {
+                const spread = l - 1; // -1 upper, 0 mid, +1 lower drooping
+                const leafLenU = (0.125 + (l === 1 ? 0.035 : 0)) * lenScale;
+                const endX = tipX + dir * leafLenU;
+                const endY = tipY + 0.068 + spread * 0.048;
+                const dx = endX - tipX;
+                const dy = endY - tipY;
+                const denom = dx * dx + dy * dy;
+                if (denom < 1e-5) continue;
+                const t = ((uSway - tipX) * dx + (v - tipY) * dy) / denom;
+                if (t < 0 || t > 1) continue;
+
+                // Natural graceful downward arch along blade length
+                const bx = tipX + dx * t;
+                const by = tipY + dy * t - Math.sin(t * Math.PI) * 0.022;
+                const dPerp = Math.hypot((uSway - bx) * 0.92, (v - by) * 1.15);
+                // Tapered lanceolate width: narrow stem -> fuller mid-blade -> sharp pointed tip
+                const halfW = 0.031 * Math.sin(t * Math.PI) * (1.0 - t * 0.18);
+                if (dPerp <= halfW) {
+                  hit = true;
+                  const shade = 0.72 + (1 - v) * 0.32 + t * 0.22;
+                  fr = Math.min(255, (64 + t * 92) * shade);
+                  fg = Math.min(255, (168 + t * 62) * shade);
+                  fb = Math.min(255, (68 + t * 38) * shade);
+                  br = Math.min(255, 18 * shade);
+                  bg = Math.min(255, (62 + t * 24) * shade);
+                  bb = Math.min(255, 22 * shade);
+                  bold = t > 0.52 ? 1 : 0;
+                  // Natural delicate leaf glyphs following blade contour
+                  if (t > 0.78) {
+                    ch = 39; // '\'' pointed leaf tip
+                  } else if (t < 0.18) {
+                    ch = 45; // '-' stem attachment
+                  } else if (spread > 0) {
+                    ch = dir > 0 ? 92 : 47; // drooping '\\' or '/'
+                  } else if (spread < 0) {
+                    ch = 126; // '~' arching upper blade
+                  } else {
+                    ch = dir > 0 ? 44 : 46; // ',' / '.' soft leafy center
+                  }
+                  break;
+                }
+              }
             }
           }
         } else if (tile === TileType.SakuraTree) {
