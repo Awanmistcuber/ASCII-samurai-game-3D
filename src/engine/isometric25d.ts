@@ -905,17 +905,17 @@ export function applySobelEdgePass(
       const gx = -s00 + s02 - 2 * s10 + 2 * s12 - s20 + s22;
       const gy = -s00 - 2 * s01 - s02 + s20 + 2 * s21 + s22;
 
-      const edgeThreshold = faceBoundary ? 0.92 : 3.2;
+      const edgeThreshold = faceBoundary ? 1.45 : 3.2;
       const glyph = selectSobelEdgeGlyph(gx, gy, edgeThreshold);
       if (glyph !== 0) {
-        // Highlight architectural edges with crisp ice-blue / warm-amber contrast while preserving hue
+        // Subtle architectural rim highlight preserving underlying stone/timber/roof hue
         const curR = b.fgR[idx];
         const curG = b.fgG[idx];
         const curB = b.fgB[idx];
-        const isWarm = curR > curB + 32;
-        const boostR = Math.min(255, curR * 1.18 + (isWarm ? 44 : 26));
-        const boostG = Math.min(255, curG * 1.2 + (isWarm ? 34 : 52));
-        const boostB = Math.min(255, curB * 1.24 + (isWarm ? 14 : 68));
+        const isWarm = curR > curB + 28;
+        const boostR = Math.min(255, curR * 1.14 + (isWarm ? 26 : 14));
+        const boostG = Math.min(255, curG * 1.15 + (isWarm ? 20 : 20));
+        const boostB = Math.min(255, curB * 1.16 + (isWarm ? 10 : 26));
         b.chars[idx] = glyph;
         b.fgR[idx] = (boostR | 0) & 0xfc;
         b.fgG[idx] = (boostG | 0) & 0xfc;

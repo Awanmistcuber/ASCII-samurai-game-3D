@@ -22,6 +22,7 @@ import {
   computeMonumentSacredGlowColor,
   findMonumentContaining,
   isPointInsideMonumentInterior,
+  sampleMonumentWallTexture,
 } from './monuments';
 import {
   BushDisturbance,
@@ -41,6 +42,7 @@ import {
   sampleTrailRgb,
 } from './swordTrails';
 import { AsciiTerminalBuffer } from './terminalBuffer';
+import { sampleThemedWallTexture } from './wallTextures3d';
 import {
   ElementType,
   EnemyEntity,
@@ -121,6 +123,351 @@ interface IsoTilePalette {
   topRgb: [number, number, number];
   sideRgb: [number, number, number];
   emissive?: boolean;
+}
+
+interface IsoWallCapSample {
+  ch: number;
+  r: number;
+  g: number;
+  b: number;
+  bgR: number;
+  bgG: number;
+  bgB: number;
+  bold: number;
+  emissive?: boolean;
+}
+
+function isArchitecturalWallTile(tile: TileType): boolean {
+  return (
+    tile === TileType.ShrineWall ||
+    tile === TileType.MonumentWall ||
+    tile === TileType.RockWall ||
+    tile === TileType.ToriiPillar ||
+    tile === TileType.MazeWall ||
+    tile === TileType.MazeShiftWall ||
+    tile === TileType.MazeIllusionWall
+  );
+}
+
+/**
+ * Crisp ASCII texture for vermilion lacquered Torii gate pillars in 2.5D mode.
+ */
+function sampleIsoToriiPillarTexture(
+  u: number,
+  v: number,
+  side: 0 | 1
+): {
+  ch: number;
+  r: number;
+  g: number;
+  b: number;
+  bgR: number;
+  bgG: number;
+  bgB: number;
+  bold: number;
+  emissive?: boolean;
+} {
+  const shade = side === 1 ? 0.78 : 1.0;
+  // Dark lacquered kasagi cap beam
+  if (v < 0.14) {
+    return {
+      ch: 61, // '='
+      r: 72 * shade,
+      g: 62 * shade,
+      b: 70 * shade,
+      bgR: 26 * shade,
+      bgG: 22 * shade,
+      bgB: 28 * shade,
+      bold: 1,
+    };
+  }
+  // Ornate gold collar band
+  if (v >= 0.21 && v <= 0.28) {
+    return {
+      ch: 61, // '='
+      r: 238 * shade,
+      g: 192 * shade,
+      b: 88 * shade,
+      bgR: 92 * shade,
+      bgG: 62 * shade,
+      bgB: 24 * shade,
+      bold: 1,
+    };
+  }
+  // Granite stone plinth base
+  if (v > 0.78) {
+    const stone = ((Math.floor(u * 4) + Math.floor(v * 10)) & 1) === 0;
+    return {
+      ch: stone ? 35 : 61, // '#' '='
+      r: 132 * shade,
+      g: 128 * shade,
+      b: 136 * shade,
+      bgR: 46 * shade,
+      bgG: 44 * shade,
+      bgB: 50 * shade,
+      bold: 0,
+    };
+  }
+  // Lacquered vermilion vertical cylindrical shaft
+  const edge = u < 0.2 || u > 0.8;
+  return {
+    ch: edge ? 124 : u > 0.42 && u < 0.58 ? 124 : 58, // '|' ':'
+    r: (edge ? 156 : 226) * shade,
+    g: (edge ? 46 : 68) * shade,
+    b: (edge ? 40 : 54) * shade,
+    bgR: (edge ? 62 : 96) * shade,
+    bgG: (edge ? 18 : 24) * shade,
+    bgB: (edge ? 18 : 22) * shade,
+    bold: edge ? 0 : 1,
+  };
+}
+
+/**
+ * Structured architectural ASCII roof/parapet cap sampler for 2.5D wall top faces,
+ * replacing noisy luminance letters with kawara roof tiles, stone masonry, and cliff strata.
+ */
+function sampleIsoWallTopCap(
+  tile: TileType,
+  theme: RealmVisualTheme,
+  mon: MonumentPoint | null,
+  u: number,
+  v: number,
+  isCutaway: boolean,
+  snowCover: number,
+  tx: number,
+  ty: number,
+  tSec: number,
+  mazeGateRgb?: [number, number, number]
+): IsoWallCapSample {
+  const onEdge = u < 0.14 || u > 0.86 || v < 0.14 || v > 0.86;
+  const ridge = Math.abs(v - 0.5) < 0.11;
+  const rib = ((Math.floor(u * 6)) & 1) === 0;
+  const rowAlt = ((Math.floor(v * 4)) & 1) === 0;
+  const hash = (((tx * 73856093) ^ (ty * 19349663) ^ Math.floor(u * 7) * 37 ^ Math.floor(v * 7) * 91) >>> 0) % 16;
+
+  // Snow-dusted winter rooftops & cliff crests
+  if (snowCover > 0.46) {
+    const sparkle = hash === 0;
+    return {
+      ch: onEdge ? 61 : sparkle ? 42 : ridge ? 95 : 126, // '=' '*' '_' '~'
+      r: onEdge ? 168 : sparkle ? 248 : 222,
+      g: onEdge ? 194 : sparkle ? 252 : 238,
+      b: onEdge ? 222 : 255,
+      bgR: onEdge ? 58 : 96,
+      bgG: onEdge ? 76 : 118,
+      bgB: onEdge ? 98 : 146,
+      bold: onEdge || sparkle ? 1 : 0,
+    };
+  }
+
+  if (tile === TileType.ToriiPillar) {
+    return {
+      ch: onEdge ? 61 : ridge ? 61 : 45, // '=' '-'
+      r: onEdge ? 82 : 224,
+      g: onEdge ? 68 : 74,
+      b: onEdge ? 74 : 58,
+      bgR: onEdge ? 28 : 88,
+      bgG: onEdge ? 22 : 22,
+      bgB: onEdge ? 26 : 18,
+      bold: onEdge || ridge ? 1 : 0,
+    };
+  }
+
+  if (tile === TileType.MonumentWall) {
+    const pr = mon ? (isCutaway ? mon.accentRgb[0] * 0.85 : mon.primaryRgb[0]) : 186;
+    const pg = mon ? (isCutaway ? mon.accentRgb[1] * 0.85 : mon.primaryRgb[1]) : 178;
+    const pb = mon ? (isCutaway ? mon.accentRgb[2] * 0.85 : mon.primaryRgb[2]) : 168;
+    const ar = mon ? mon.accentRgb[0] : 226;
+    const ag = mon ? mon.accentRgb[1] : 188;
+    const ab = mon ? mon.accentRgb[2] : 118;
+    const isCorner = (u < 0.18 || u > 0.82) && (v < 0.18 || v > 0.82);
+    return {
+      ch: isCorner ? 43 : onEdge ? 61 : rib ? 45 : 58, // '+' '=' '-' ':'
+      r: isCorner || onEdge ? ar : pr * 0.92,
+      g: isCorner || onEdge ? ag : pg * 0.92,
+      b: isCorner || onEdge ? ab : pb * 0.92,
+      bgR: (onEdge ? ar * 0.24 : pr * 0.30),
+      bgG: (onEdge ? ag * 0.24 : pg * 0.30),
+      bgB: (onEdge ? ab * 0.24 : pb * 0.32),
+      bold: isCorner || onEdge ? 1 : 0,
+    };
+  }
+
+  if (tile === TileType.MazeShiftWall) {
+    const [gr, gg, gb] = mazeGateRgb ?? [240, 170, 58];
+    return {
+      ch: onEdge ? 61 : ridge ? 64 : 124, // '=' '@' '|'
+      r: onEdge || ridge ? gr : 184,
+      g: onEdge || ridge ? gg : 138,
+      b: onEdge || ridge ? gb : 68,
+      bgR: ridge ? gr * 0.22 : 34,
+      bgG: ridge ? gg * 0.22 : 24,
+      bgB: ridge ? gb * 0.22 : 18,
+      bold: onEdge || ridge ? 1 : 0,
+      emissive: ridge,
+    };
+  }
+
+  if (tile === TileType.MazeWall || tile === TileType.MazeIllusionWall) {
+    const shimmer =
+      tile === TileType.MazeIllusionWall &&
+      Math.sin(tSec * 5.2 + tx * 2.1 + u * 8 + v * 6) > 0.86;
+    const corner = (u < 0.18 || u > 0.82) && (v < 0.18 || v > 0.82);
+    const mortar = !onEdge && (Math.abs(u - 0.5) < 0.08 || Math.abs(v - 0.5) < 0.08);
+    return {
+      ch: shimmer ? 126 : corner ? 43 : onEdge ? 61 : mortar ? 45 : 35, // '~' '+' '=' '-' '#'
+      r: shimmer ? 128 : onEdge || corner ? 148 : mortar ? 62 : 108,
+      g: shimmer ? 222 : onEdge || corner ? 132 : mortar ? 56 : 98,
+      b: shimmer ? 255 : onEdge || corner ? 196 : mortar ? 86 : 152,
+      bgR: shimmer ? 22 : onEdge ? 32 : 22,
+      bgG: shimmer ? 40 : onEdge ? 28 : 20,
+      bgB: shimmer ? 68 : onEdge ? 54 : 38,
+      bold: shimmer || onEdge || corner ? 1 : 0,
+      emissive: shimmer,
+    };
+  }
+
+  if (tile === TileType.ShrineWall) {
+    if (theme === 'india-temple' || theme === 'india-divine') {
+      const isCorner = (u < 0.2 || u > 0.8) && (v < 0.2 || v > 0.8);
+      return {
+        ch: isCorner ? 94 : onEdge ? 61 : ridge ? 42 : 45, // '^' '=' '*' '-'
+        r: isCorner || ridge ? 248 : 212,
+        g: isCorner || ridge ? 204 : 154,
+        b: isCorner || ridge ? 92 : 92,
+        bgR: 84,
+        bgG: 50,
+        bgB: 28,
+        bold: isCorner || onEdge ? 1 : 0,
+      };
+    }
+    if (theme === 'sea' || theme === 'wreck') {
+      const plankSeam = (Math.floor(v * 5) & 1) === 0 && Math.abs((v * 5) % 1 - 0.5) > 0.35;
+      return {
+        ch: onEdge ? 61 : plankSeam ? 45 : 95, // '=' '-' '_'
+        r: theme === 'wreck' ? 116 : 148,
+        g: theme === 'wreck' ? 118 : 112,
+        b: theme === 'wreck' ? 124 : 78,
+        bgR: theme === 'wreck' ? 32 : 48,
+        bgG: theme === 'wreck' ? 36 : 34,
+        bgB: theme === 'wreck' ? 42 : 24,
+        bold: onEdge ? 1 : 0,
+      };
+    }
+    if (theme === 'haunted') {
+      const moss = hash < 3 && !ridge;
+      return {
+        ch: onEdge ? 61 : ridge ? 94 : moss ? 44 : rib ? 45 : 95, // '=' '^' ',' '-' '_'
+        r: moss ? 82 : onEdge || ridge ? 96 : 68,
+        g: moss ? 148 : onEdge || ridge ? 124 : 88,
+        b: moss ? 118 : onEdge || ridge ? 128 : 94,
+        bgR: moss ? 22 : 20,
+        bgG: moss ? 44 : 28,
+        bgB: moss ? 36 : 32,
+        bold: ridge ? 1 : 0,
+      };
+    }
+    if (theme === 'ruins') {
+      const ivy = hash < 3 && onEdge;
+      return {
+        ch: ivy ? 38 : onEdge ? 61 : hash === 7 ? 47 : rowAlt ? 45 : 58, // '&' '=' '/' '-' ':'
+        r: ivy ? 94 : onEdge ? 148 : 126,
+        g: ivy ? 158 : onEdge ? 138 : 118,
+        b: ivy ? 84 : onEdge ? 122 : 104,
+        bgR: ivy ? 28 : 44,
+        bgG: ivy ? 48 : 40,
+        bgB: ivy ? 24 : 36,
+        bold: 0,
+      };
+    }
+    if (theme === 'celestial') {
+      return {
+        ch: onEdge || ridge ? 61 : hash === 4 ? 42 : 45, // '=' '*' '-'
+        r: onEdge || ridge ? 255 : 232,
+        g: onEdge || ridge ? 226 : 224,
+        b: onEdge || ridge ? 124 : 210,
+        bgR: onEdge || ridge ? 104 : 92,
+        bgG: onEdge || ridge ? 82 : 88,
+        bgB: onEdge || ridge ? 34 : 84,
+        bold: onEdge || ridge ? 1 : 0,
+      };
+    }
+    // Classic Edo / Frost / Shadow Kawara ceramic tiled roof cap!
+    const trim = onEdge;
+    const isCorner = (u < 0.18 || u > 0.82) && (v < 0.18 || v > 0.82);
+    return {
+      ch: isCorner ? 43 : ridge ? 61 : trim ? 95 : rib ? 45 : 58, // '+' '=' '_' '-' ':'
+      r: isCorner ? 204 : ridge ? 142 : trim ? 116 : rib ? 92 : 76,
+      g: isCorner ? 168 : ridge ? 152 : trim ? 126 : rib ? 98 : 84,
+      b: isCorner ? 118 : ridge ? 176 : trim ? 148 : rib ? 118 : 104,
+      bgR: ridge ? 38 : trim ? 30 : 24,
+      bgG: ridge ? 42 : trim ? 34 : 26,
+      bgB: ridge ? 54 : trim ? 46 : 36,
+      bold: isCorner || ridge ? 1 : 0,
+    };
+  }
+
+  // RockWall: clean stratified horizontal rock ledge cap
+  if (theme === 'canyon') {
+    return {
+      ch: onEdge ? 61 : hash < 3 ? 94 : rowAlt ? 45 : 46, // '=' '^' '-' '.'
+      r: onEdge ? 236 : hash < 3 ? 212 : 178,
+      g: onEdge ? 148 : hash < 3 ? 118 : 88,
+      b: onEdge ? 92 : hash < 3 ? 72 : 58,
+      bgR: onEdge ? 96 : 68,
+      bgG: onEdge ? 52 : 34,
+      bgB: onEdge ? 32 : 24,
+      bold: onEdge ? 1 : 0,
+    };
+  }
+  if (theme === 'sanctuary') {
+    return {
+      ch: onEdge ? 61 : hash < 4 ? 34 : rowAlt ? 45 : 46, // '=' '"' '-' '.'
+      r: onEdge ? 128 : hash < 4 ? 92 : 98,
+      g: onEdge ? 196 : hash < 4 ? 186 : 148,
+      b: onEdge ? 132 : hash < 4 ? 108 : 112,
+      bgR: 26,
+      bgG: hash < 4 ? 64 : 46,
+      bgB: 38,
+      bold: onEdge ? 1 : 0,
+    };
+  }
+  if (theme === 'alpine' || theme === 'frost') {
+    return {
+      ch: onEdge ? 61 : hash === 0 ? 42 : rowAlt ? 126 : 45, // '=' '*' '~' '-'
+      r: onEdge ? 188 : 226,
+      g: onEdge ? 214 : 240,
+      b: onEdge ? 242 : 254,
+      bgR: onEdge ? 72 : 98,
+      bgG: onEdge ? 98 : 126,
+      bgB: onEdge ? 128 : 158,
+      bold: onEdge || hash === 0 ? 1 : 0,
+    };
+  }
+  if (theme === 'fuji') {
+    return {
+      ch: onEdge ? 61 : hash < 3 ? 94 : rowAlt ? 45 : 58, // '=' '^' '-' ':'
+      r: onEdge ? 136 : 104,
+      g: onEdge ? 128 : 96,
+      b: onEdge ? 142 : 110,
+      bgR: 38,
+      bgG: 34,
+      bgB: 42,
+      bold: onEdge ? 1 : 0,
+    };
+  }
+  // Classic mossy cliff rock ledge
+  const mossCap = hash < 3 && !onEdge;
+  return {
+    ch: onEdge ? 61 : mossCap ? 44 : hash === 9 ? 94 : rowAlt ? 45 : 46, // '=' ',' '^' '-' '.'
+    r: mossCap ? 96 : onEdge ? 136 : 104,
+    g: mossCap ? 152 : onEdge ? 138 : 108,
+    b: mossCap ? 92 : onEdge ? 148 : 118,
+    bgR: mossCap ? 26 : 36,
+    bgG: mossCap ? 48 : 38,
+    bgB: mossCap ? 28 : 44,
+    bold: onEdge ? 1 : 0,
+  };
 }
 
 function getIsoTilePalette(
@@ -1349,6 +1696,20 @@ export class IsometricHybridRenderer {
           const hasWallBlood =
             elev.isWall && battleDecals !== undefined && battleDecals.hasWallDecalsOnTile(tx, ty);
           const isWaterfallTile = tile === TileType.Waterfall || tile === TileType.GiantWaterfall;
+          const isArchWall = isArchitecturalWallTile(tile);
+          const wallSnowCover =
+            isArchWall && snowBuildup > 0.04 && !isValleyTheme && !isFujiTheme
+              ? Math.max(
+                  0,
+                  Math.min(
+                    0.92,
+                    snowBuildup * 0.92 -
+                      ((((tx * 73856093) ^ (ty * 19349663)) >>> 0) % 100) / 240
+                  )
+                )
+              : 0;
+          const mazeGateRgb =
+            tile === TileType.MazeShiftWall ? world.getMazeGateColorAt(tx, ty) : undefined;
 
           const drawExtrudeCol = (
             col: number,
@@ -1367,31 +1728,14 @@ export class IsometricHybridRenderer {
 
             for (let row = rStart; row <= rEnd; row++) {
               const fracV = (row - rimY) / Math.max(1, extrudeRows);
-              const ao = isWaterfallTile ? 1.0 : 1.0 - fracV * 0.28;
-              const brickBand = elev.isWall && Math.floor(fracV * 5) % 2 === 0 ? 1.06 : 0.94;
-              const stairBand = elev.isStair && Math.floor(fracV * 3) % 2 === 0 ? 1.18 : 0.85;
-              const mult = ao * (elev.isStair ? stairBand : brickBand);
-
-              const colShaded = computeAtmosphericIsoColor(
-                palette.sideRgb[0],
-                palette.sideRgb[1],
-                palette.sideRgb[2],
-                faceLight * mult,
-                isWaterfallTile ? 1.0 : isLeftFace ? shadowFactor * 0.95 : shadowFactor * 0.78,
-                ptR,
-                ptG,
-                ptB,
-                distAtten,
-                theme === 'canyon'
-              );
-              let ch = mapLuminanceToAscii(colShaded.luminance);
-              let fr = colShaded.fr;
-              let fg = colShaded.fg;
-              let fb = colShaded.fb;
-              let br = colShaded.br;
-              let bg = colShaded.bg;
-              let bb = colShaded.bb;
-              let bold = colShaded.luminance > 0.72 ? 1 : 0;
+              let ch: number;
+              let fr: number;
+              let fg: number;
+              let fb: number;
+              let br: number;
+              let bg: number;
+              let bb: number;
+              let bold: number;
 
               if (isWaterfallTile) {
                 const streamPhase = (fracV * 3.5 - view.elapsedSec * 2.8 + Math.sin(col * 0.9) * 0.35) % 1;
@@ -1416,6 +1760,174 @@ export class IsometricHybridRenderer {
                   bb = (bright ? 216 : 176) * distAtten;
                   bold = bright ? 1 : 0;
                 }
+              } else if (isArchWall) {
+                // Sample crisp architectural ASCII wall textures matching 3D mode!
+                const side: 0 | 1 = isLeftFace ? 0 : 1;
+                let wCh: number;
+                let wR: number;
+                let wG: number;
+                let wB: number;
+                let wBgR: number;
+                let wBgG: number;
+                let wBgB: number;
+                let wBold: number;
+                let wEmissive = false;
+
+                if (tile === TileType.MonumentWall && monTileRef) {
+                  const mTex = sampleMonumentWallTexture(
+                    monTileRef.architecture,
+                    wallU,
+                    fracV,
+                    side,
+                    monTileRef.primaryRgb,
+                    monTileRef.accentRgb,
+                    view.elapsedSec
+                  );
+                  wCh = mTex.ch;
+                  wR = mTex.r;
+                  wG = mTex.g;
+                  wB = mTex.b;
+                  wBgR = mTex.bgR;
+                  wBgG = mTex.bgG;
+                  wBgB = mTex.bgB;
+                  wBold = mTex.bold ?? 0;
+                  wEmissive = Boolean(mTex.emissive);
+                } else if (tile === TileType.ToriiPillar) {
+                  const tTex = sampleIsoToriiPillarTexture(wallU, fracV, side);
+                  wCh = tTex.ch;
+                  wR = tTex.r;
+                  wG = tTex.g;
+                  wB = tTex.b;
+                  wBgR = tTex.bgR;
+                  wBgG = tTex.bgG;
+                  wBgB = tTex.bgB;
+                  wBold = tTex.bold;
+                  wEmissive = Boolean(tTex.emissive);
+                } else {
+                  const tex = sampleThemedWallTexture(tile, wallU, fracV, side, theme, view.elapsedSec);
+                  wCh = tex.ch;
+                  wR = tex.r;
+                  wG = tex.g;
+                  wB = tex.b;
+                  wBgR = tex.bgR;
+                  wBgG = tex.bgG;
+                  wBgB = tex.bgB;
+                  wBold = tex.bold;
+
+                  if (tile === TileType.MazeShiftWall && mazeGateRgb) {
+                    if (wCh === 64 || wCh === 61) {
+                      wR = mazeGateRgb[0];
+                      wG = mazeGateRgb[1];
+                      wB = mazeGateRgb[2];
+                      wEmissive = true;
+                    }
+                  } else if (
+                    tile === TileType.MazeIllusionWall &&
+                    (view.flashbangRevealTimer ?? 0) > 0
+                  ) {
+                    wCh = 126; // '~'
+                    wR = 112;
+                    wG = 236;
+                    wB = 255;
+                    wBgR = 24;
+                    wBgG = 78;
+                    wBgB = 118;
+                    wBold = 1;
+                    wEmissive = true;
+                  } else if (tile === TileType.ShrineWall) {
+                    // Preserve luminous shoji windows, haunted ofuda seals, temple diyas & wreck portholes
+                    if (
+                      theme === 'haunted' &&
+                      wallU > 0.43 &&
+                      wallU < 0.57 &&
+                      fracV > 0.25 &&
+                      fracV < 0.55
+                    ) {
+                      wEmissive = true;
+                    } else if (
+                      (theme === 'india-temple' || theme === 'india-divine') &&
+                      (wCh === 64 || wCh === 42)
+                    ) {
+                      wEmissive = true;
+                    } else if (theme === 'wreck' && wCh === 42) {
+                      wEmissive = true;
+                    } else if (
+                      (theme === 'edo' || theme === 'frost' || theme === 'shadow') &&
+                      wCh === 58 &&
+                      wallU > 0.30 &&
+                      wallU < 0.70 &&
+                      fracV > 0.31 &&
+                      fracV < 0.57
+                    ) {
+                      wEmissive = true;
+                    }
+                  }
+                }
+
+                // Subtle snow dusting along upper roof/eave rim during winter buildup
+                if (wallSnowCover > 0.16 && fracV < 0.14) {
+                  const snowMix = Math.min(0.82, wallSnowCover * (1 - fracV / 0.14));
+                  wR = wR * (1 - snowMix) + 224 * snowMix;
+                  wG = wG * (1 - snowMix) + 240 * snowMix;
+                  wB = wB * (1 - snowMix) + 255 * snowMix;
+                  wBgR = wBgR * (1 - snowMix * 0.65) + 124 * snowMix * 0.65;
+                  wBgG = wBgG * (1 - snowMix * 0.65) + 150 * snowMix * 0.65;
+                  wBgB = wBgB * (1 - snowMix * 0.65) + 182 * snowMix * 0.65;
+                }
+
+                // Ambient occlusion gently grounds the bottom course where walls meet the floor
+                const ao = fracV > 0.84 ? 1.0 - (fracV - 0.84) * 1.1 : 1.0;
+                const dirShade = isLeftFace ? 1.08 : 0.86;
+                const baseLit = wEmissive
+                  ? Math.max(1.02, ambientLevel * 1.12)
+                  : Math.max(0.44, Math.min(1.26, (0.48 + ambientLevel * 0.64) * dirShade * (0.76 + shadowFactor * 0.28) * ao));
+
+                const fogR = theme === 'canyon' ? 38 : isFujiWhiteout ? 186 : 10;
+                const fogG = theme === 'canyon' ? 18 : isFujiWhiteout ? 202 : 20;
+                const fogB = theme === 'canyon' ? 16 : isFujiWhiteout ? 220 : 28;
+                const bgFogScale = isFujiWhiteout ? 0.92 : 0.72;
+
+                const litR = wR * baseLit + ptR * (wEmissive ? 80 : 148);
+                const litG = wG * baseLit + ptG * (wEmissive ? 70 : 124);
+                const litB = wB * baseLit + ptB * (wEmissive ? 50 : 88);
+                const litBgR = wBgR * baseLit + ptR * 44;
+                const litBgG = wBgG * baseLit + ptG * 36;
+                const litBgB = wBgB * baseLit + ptB * 28;
+
+                ch = wCh;
+                fr = Math.max(0, Math.min(255, litR * distAtten + fogR * (1 - distAtten)));
+                fg = Math.max(0, Math.min(255, litG * distAtten + fogG * (1 - distAtten)));
+                fb = Math.max(0, Math.min(255, litB * distAtten + fogB * (1 - distAtten)));
+                br = Math.max(0, Math.min(255, litBgR * distAtten + fogR * bgFogScale * (1 - distAtten)));
+                bg = Math.max(0, Math.min(255, litBgG * distAtten + fogG * bgFogScale * (1 - distAtten)));
+                bb = Math.max(0, Math.min(255, litBgB * distAtten + fogB * bgFogScale * (1 - distAtten)));
+                bold = wBold;
+              } else {
+                const ao = 1.0 - fracV * 0.28;
+                const brickBand = elev.isWall && Math.floor(fracV * 5) % 2 === 0 ? 1.06 : 0.94;
+                const stairBand = elev.isStair && Math.floor(fracV * 3) % 2 === 0 ? 1.18 : 0.85;
+                const mult = ao * (elev.isStair ? stairBand : brickBand);
+
+                const colShaded = computeAtmosphericIsoColor(
+                  palette.sideRgb[0],
+                  palette.sideRgb[1],
+                  palette.sideRgb[2],
+                  faceLight * mult,
+                  isLeftFace ? shadowFactor * 0.95 : shadowFactor * 0.78,
+                  ptR,
+                  ptG,
+                  ptB,
+                  distAtten,
+                  theme === 'canyon'
+                );
+                ch = mapLuminanceToAscii(colShaded.luminance);
+                fr = colShaded.fr;
+                fg = colShaded.fg;
+                fb = colShaded.fb;
+                br = colShaded.br;
+                bg = colShaded.bg;
+                bb = colShaded.bb;
+                bold = colShaded.luminance > 0.72 ? 1 : 0;
               }
 
               if (hasWallBlood && battleDecals) {
@@ -1583,20 +2095,77 @@ export class IsometricHybridRenderer {
               theme === 'canyon' && (tile !== TileType.CanyonAbyss || canyonRainWaterZ === null)
             );
 
-            // Reserve dense bright glyphs (@ $ %) for walls, stair rims & emissives; keep walkable floors richly textured
-            const lumBoost = palette.emissive
-              ? Math.min(1, colShaded.luminance + 0.14)
-              : elev.isWall && !isHybridGroundProp
-                ? colShaded.luminance
-                : Math.min(0.68, colShaded.luminance * (isMonInteriorTile ? 0.92 : 0.80));
-            let ch = mapLuminanceToAscii(lumBoost);
-            let fr = colShaded.fr;
-            let fg = colShaded.fg;
-            let fb = colShaded.fb;
-            let br = colShaded.br;
-            let bg = colShaded.bg;
-            let bb = colShaded.bb;
-            let bold = lumBoost > 0.74 ? 1 : 0;
+            let ch: number;
+            let fr: number;
+            let fg: number;
+            let fb: number;
+            let br: number;
+            let bg: number;
+            let bb: number;
+            let bold: number;
+
+            if (isArchitecturalWallTile(tile) && !isHybridGroundProp) {
+              const capU = isCardinal
+                ? Math.max(0, Math.min(1, 0.5 + 0.5 * (relX + relY)))
+                : Math.max(0, Math.min(1, 0.5 + localU));
+              const capV = isCardinal
+                ? Math.max(0, Math.min(1, 0.5 + 0.5 * (relY - relX)))
+                : Math.max(0, Math.min(1, 0.5 + localV));
+              const capSnowCover =
+                snowBuildup > 0.04 && !isValleyTheme && !isFujiTheme
+                  ? Math.max(
+                      0,
+                      Math.min(
+                        0.92,
+                        snowBuildup * 0.92 -
+                          ((((tx * 73856093) ^ (ty * 19349663)) >>> 0) % 100) / 240
+                      )
+                    )
+                  : 0;
+              const cap = sampleIsoWallTopCap(
+                tile,
+                theme,
+                monTileRef,
+                capU,
+                capV,
+                isCutawayWall,
+                capSnowCover,
+                tx,
+                ty,
+                view.elapsedSec,
+                tile === TileType.MazeShiftWall ? world.getMazeGateColorAt(tx, ty) : undefined
+              );
+              const capLit = cap.emissive
+                ? Math.max(1.04, ambientLevel * 1.1)
+                : Math.max(0.46, Math.min(1.22, (0.50 + ambientLevel * 0.62) * (0.78 + shadowFactor * 0.24)));
+              const fogR = theme === 'canyon' ? 38 : isFujiWhiteout ? 186 : 10;
+              const fogG = theme === 'canyon' ? 18 : isFujiWhiteout ? 202 : 20;
+              const fogB = theme === 'canyon' ? 16 : isFujiWhiteout ? 220 : 28;
+              const bgFogScale = isFujiWhiteout ? 0.92 : 0.72;
+              ch = cap.ch;
+              fr = Math.max(0, Math.min(255, (cap.r * capLit + ptR * 112) * distAtten + fogR * (1 - distAtten)));
+              fg = Math.max(0, Math.min(255, (cap.g * capLit + ptG * 96) * distAtten + fogG * (1 - distAtten)));
+              fb = Math.max(0, Math.min(255, (cap.b * capLit + ptB * 68) * distAtten + fogB * (1 - distAtten)));
+              br = Math.max(0, Math.min(255, (cap.bgR * capLit + ptR * 36) * distAtten + fogR * bgFogScale * (1 - distAtten)));
+              bg = Math.max(0, Math.min(255, (cap.bgG * capLit + ptG * 30) * distAtten + fogG * bgFogScale * (1 - distAtten)));
+              bb = Math.max(0, Math.min(255, (cap.bgB * capLit + ptB * 22) * distAtten + fogB * bgFogScale * (1 - distAtten)));
+              bold = cap.bold;
+            } else {
+              // Reserve dense bright glyphs (@ $ %) for walls, stair rims & emissives; keep walkable floors richly textured
+              const lumBoost = palette.emissive
+                ? Math.min(1, colShaded.luminance + 0.14)
+                : elev.isWall && !isHybridGroundProp
+                  ? colShaded.luminance
+                  : Math.min(0.68, colShaded.luminance * (isMonInteriorTile ? 0.92 : 0.80));
+              ch = mapLuminanceToAscii(lumBoost);
+              fr = colShaded.fr;
+              fg = colShaded.fg;
+              fb = colShaded.fb;
+              br = colShaded.br;
+              bg = colShaded.bg;
+              bb = colShaded.bb;
+              bold = lumBoost > 0.74 ? 1 : 0;
+            }
 
             if (sanctumGlowStrength > 0.01) {
               const wMix = Math.min(0.55, sanctumGlowStrength * 0.78) * distAtten;
