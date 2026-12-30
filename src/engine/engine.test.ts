@@ -6,6 +6,16 @@ import {
   computeRelativeDirectionHint,
 } from './guideway';
 import {
+  WARMUP_STAGE_LABELS,
+  computeBridgeDeckY,
+  computeBridgeSlope,
+  runGamePreloadWarmup,
+  sampleCanyonBridgePoint,
+  sampleCanyonRiverCenterX,
+  warmupProceduralTextures,
+  warmupWorldTerrain,
+} from './preloadWarmup';
+import {
   ARCHETYPE_DEATH_STYLES,
   BattleDecalSystem,
   PLAYER_BLOOD_RGB,
@@ -4668,6 +4678,67 @@ test('New-player Guideway builds realm steps, directional cues, golden path poin
   const fujiPlan = buildRealmGuidePlan({ ...baseHud, realmId: 'fuji-forest', fujiStoreys: 42, shrinesAttuned: 2 });
   assert.equal(fujiPlan.headline, 'Climb 100F Mount Fuji');
   assert.equal(fujiPlan.steps[1].progressText, '42F/100F');
+});
+
+test('ASCII loading bridge arch curve and cooperative preload warmup report monotonic progress', async () => {
+  // 1. Symmetric arched taiko-bashi deck profile
+  const edgeY = 42;
+  const rise = 16;
+  assert.equal(computeBridgeDeckY(0, edgeY, rise), edgeY);
+  assert.equal(computeBridgeDeckY(1, edgeY, rise), edgeY);
+  assert.ok(Math.abs(computeBridgeDeckY(0.5, edgeY, rise) - (edgeY - rise)) < 0.001);
+  assert.ok(Math.abs(computeBridgeDeckY(0.25, edgeY, rise) - computeBridgeDeckY(0.75, edgeY, rise)) < 0.001);
+  assert.ok(computeBridgeSlope(0.2, edgeY, rise) < 0, 'Left half of arch must climb upward');
+  assert.ok(computeBridgeSlope(0.8, edgeY, rise) > 0, 'Right half of arch must descend downward');
+
+  // High-angle 3/4 diagonal canyon arch bridge + river underflow checks
+  const bStart = sampleCanyonBridgePoint(0);
+  const bMid = sampleCanyonBridgePoint(0.42);
+  const bStair = sampleCanyonBridgePoint(0.78);
+  const bEnd = sampleCanyonBridgePoint(1);
+  assert.ok(bStart.nx < 0 && bEnd.nx > 1, 'Canyon bridge must span edge-to-edge');
+  assert.ok(bMid.ny < bEnd.ny, 'Arch must sit above lower-right stair landing');
+  assert.equal(bMid.isStair, false, 'Central arched span uses smooth planks');
+  assert.equal(bStair.isStair, true, 'Lower-right flight uses descending wooden stairs');
+  assert.ok(
+    sampleCanyonRiverCenterX(0.1) > sampleCanyonRiverCenterX(0.9),
+    'Canyon river must flow diagonally from upper-right to lower-left under the bridge'
+  );
+
+  // 2. Real procedural texture & spawn terrain warmups run cleanly with non-zero output
+  const texChecksum = warmupProceduralTextures();
+  assert.ok(texChecksum > 0, 'Texture warmup must sample realm and monument wall shaders');
+  const world = new ProceduralWorld(20260417, 'sakura-edo');
+  const innerCount = warmupWorldTerrain(world, 'inner');
+  const outerCount = warmupWorldTerrain(world, 'outer');
+  assert.ok(innerCount >= 0 && outerCount >= 0);
+  assert.ok(world.getLoadedChunkCount() >= 9, 'Terrain warmup must populate spawn chunks');
+
+  // 3. Cooperative async warmup runner executes every step and reaches progress=1
+  const executedSteps: number[] = [];
+  const updates: number[] = [];
+  const stageLabels: string[] = [];
+  const finalInfo = await runGamePreloadWarmup({
+    host: {
+      warmupStepCount: WARMUP_STAGE_LABELS.length,
+      runWarmupStep: (idx) => {
+        executedSteps.push(idx);
+      },
+    },
+    onProgress: (info) => {
+      updates.push(info.progress);
+      stageLabels.push(info.stage);
+    },
+  });
+
+  assert.equal(finalInfo.completed, true);
+  assert.equal(finalInfo.progress, 1);
+  assert.ok(updates.length >= WARMUP_STAGE_LABELS.length);
+  for (let i = 1; i < updates.length; i++) {
+    assert.ok(updates[i] >= updates[i - 1], 'Warmup progress must never decrease');
+  }
+  assert.deepEqual(executedSteps, [1, 2, 3, 4, 5, 6, 7]);
+  assert.ok(stageLabels.every((s) => s.trim().length > 0), 'Every stage label must be readable text');
 });
 
 

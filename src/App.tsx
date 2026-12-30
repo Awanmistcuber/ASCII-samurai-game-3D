@@ -6,6 +6,7 @@ import { buildRealmGuidePlan } from './engine/guideway';
 import { GameOverModal } from './components/GameOverModal';
 import { HudLayoutEditor } from './components/HudLayoutEditor';
 import { HudOverlay } from './components/HudOverlay';
+import { LoadingScreen } from './components/LoadingScreen';
 import { PauseSettingsModal } from './components/PauseSettingsModal';
 import { PerfOverlay } from './components/PerfOverlay';
 import { RotateDeviceOverlay } from './components/RotateDeviceOverlay';
@@ -16,6 +17,7 @@ import { ZenMapsModal } from './components/ZenMapsModal';
 import { BESTIARY_ORDER, countUnlockedLegends } from './engine/compendium';
 import { SamuraiGameEngine } from './engine/gameEngine';
 import { HudLayoutConfig } from './engine/hudLayout';
+import { runGamePreloadWarmup, WARMUP_STAGE_LABELS } from './engine/preloadWarmup';
 import { RealmId, SwordId } from './engine/realms';
 import {
   deleteSlot,
@@ -155,6 +157,17 @@ export default function App() {
   const [perfOpen, setPerfOpen] = useState(false);
   const [layoutEditorOpen, setLayoutEditorOpen] = useState(false);
   const [draftHudLayout, setDraftHudLayout] = useState<HudLayoutConfig>({});
+  const [loadingState, setLoadingState] = useState<{
+    active: boolean;
+    progress: number;
+    stage: string;
+    ready: boolean;
+  }>({
+    active: true,
+    progress: 0,
+    stage: WARMUP_STAGE_LABELS[0],
+    ready: false,
+  });
 
   useEffect(() => {
     if (hud.phase === 'gameover') {
@@ -356,15 +369,37 @@ export default function App() {
       setHud(snapshot);
     });
     engineRef.current = engine;
+    engine.setLoadingBlocked(true);
     engine.mount(host);
     setSettings(engine.settings);
     refreshSlots();
 
+    const abortController = new AbortController();
+    void runGamePreloadWarmup({
+      host: engine,
+      signal: abortController.signal,
+      onProgress: (info) => {
+        if (abortController.signal.aborted) return;
+        setLoadingState((prev) => ({
+          ...prev,
+          progress: info.progress,
+          stage: info.stage,
+          ready: info.completed,
+        }));
+      },
+    });
+
     return () => {
+      abortController.abort();
       engine.unmount();
       engineRef.current = null;
     };
   }, [refreshSlots]);
+
+  const handleLoadingComplete = useCallback(() => {
+    engineRef.current?.setLoadingBlocked(false);
+    setLoadingState((prev) => ({ ...prev, active: false, ready: true, progress: 1 }));
+  }, []);
 
   // Freeze active combat simulation safely whenever a phone is held in portrait orientation
   useEffect(() => {
@@ -992,7 +1027,19 @@ export default function App() {
       <PerfOverlay visible={perfOpen} getMetrics={handleGetPerfMetrics} />
 
       {/* Mandatory Landscape Orientation Gate on Portrait Mobile Devices */}
-      {device.needsLandscapeRotation && <RotateDeviceOverlay phase={hud.phase} />}
+      {device.needsLandscapeRotation && !loadingState.active && (
+        <RotateDeviceOverlay phase={hud.phase} />
+      )}
+
+      {/* Full-Screen ASCII Bridge Loading Screen with Cooperative Background Warmup */}
+      {loadingState.active && (
+        <LoadingScreen
+          progress={loadingState.progress}
+          stage={loadingState.stage}
+          ready={loadingState.ready}
+          onComplete={handleLoadingComplete}
+        />
+      )}
     </main>
   );
 }

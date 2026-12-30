@@ -60,6 +60,12 @@ import {
   isInsideSpawnSafeZone,
   resolveActiveObjective,
 } from './progression';
+import {
+  WARMUP_STAGE_LABELS,
+  warmupProceduralTextures,
+  warmupTerminalBlit,
+  warmupWorldTerrain,
+} from './preloadWarmup';
 import { WolfensteinAsciiRenderer } from './raycaster3d';
 import {
   BushDisturbance,
@@ -321,6 +327,8 @@ export class SamuraiGameEngine {
   private touchTurnRate = 0;
   private orientationBlocked = false;
   private overlayPaused = false;
+  private loadingBlocked = false;
+  private warmupTerminal: AsciiTerminalBuffer | null = null;
   private lastWheelSwordAt = 0;
   private uiHandlers: {
     onRequestStart?: () => void;
@@ -1004,6 +1012,293 @@ export class SamuraiGameEngine {
     this.clearAllInputs();
     if (!paused && this.phase === 'playing') {
       this.canvas?.focus();
+    }
+  }
+
+  public setLoadingBlocked(blocked: boolean): void {
+    if (this.loadingBlocked === blocked) return;
+    this.loadingBlocked = blocked;
+    this.clearAllInputs();
+    if (!blocked) {
+      this.warmupTerminal = null;
+      this.terminal.invalidateAll();
+      this.lastTimestamp = performance.now();
+    }
+  }
+
+  public readonly warmupStepCount = WARMUP_STAGE_LABELS.length;
+
+  public runWarmupStep(stepIndex: number): void {
+    const getWarmupTerminal = (): AsciiTerminalBuffer => {
+      if (!this.warmupTerminal) {
+        const wt = new AsciiTerminalBuffer();
+        const targetW = Math.max(760, Math.min(1080, (this.terminal.cols || 140) * 6));
+        const targetH = Math.max(380, Math.min(620, (this.terminal.rows || 64) * 8));
+        wt.resizeForViewport(targetW, targetH, 'standard');
+        this.warmupTerminal = wt;
+      }
+      return this.warmupTerminal;
+    };
+
+    switch (stepIndex) {
+      case 1:
+        warmupWorldTerrain(this.world, 'inner');
+        break;
+      case 2:
+        warmupWorldTerrain(this.world, 'outer');
+        break;
+      case 3:
+        warmupProceduralTextures();
+        break;
+      case 4: {
+        // Warm 3D Wolfenstein raycaster hot loops (two angles + fast/standard lighting)
+        const wt = getWarmupTerminal();
+        this.visibleLightsScratch.length = 0;
+        this.world.collectVisibleLights(
+          this.world.spawnX - 22,
+          this.world.spawnY - 22,
+          this.world.spawnX + 22,
+          this.world.spawnY + 22,
+          this.visibleLightsScratch
+        );
+        const lights = this.visibleLightsScratch;
+        const angles = [-0.22, 1.15];
+        for (let ai = 0; ai < angles.length; ai++) {
+          this.raycaster.render(
+            wt,
+            this.world,
+            {
+              camX: this.world.spawnX - 1.2,
+              camY: this.world.spawnY + 0.5,
+              camAngle: angles[ai],
+              headBobOffset: 0,
+              timeOfDay: 0.72,
+              elapsedSec: 1.2 + ai * 0.4,
+              stance: this.stance,
+              slashProgress: 0,
+              slashComboStep: 0,
+              skillFlash: 0,
+              burstFlash: 0,
+              playerHitFlash: 0,
+              showKatana: true,
+              lightingFast: ai === 1,
+              inWater: false,
+              crocLeapOverlayProgress: 0,
+              weather: 'clear',
+              weatherIntensity: 0,
+              lightningFlash: 0,
+              season: this.seasonState.current,
+              snowBuildup: 0,
+              sakuraProximity: 0.4,
+              equippedSword: this.armory.equippedSword,
+              shieldActive: false,
+              shieldBlockFlash: 0,
+              portalWarpFlash: 0,
+              hitSparkTimer: 0,
+              parryActive: false,
+              parryFlash: 0,
+              riposteReady: false,
+              cycloneFlash: 0,
+              plungeFlash: 0,
+              verticalLiftOffset: 0,
+              playerElevationZ: 0,
+              canyonRainFill: 0,
+              waterRipples: this.waterRipples,
+              cactusSpikeFlash: 0,
+              submerged: false,
+              oxygenRatio: 1,
+              secretCaveUnlocked: false,
+              unlockedRealms: this.campaign.unlockedRealms,
+              portalsOpen: false,
+              valleyDeath: null,
+              summitViewpoint: false,
+              flashbangScreenFlash: 0,
+              flashbangRevealTimer: 0,
+              guidewayTarget: null,
+            },
+            lights,
+            [],
+            this.projectiles,
+            this.pActive,
+            this.pX,
+            this.pY,
+            this.pAge,
+            this.pLife,
+            this.pChar,
+            this.pR,
+            this.pG,
+            this.pB,
+            0,
+            [],
+            this.pZ,
+            this.battleDecals,
+            this.pGlow,
+            []
+          );
+        }
+        break;
+      }
+      case 5: {
+        // Warm 2.5D isometric environment + Sobel edge pass (cardinal + rotated angle)
+        const wt = getWarmupTerminal();
+        this.visibleLightsScratch.length = 0;
+        this.world.collectVisibleLights(
+          this.world.spawnX - 22,
+          this.world.spawnY - 22,
+          this.world.spawnX + 22,
+          this.world.spawnY + 22,
+          this.visibleLightsScratch
+        );
+        const lights = this.visibleLightsScratch;
+        const yaws = [0, 0.55];
+        for (let yi = 0; yi < yaws.length; yi++) {
+          this.isoRenderer.renderAsciiEnvironment(
+            wt,
+            this.world,
+            {
+              camX: this.world.spawnX + 0.5,
+              camY: this.world.spawnY + 0.5,
+              camZ: 0,
+              playerX: this.world.spawnX + 0.5,
+              playerY: this.world.spawnY + 0.5,
+              playerZ: 0,
+              playerGroundZ: 0,
+              playerAngle: -0.22,
+              walkDistance: 0.4,
+              timeOfDay: 0.72,
+              elapsedSec: 1.0 + yi * 0.3,
+              stance: this.stance,
+              slashProgress: 0,
+              slashComboStep: 0,
+              skillFlash: 0,
+              burstFlash: 0,
+              playerHitFlash: 0,
+              showHero: true,
+              equippedSword: this.armory.equippedSword,
+              shieldActive: false,
+              shieldBlockFlash: 0,
+              parryActive: false,
+              parryFlash: 0,
+              riposteReady: false,
+              cycloneFlash: 0,
+              plungeFlash: 0,
+              dashTimer: 0,
+              weather: 'clear',
+              weatherIntensity: 0,
+              lightningFlash: 0,
+              season: this.seasonState.current,
+              snowBuildup: 0,
+              canyonRainFill: 0,
+              waterRipples: this.waterRipples,
+              cactusSpikeFlash: 0,
+              submerged: false,
+              oxygenRatio: 1,
+              secretCaveUnlocked: false,
+              sakuraProximity: 0.4,
+              portalsOpen: false,
+              valleyDeath: null,
+              summitViewpoint: false,
+              isoYaw: 0,
+              isoYawRad: yaws[yi],
+              isoRotating: 0,
+              viewTransitionFlash: 0,
+              flashbangScreenFlash: 0,
+              flashbangRevealTimer: 0,
+              guidewayTarget: null,
+            },
+            lights,
+            this.battleDecals
+          );
+        }
+        break;
+      }
+      case 6: {
+        // Warm 2.5D crisp Canvas2D foreground hero & prop composite paths
+        if (typeof document !== 'undefined') {
+          const wt = getWarmupTerminal();
+          const off = document.createElement('canvas');
+          off.width = 640;
+          off.height = 360;
+          const offCtx = off.getContext('2d');
+          if (offCtx) {
+            this.isoRenderer.renderCrispForegroundHybrid(
+              offCtx,
+              off.width,
+              off.height,
+              wt,
+              this.world,
+              {
+                camX: this.world.spawnX + 0.5,
+                camY: this.world.spawnY + 0.5,
+                camZ: 0,
+                playerX: this.world.spawnX + 0.5,
+                playerY: this.world.spawnY + 0.5,
+                playerZ: 0,
+                playerGroundZ: 0,
+                playerAngle: -0.22,
+                walkDistance: 0.4,
+                timeOfDay: 0.72,
+                elapsedSec: 1.0,
+                stance: this.stance,
+                slashProgress: 0,
+                slashComboStep: 0,
+                skillFlash: 0,
+                burstFlash: 0,
+                playerHitFlash: 0,
+                showHero: true,
+                equippedSword: this.armory.equippedSword,
+                shieldActive: false,
+                shieldBlockFlash: 0,
+                parryActive: false,
+                parryFlash: 0,
+                riposteReady: false,
+                cycloneFlash: 0,
+                plungeFlash: 0,
+                dashTimer: 0,
+                weather: 'clear',
+                weatherIntensity: 0,
+                lightningFlash: 0,
+                season: this.seasonState.current,
+                snowBuildup: 0,
+                canyonRainFill: 0,
+                waterRipples: this.waterRipples,
+                cactusSpikeFlash: 0,
+                submerged: false,
+                oxygenRatio: 1,
+                secretCaveUnlocked: false,
+                sakuraProximity: 0.4,
+                portalsOpen: false,
+                valleyDeath: null,
+                summitViewpoint: false,
+                isoYaw: 0,
+                isoYawRad: 0,
+                isoRotating: 0,
+                viewTransitionFlash: 0,
+                flashbangScreenFlash: 0,
+                flashbangRevealTimer: 0,
+                guidewayTarget: null,
+              },
+              [],
+              this.projectiles,
+              [],
+              this.battleDecals,
+              undefined,
+              []
+            );
+          }
+        }
+        break;
+      }
+      case 7: {
+        // Warm bitmap glyph-blit path and release temporary warmup buffer
+        const wt = getWarmupTerminal();
+        warmupTerminalBlit(wt);
+        this.warmupTerminal = null;
+        this.terminal.invalidateAll();
+        break;
+      }
+      default:
+        break;
     }
   }
 
@@ -2775,6 +3070,9 @@ export class SamuraiGameEngine {
   }
 
   private handleKeyDown(e: KeyboardEvent): void {
+    if (this.loadingBlocked) {
+      return;
+    }
     if (
       e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLTextAreaElement ||
@@ -2951,6 +3249,11 @@ export class SamuraiGameEngine {
     }
 
     this.elapsedSec += dt;
+
+    if (this.loadingBlocked) {
+      this.rafId = requestAnimationFrame(this.loop);
+      return;
+    }
 
     const simStart = performance.now();
     if (this.phase === 'title') {
