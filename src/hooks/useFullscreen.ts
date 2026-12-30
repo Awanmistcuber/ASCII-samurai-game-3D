@@ -50,6 +50,30 @@ export function isStandaloneDisplayMode(): boolean {
   return false;
 }
 
+/** Detects iPhone / iPod / iPad (including iPadOS reporting MacIntel with touch). */
+export function isIosDeviceAgent(
+  userAgent?: string,
+  platform?: string,
+  maxTouchPoints?: number
+): boolean {
+  const ua = userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent || '' : '');
+  const plat = platform ?? (typeof navigator !== 'undefined' ? navigator.platform || '' : '');
+  const touches =
+    maxTouchPoints ?? (typeof navigator !== 'undefined' ? navigator.maxTouchPoints || 0 : 0);
+  if (/iPhone|iPod|iPad/i.test(ua)) return true;
+  return /Mac/i.test(plat) && touches > 1;
+}
+
+/** Gently collapses Safari's address bar on iPhone where HTML Fullscreen API is unavailable. */
+export function nudgeIosAddressBar(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.scrollTo(0, 1);
+  } catch {
+    // Ignore restricted scroll contexts
+  }
+}
+
 /**
  * Pure policy check: Android Chrome fires fullscreen exit on the first Back press.
  * Pause gameplay when fullscreen unexpectedly drops during active play.
@@ -129,6 +153,7 @@ export interface FullscreenController {
   isSupported: boolean;
   isStandalone: boolean;
   isFullscreen: boolean;
+  isIosDevice: boolean;
   enterFullscreen: (lockLandscape?: boolean) => Promise<boolean>;
   exitFullscreen: () => Promise<boolean>;
   toggleFullscreen: (lockLandscape?: boolean) => Promise<boolean>;
@@ -151,6 +176,7 @@ export function useFullscreen(options: UseFullscreenOptions = {}): FullscreenCon
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
     typeof document !== 'undefined' ? isFullscreenElementActive(document) : false
   );
+  const [isIosDevice] = useState<boolean>(() => isIosDeviceAgent());
 
   const prevFullscreenRef = useRef<boolean>(isFullscreen);
   const manualExitRef = useRef<boolean>(false);
@@ -230,6 +256,7 @@ export function useFullscreen(options: UseFullscreenOptions = {}): FullscreenCon
     isSupported,
     isStandalone,
     isFullscreen,
+    isIosDevice,
     enterFullscreen,
     exitFullscreen,
     toggleFullscreen,

@@ -1,15 +1,35 @@
 import React, { useState } from 'react';
 import { GamePhase } from '../engine/types';
-import { requestFullscreenSafe } from '../hooks/useFullscreen';
+import {
+  isFullscreenApiSupported,
+  nudgeIosAddressBar,
+  requestFullscreenSafe,
+} from '../hooks/useFullscreen';
 
 interface RotateDeviceOverlayProps {
   phase: GamePhase;
+  beforeLoading?: boolean;
+  isIosDevice?: boolean;
 }
 
-export const RotateDeviceOverlay: React.FC<RotateDeviceOverlayProps> = ({ phase }) => {
+export const RotateDeviceOverlay: React.FC<RotateDeviceOverlayProps> = ({
+  phase,
+  beforeLoading = false,
+  isIosDevice = false,
+}) => {
   const [hintText, setHintText] = useState<string | null>(null);
+  const canRequestApi =
+    typeof document !== 'undefined' && isFullscreenApiSupported(document);
 
   const handleTryLandscapeLock = async () => {
+    if (isIosDevice && !canRequestApi) {
+      nudgeIosAddressBar();
+      setHintText(
+        'Turn your iPhone sideways (turn off Portrait Orientation Lock in Control Center). For true full screen, tap Share → Add to Home Screen.'
+      );
+      return;
+    }
+
     try {
       await requestFullscreenSafe(true);
       const orientation = screen.orientation as ScreenOrientation & {
@@ -32,7 +52,7 @@ export const RotateDeviceOverlay: React.FC<RotateDeviceOverlayProps> = ({ phase 
       role="dialog"
       aria-modal="true"
       aria-labelledby="rotate-device-title"
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center text-center select-none safe-inset-modal"
+      className="fixed inset-0 z-[60] flex h-[100dvh] flex-col items-center justify-center text-center select-none safe-inset-modal"
       style={{
         background:
           'radial-gradient(circle at 50% 35%, rgba(44, 21, 24, 0.94) 0%, rgba(11, 10, 13, 0.98) 68%)',
@@ -121,8 +141,9 @@ export const RotateDeviceOverlay: React.FC<RotateDeviceOverlayProps> = ({ phase 
         </h1>
 
         <p className="mt-3 text-sm leading-relaxed text-[#cfc3b0]">
-          Turn your phone sideways to play with full battlefield visibility and dual-thumb touch
-          controls.
+          {beforeLoading
+            ? 'Turn your phone sideways first to start loading the valley and view the bridge in landscape.'
+            : 'Turn your phone sideways to play with full battlefield visibility and dual-thumb touch controls.'}
         </p>
 
         {phase === 'playing' && (
@@ -136,7 +157,9 @@ export const RotateDeviceOverlay: React.FC<RotateDeviceOverlayProps> = ({ phase 
           onClick={handleTryLandscapeLock}
           className="mt-5 w-full min-h-[46px] px-4 py-2.5 bg-[#c84b44] hover:bg-[#dc5850] active:scale-[0.98] text-[#fdf8f0] text-sm font-semibold tracking-wide rounded-sm transition-transform cursor-pointer"
         >
-          Switch to Fullscreen Landscape
+          {isIosDevice && !canRequestApi
+            ? 'How to Rotate & Full Screen'
+            : 'Switch to Fullscreen Landscape'}
         </button>
 
         {hintText && (

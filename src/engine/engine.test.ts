@@ -15,6 +15,8 @@ import {
   warmupProceduralTextures,
   warmupWorldTerrain,
 } from './preloadWarmup';
+import { isIosDeviceAgent } from '../hooks/useFullscreen';
+import { classifyViewportDevice } from '../hooks/useViewportDevice';
 import {
   ARCHETYPE_DEATH_STYLES,
   BattleDecalSystem,
@@ -4739,6 +4741,70 @@ test('ASCII loading bridge arch curve and cooperative preload warmup report mono
   }
   assert.deepEqual(executedSteps, [1, 2, 3, 4, 5, 6, 7]);
   assert.ok(stageLabels.every((s) => s.trim().length > 0), 'Every stage label must be readable text');
+});
+
+test('Device classification keeps laptops out of mobile fullscreen and gates portrait phones before loading', () => {
+  // 1366x768 laptop (non-touch)
+  const laptop = classifyViewportDevice({
+    width: 1366,
+    height: 768,
+    hasTouch: false,
+    coarsePointer: false,
+    canHover: true,
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+    platform: 'MacIntel',
+    maxTouchPoints: 0,
+  });
+  assert.equal(laptop.isMobileOrTablet, false);
+  assert.equal(laptop.isPhone, false);
+  assert.equal(laptop.isTablet, false);
+
+  // Touchscreen Windows laptop (hasTouch=true, fine pointer + hover)
+  const touchLaptop = classifyViewportDevice({
+    width: 1280,
+    height: 720,
+    hasTouch: true,
+    coarsePointer: false,
+    canHover: true,
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    platform: 'Win32',
+    maxTouchPoints: 10,
+  });
+  assert.equal(touchLaptop.isMobileOrTablet, false);
+
+  // iPhone portrait -> must rotate to landscape BEFORE loading screen starts
+  const iphonePortrait = classifyViewportDevice({
+    width: 390,
+    height: 844,
+    hasTouch: true,
+    coarsePointer: true,
+    canHover: false,
+    userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X)',
+    platform: 'iPhone',
+    maxTouchPoints: 5,
+  });
+  assert.equal(iphonePortrait.isPhone, true);
+  assert.equal(iphonePortrait.isMobileOrTablet, true);
+  assert.equal(iphonePortrait.needsLandscapeRotation, true);
+
+  // iPad landscape -> tablet fullscreen eligible
+  const ipad = classifyViewportDevice({
+    width: 1024,
+    height: 768,
+    hasTouch: true,
+    coarsePointer: true,
+    canHover: false,
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+    platform: 'MacIntel',
+    maxTouchPoints: 5,
+  });
+  assert.equal(ipad.isTablet, true);
+  assert.equal(ipad.isMobileOrTablet, true);
+
+  // iOS helper detection
+  assert.equal(isIosDeviceAgent('iPhone OS 17', 'iPhone', 5), true);
+  assert.equal(isIosDeviceAgent('Macintosh', 'MacIntel', 5), true);
+  assert.equal(isIosDeviceAgent('Macintosh', 'MacIntel', 0), false);
 });
 
 

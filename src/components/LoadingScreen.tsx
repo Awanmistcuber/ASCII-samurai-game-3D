@@ -23,15 +23,6 @@ interface BoulderSpec {
   seed: number;
 }
 
-interface BushSpec {
-  nx: number;
-  ny: number;
-  rx: number;
-  ry: number;
-  seed: number;
-  fireflyCount: number;
-}
-
 interface FireflySpec {
   homeNx: number;
   homeNy: number;
@@ -40,17 +31,18 @@ interface FireflySpec {
   phase: number;
   blinkSpeed: number;
   driftSpeed: number;
-  onBushTop: boolean;
-  limeTint: boolean;
+  paleSage: boolean;
 }
 
-interface GrassBladeSpec {
-  baseC: number;
-  baseR: number;
-  height: number; // 3 or 4 stacked sharp vertical ASCII chars
+interface NeedleBladeSpec {
+  nx: number;
+  ny: number;
+  segments: number; // 3 or 4 stacked sharp ASCII blade strokes
+  baseAngle: number; // subtle wild grass lean variation (radians)
   phase: number;
-  bright: boolean; // alternates light green & dark green clumps
-  leanBias: number;
+  tier: 0 | 1 | 2; // 0 = deep dark shadow, 1 = mid sage-emerald, 2 = bright light green
+  glyphKind: 0 | 1 | 2; // 0 = '/', 1 = '|', 2 = '\'
+  scale: number;
 }
 
 interface MistMoteSpec {
@@ -74,7 +66,6 @@ interface StarSpec {
 const FONT_FAMILY =
   '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
 
-/** Rocky boulders perched in the upper-right and lower-left rapids. */
 const RIVER_BOULDERS: readonly BoulderSpec[] = [
   { nx: 0.72, ny: 0.24, rx: 0.042, ry: 0.036, seed: 11 },
   { nx: 0.81, ny: 0.29, rx: 0.032, ry: 0.028, seed: 23 },
@@ -86,24 +77,6 @@ const RIVER_BOULDERS: readonly BoulderSpec[] = [
   { nx: 0.26, ny: 0.84, rx: 0.046, ry: 0.038, seed: 97 },
   { nx: 0.14, ny: 0.90, rx: 0.034, ry: 0.030, seed: 109 },
   { nx: 0.50, ny: 0.83, rx: 0.030, ry: 0.026, seed: 127 },
-];
-
-/** Rounded lush green ASCII bushes crowning both grass banks, each topped with fireflies. */
-const MEADOW_BUSHES: readonly BushSpec[] = [
-  // Upper-left lush grass bank behind/around the bridge arch
-  { nx: 0.07, ny: 0.23, rx: 0.056, ry: 0.046, seed: 101, fireflyCount: 3 },
-  { nx: 0.20, ny: 0.15, rx: 0.052, ry: 0.042, seed: 113, fireflyCount: 3 },
-  { nx: 0.33, ny: 0.24, rx: 0.060, ry: 0.048, seed: 127, fireflyCount: 4 },
-  { nx: 0.48, ny: 0.16, rx: 0.048, ry: 0.039, seed: 139, fireflyCount: 3 },
-  { nx: 0.12, ny: 0.60, rx: 0.058, ry: 0.048, seed: 151, fireflyCount: 3 },
-  { nx: 0.25, ny: 0.62, rx: 0.045, ry: 0.038, seed: 163, fireflyCount: 2 },
-  { nx: 0.05, ny: 0.72, rx: 0.046, ry: 0.040, seed: 179, fireflyCount: 3 },
-  // Lower-right lush grass bank flanking the wooden stair landing
-  { nx: 0.91, ny: 0.48, rx: 0.056, ry: 0.046, seed: 191, fireflyCount: 3 },
-  { nx: 0.84, ny: 0.56, rx: 0.048, ry: 0.040, seed: 211, fireflyCount: 3 },
-  { nx: 0.68, ny: 0.82, rx: 0.062, ry: 0.050, seed: 223, fireflyCount: 4 },
-  { nx: 0.82, ny: 0.86, rx: 0.054, ry: 0.044, seed: 239, fireflyCount: 3 },
-  { nx: 0.94, ny: 0.64, rx: 0.046, ry: 0.038, seed: 251, fireflyCount: 2 },
 ];
 
 const POST_T_VALUES: readonly number[] = [
@@ -130,19 +103,19 @@ function createMistMotes(count: number): MistMoteSpec[] {
     s = (s * 48271) % 2147483647;
     return (s - 1) / 2147483646;
   };
-  const glyphs = ['.', '*', '~', ','];
+  const glyphs = ['.', '*', 'o', ','];
   const tints = [
-    'rgba(186, 230, 253, 0.40)',
-    'rgba(167, 243, 208, 0.36)',
-    'rgba(253, 224, 71, 0.34)',
-    'rgba(134, 239, 172, 0.34)',
+    'rgba(226, 232, 240, 0.38)',
+    'rgba(187, 247, 208, 0.36)',
+    'rgba(254, 249, 195, 0.34)',
+    'rgba(167, 243, 208, 0.32)',
   ];
   for (let i = 0; i < count; i++) {
     out.push({
       x: rand(),
       y: rand(),
-      vx: -0.025 - rand() * 0.028,
-      vy: 0.020 + rand() * 0.026,
+      vx: -0.022 - rand() * 0.025,
+      vy: 0.018 + rand() * 0.024,
       glyph: glyphs[i % glyphs.length],
       tint: tints[i % tints.length],
       phase: rand() * Math.PI * 2,
@@ -170,7 +143,68 @@ function createNightStars(count: number): StarSpec[] {
   return out;
 }
 
-/** Builds fireflies perched/hovering atop every bush plus roaming field fireflies over grass. */
+/**
+ * Generates overlapping needle-thin tall grass tufts at continuous staggered
+ * coordinates (3–4 stacked |, /, \ strokes) against deep black negative space.
+ */
+function buildNeedleGrassField(targetCount: number): NeedleBladeSpec[] {
+  const blades: NeedleBladeSpec[] = [];
+  let s = 73319;
+  const rand = () => {
+    s = (s * 48271) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+
+  let attempts = 0;
+  while (blades.length < targetCount && attempts < targetCount * 4) {
+    attempts++;
+    const nx = rand();
+    const ny = 0.04 + rand() * 0.96;
+    const riverCx = sampleCanyonRiverCenterX(ny);
+    const halfW = riverHalfWidthAt(ny);
+    // Stay strictly on the riverbanks outside the rushing water channel
+    if (Math.abs(nx - riverCx) < halfW + 0.015) continue;
+
+    // Group blades subtly into rich organic meadow clumps
+    const patch =
+      Math.sin(nx * 15.5 + ny * 9.5) * 0.5 +
+      Math.cos(nx * 27.0 - ny * 19.0) * 0.5;
+    const rVal = rand();
+    const tier: 0 | 1 | 2 =
+      patch + (rVal - 0.5) * 0.72 > 0.36
+        ? 2 // crisp pale light green tips
+        : patch + (rVal - 0.5) * 0.65 > -0.18
+        ? 1 // muted sage-emerald mid blades
+        : 0; // deep dark shadow grass
+
+    // Bristling natural angles: mostly slightly combed right/upright with stray opposing '\'
+    const dirRoll = rand();
+    const glyphKind: 0 | 1 | 2 = dirRoll < 0.44 ? 0 : dirRoll < 0.80 ? 1 : 2;
+    const baseAngle =
+      glyphKind === 0
+        ? 0.14 + rand() * 0.22
+        : glyphKind === 2
+        ? -0.14 - rand() * 0.22
+        : (rand() - 0.5) * 0.14;
+
+    blades.push({
+      nx,
+      ny,
+      segments: rand() > 0.44 ? 4 : 3,
+      baseAngle,
+      phase: rand() * Math.PI * 2,
+      tier,
+      glyphKind,
+      scale: 0.86 + rand() * 0.34,
+    });
+  }
+
+  // Painter's depth order: deep dark blades first, luminous light-green tips on top
+  blades.sort((a, b) => a.ny - b.ny || a.tier - b.tier);
+  return blades;
+}
+
+/** Builds soft, gentle fireflies drifting calmly across both lush grass banks. */
 function createFireflies(): FireflySpec[] {
   const out: FireflySpec[] = [];
   let s = 65537;
@@ -179,88 +213,29 @@ function createFireflies(): FireflySpec[] {
     return (s - 1) / 2147483646;
   };
 
-  // 1. Bush-top fireflies hovering right on top of each green bush canopy
-  for (let bi = 0; bi < MEADOW_BUSHES.length; bi++) {
-    const b = MEADOW_BUSHES[bi];
-    for (let fi = 0; fi < b.fireflyCount; fi++) {
-      const spread = (fi - (b.fireflyCount - 1) * 0.5) * (b.rx * 0.58);
-      out.push({
-        homeNx: b.nx + spread + (rand() - 0.5) * b.rx * 0.3,
-        homeNy: b.ny - b.ry * (0.72 + rand() * 0.42),
-        driftX: 0.008 + rand() * 0.009,
-        driftY: 0.007 + rand() * 0.008,
-        phase: rand() * Math.PI * 2,
-        blinkSpeed: 1.8 + rand() * 2.2,
-        driftSpeed: 0.8 + rand() * 1.0,
-        onBushTop: true,
-        limeTint: fi % 2 === 0,
-      });
-    }
-  }
-
-  // 2. Field fireflies wandering closely over both lush grass meadows
   let attempts = 0;
   let placed = 0;
-  while (placed < 34 && attempts < 220) {
+  while (placed < 46 && attempts < 320) {
     attempts++;
     const nx = 0.03 + rand() * 0.94;
-    const ny = 0.08 + rand() * 0.84;
+    const ny = 0.06 + rand() * 0.88;
     const riverCx = sampleCanyonRiverCenterX(ny);
     const halfW = riverHalfWidthAt(ny);
-    if (Math.abs(nx - riverCx) < halfW + 0.03) continue; // stay near the grass areas!
+    if (Math.abs(nx - riverCx) < halfW + 0.025) continue;
     out.push({
       homeNx: nx,
       homeNy: ny,
       driftX: 0.015 + rand() * 0.018,
-      driftY: 0.010 + rand() * 0.014,
+      driftY: 0.010 + rand() * 0.013,
       phase: rand() * Math.PI * 2,
-      blinkSpeed: 1.4 + rand() * 2.4,
-      driftSpeed: 0.5 + rand() * 0.9,
-      onBushTop: false,
-      limeTint: rand() > 0.42,
+      blinkSpeed: 1.2 + rand() * 1.6,
+      driftSpeed: 0.45 + rand() * 0.7,
+      paleSage: rand() > 0.48,
     });
     placed++;
   }
 
   return out;
-}
-
-/**
- * Generates a dense carpet of sharp tall 3–4 row vertical ASCII grass blades
- * across both riverbanks so the fields look lushly filled with swaying grass.
- */
-function buildGrassField(cols: number, rows: number): GrassBladeSpec[] {
-  const blades: GrassBladeSpec[] = [];
-  for (let r = 1; r < rows; r++) {
-    const ny = (r + 0.5) / rows;
-    const riverCx = sampleCanyonRiverCenterX(ny);
-    const halfW = riverHalfWidthAt(ny);
-    for (let c = 0; c < cols; c++) {
-      const nx = (c + 0.5) / cols;
-      const distFromRiver = Math.abs(nx - riverCx);
-      // Leave river + thin rocky wet bank rim free of tall blades
-      if (distFromRiver < halfW + 0.022) continue;
-
-      const h = hashCell(c * 3 + 7, r * 5 + 13);
-      // Keep ~92% coverage so the field looks genuinely packed & filled with grass
-      if (h > 0.92) continue;
-
-      // Alternate vibrant light green & lush dark green clumps via smooth field patch noise
-      const patch =
-        Math.sin(nx * 14.5 + ny * 9.0) * 0.5 +
-        Math.cos(nx * 23.0 - ny * 17.0) * 0.5;
-      const height = h > 0.42 ? 4 : 3; // strictly 3 or 4 stacked vertical chars!
-      blades.push({
-        baseC: c,
-        baseR: r,
-        height,
-        phase: h * Math.PI * 2 + c * 0.23 + r * 0.17,
-        bright: patch + (h - 0.5) * 0.55 > 0.02,
-        leanBias: (hashCell(c + 19, r + 41) - 0.5) * 0.22,
-      });
-    }
-  }
-  return blades;
 }
 
 function slopeGlyph(dx: number, dy: number): string {
@@ -271,18 +246,10 @@ function slopeGlyph(dx: number, dy: number): string {
   return dx * dy > 0 ? '\\' : '/';
 }
 
-/**
- * Computes half the deck's screen-vertical thickness for the high-angle 3/4 view.
- * Slightly widens toward the lower-right foreground for natural perspective depth.
- */
 function bridgeHalfDeckNormY(t: number): number {
   return 0.044 + t * 0.028;
 }
 
-/**
- * Draws the 2.5D samurai hero styled after IsometricHybridRenderer's
- * drawCrispSamuraiHero, depth-sorted inside the curved wooden bridge walkway.
- */
 function drawBridgeSamurai25D(
   ctx: CanvasRenderingContext2D,
   footX: number,
@@ -491,9 +458,8 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     const motes = createMistMotes(30);
     const fireflies = createFireflies();
 
-    let cachedCols = 0;
-    let cachedRows = 0;
-    let grassBlades: GrassBladeSpec[] = [];
+    let grassBlades: NeedleBladeSpec[] = [];
+    let lastBladeTarget = 0;
 
     let rafId = 0;
     let lastTs = performance.now();
@@ -511,18 +477,29 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     let dpr = Math.min(2, window.devicePixelRatio || 1);
 
     const resize = () => {
-      cssW = Math.max(320, window.innerWidth);
-      cssH = Math.max(240, window.innerHeight);
+      const vp = window.visualViewport;
+      cssW = Math.max(320, Math.round(vp?.width || window.innerWidth));
+      cssH = Math.max(220, Math.round(vp?.height || window.innerHeight));
       dpr = Math.min(2, window.devicePixelRatio || 1);
       canvas.width = Math.round(cssW * dpr);
       canvas.height = Math.round(cssH * dpr);
       canvas.style.width = `${cssW}px`;
       canvas.style.height = `${cssH}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // Dense lush overlapping grass blade count filling both banks cleanly
+      const compact = cssH <= 480;
+      const bladeTarget = compact ? 1480 : 2380;
+      if (bladeTarget !== lastBladeTarget) {
+        lastBladeTarget = bladeTarget;
+        grassBlades = buildNeedleGrassField(bladeTarget);
+      }
     };
 
     resize();
     window.addEventListener('resize', resize);
+    window.addEventListener('orientationchange', resize);
+    window.visualViewport?.addEventListener('resize', resize);
 
     const render = (ts: number) => {
       const rawDt = (ts - lastTs) / 1000;
@@ -566,26 +543,15 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         }
       }
 
-      // Responsive dense ASCII monospace grid spanning the full viewport
-      const cols = Math.max(82, Math.min(176, Math.round(cssW / 8.8)));
+      // Responsive dense ASCII monospace grid spanning the full landscape viewport
+      const cols = Math.max(76, Math.min(176, Math.round(cssW / (cssH <= 460 ? 8.2 : 8.8))));
       const cellW = cssW / cols;
-      const cellH = Math.max(10, Math.min(16, cellW * 1.56));
-      const rows = Math.max(28, Math.ceil(cssH / cellH));
+      const cellH = Math.max(9.5, Math.min(16, cellW * 1.54));
+      const rows = Math.max(24, Math.ceil(cssH / cellH));
       const fontSize = Math.max(9, Math.round(cellH * 0.90));
 
-      if (cols !== cachedCols || rows !== cachedRows) {
-        cachedCols = cols;
-        cachedRows = rows;
-        grassBlades = buildGrassField(cols, rows);
-      }
-
-      // Night-time lush meadow & river ambient backdrop
-      const bgGrad = ctx.createLinearGradient(0, 0, cssW * 0.45, cssH);
-      bgGrad.addColorStop(0, '#051109');
-      bgGrad.addColorStop(0.45, '#071710');
-      bgGrad.addColorStop(0.78, '#081b24');
-      bgGrad.addColorStop(1, '#040a10');
-      ctx.fillStyle = bgGrad;
+      // Deep midnight-black charcoal canvas (inspired by reference image's stark high-contrast night bed!)
+      ctx.fillStyle = '#04070b';
       ctx.fillRect(0, 0, cssW, cssH);
 
       ctx.font = `${fontSize}px ${FONT_FAMILY}`;
@@ -610,17 +576,13 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         c1: number,
         r1: number,
         color: string,
-        charOverride?: string,
-        bgColor?: string
+        charOverride?: string
       ) => {
         const steps = Math.max(1, Math.ceil(Math.max(Math.abs(c1 - c0), Math.abs(r1 - r0)) * 1.35));
         const glyph = charOverride ?? slopeGlyph(c1 - c0, r1 - r0);
         for (let i = 0; i <= steps; i++) {
           const u = i / steps;
-          const cc = Math.round(c0 + (c1 - c0) * u);
-          const rr = Math.round(r0 + (r1 - r0) * u);
-          if (bgColor) fillCellBg(cc, rr, bgColor);
-          put(cc, rr, glyph, color);
+          put(Math.round(c0 + (c1 - c0) * u), Math.round(r0 + (r1 - r0) * u), glyph, color);
         }
       };
 
@@ -632,22 +594,22 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         }
       );
 
-      // 1. Soft moonlight pool entering upper-right canyon gap
+      // Soft cool moonlight entering the upper-right gorge opening
       const moonGlow = ctx.createRadialGradient(
-        cssW * 0.86,
-        cssH * 0.08,
+        cssW * 0.84,
+        cssH * 0.10,
         10,
-        cssW * 0.86,
-        cssH * 0.08,
-        Math.max(cssW, cssH) * 0.56
+        cssW * 0.84,
+        cssH * 0.10,
+        Math.max(cssW, cssH) * 0.50
       );
-      moonGlow.addColorStop(0, 'rgba(186, 224, 255, 0.14)');
-      moonGlow.addColorStop(0.4, 'rgba(100, 180, 160, 0.05)');
-      moonGlow.addColorStop(1, 'rgba(10, 20, 18, 0)');
+      moonGlow.addColorStop(0, 'rgba(186, 224, 255, 0.12)');
+      moonGlow.addColorStop(0.45, 'rgba(72, 130, 128, 0.04)');
+      moonGlow.addColorStop(1, 'rgba(4, 7, 11, 0)');
       ctx.fillStyle = moonGlow;
       ctx.fillRect(0, 0, cssW, cssH);
 
-      // Precompute bridge vertical position per column for river arch shadow
+      // Precompute bridge near-edge vertical position per column for arch shadow on water
       const bridgeNearCache: number[] = new Array(cols);
       for (let c = 0; c < cols; c++) {
         const nx = c / Math.max(1, cols - 1);
@@ -660,7 +622,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         bridgeNearCache[c] = bp.ny + bridgeHalfDeckNormY(bestT);
       }
 
-      // 2. PASS 1: DEEP GREEN MEADOW BASE FILL, ROCKY WET SHORE, RUSHING RIVER & BOULDERS
+      // 1. PASS 1: RUSHING DIAGONAL RIVER, WET BOULDERS & SUBTLE ROCKY SHORE RIM
       for (let r = 0; r < rows; r++) {
         const ny = (r + 0.5) / rows;
         const riverCx = sampleCanyonRiverCenterX(ny);
@@ -671,7 +633,6 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
           const distToRiver = Math.abs(nx - riverCx);
           const n = hashCell(c, r);
 
-          // River boulders
           let onBoulder = false;
           let boulderFoam = false;
           let boulderShade = 0;
@@ -711,7 +672,6 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
             continue;
           }
 
-          // Diagonal mountain river flowing upper-right -> lower-left under the bridge
           if (distToRiver < riverHalfW) {
             const bankProx = distToRiver / Math.max(0.01, riverHalfW);
             const flowAlong = (ny * 26 - nx * 16) - elapsedSec * 5.8;
@@ -763,98 +723,81 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
               color = `rgba(56, 134, 174, ${(0.54 * underShadow).toFixed(2)})`;
             } else if (bankProx > 0.80) {
               ch = n > 0.5 ? '_' : '-';
-              color = `rgba(128, 172, 192, ${(0.36 * underShadow).toFixed(2)})`;
+              color = `rgba(128, 172, 192, ${(0.34 * underShadow).toFixed(2)})`;
             } else {
               ch = n > 0.62 ? '.' : '_';
-              color = `rgba(22, 62, 92, ${(0.46 * underShadow).toFixed(2)})`;
+              color = `rgba(22, 62, 92, ${(0.44 * underShadow).toFixed(2)})`;
             }
             put(c, r, ch, color);
-          } else {
-            const isWestBank = nx < riverCx;
-            const bankEdge = distToRiver - riverHalfW;
-            if (bankEdge < 0.022) {
-              // Thin mossy dark stone rim hugging the rushing river
-              fillCellBg(c, r, 'rgba(10, 26, 18, 0.86)');
-              put(c, r, isWestBank ? '\\' : '/', 'rgba(94, 146, 122, 0.62)');
-            } else {
-              // Dense lush meadow turf underlay so grass field reads completely FULL!
-              const patch = Math.sin(nx * 13 + ny * 9) + Math.cos(nx * 21 - ny * 14);
-              const bgShade =
-                patch > 0.45
-                  ? 'rgba(18, 56, 28, 0.72)'
-                  : patch > -0.35
-                  ? 'rgba(12, 42, 22, 0.76)'
-                  : 'rgba(8, 28, 16, 0.82)';
-              fillCellBg(c, r, bgShade);
-              // Short dark ground stubble under tall 3-4 row blades
-              put(c, r, n > 0.5 ? '|' : '.', patch > 0.2 ? 'rgba(34, 118, 58, 0.58)' : 'rgba(20, 74, 38, 0.56)');
-            }
+          } else if (distToRiver - riverHalfW < 0.018) {
+            // Subtle dark mossy shoreline border right against the water
+            put(c, r, nx < riverCx ? '\\' : '/', 'rgba(64, 106, 86, 0.45)');
           }
         }
       }
 
-      // 3. PASS 2: DENSE FIELD OF TALL, SHARP 3-4 ROW VERTICAL ASCII GRASS (|, /, \) MOVING IN THE WIND!
+      // 2. PASS 2: STAGGERED NEEDLE-SHARP 3–4 SEGMENT TALL ASCII GRASS (|, /, \) ON DEEP BLACK GROUND
+      // Directly inspired by the bristling, wind-swept painterly blade clusters in the reference!
+      const bladeStepPx = Math.max(5.5, Math.min(9.5, cssH / 62));
+      const bladeGlyphs = ['/', '|', '\\'] as const;
+      const tierColors: readonly [string, string, string] = [
+        'rgba(24, 62, 38, 0.82)', // deep dark forest shadow green
+        'rgba(58, 128, 78, 0.88)', // mid sage-emerald green
+        'rgba(134, 214, 148, 0.94)', // crisp pale light green tips
+      ];
+
+      ctx.font = `600 ${Math.max(9, Math.round(bladeStepPx * 1.15))}px ${FONT_FAMILY}`;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'center';
+
       for (let i = 0; i < grassBlades.length; i++) {
         const b = grassBlades[i];
-        const bx = (b.baseC + 0.5) / cols;
-        const by = (b.baseR + 0.5) / rows;
-        // Coherent sweeping wind wave blowing diagonally across the meadows
+        const baseX = b.nx * cssW;
+        const baseY = b.ny * cssH;
         const gust =
-          Math.sin(elapsedSec * 2.15 - bx * 7.8 + by * 2.4 + b.phase * 0.14) * 0.72 +
-          Math.sin(elapsedSec * 3.85 - bx * 14.0 + b.phase * 0.35) * 0.28;
-        const localWind = gust + b.leanBias;
+          Math.sin(elapsedSec * 2.1 - b.nx * 7.5 + b.ny * 2.1 + b.phase * 0.16) * 0.28 +
+          Math.sin(elapsedSec * 3.7 - b.nx * 14.2 + b.phase * 0.4) * 0.12;
+        const stepH = bladeStepPx * b.scale;
 
-        let curC = b.baseC;
-        for (let seg = 0; seg < b.height; seg++) {
-          const frac = (seg + 1) / b.height; // 0.25 -> 1.0 (root -> sharp tip)
-          const r = b.baseR - seg;
-          if (r < 0) break;
+        // Slightly shift character glyph dynamically with strong gusts while preserving wild variety
+        let ch: string = bladeGlyphs[b.glyphKind];
+        const totalLean = b.baseAngle + gust;
+        if (totalLean > 0.26) ch = '/';
+        else if (totalLean < -0.26) ch = '\\';
+        else if (Math.abs(totalLean) < 0.10) ch = '|';
 
-          // Keep straight crisp vertical '|' near root and bend sharply into '/' or '\' higher up as wind blows!
-          const bend = localWind * frac * frac;
-          let glyph = '|';
-          if (bend > 0.24) {
-            glyph = '/';
-            if (seg >= 2 && bend > 0.62) curC += 1;
-          } else if (bend < -0.24) {
-            glyph = '\\';
-            if (seg >= 2 && bend < -0.62) curC -= 1;
-          }
+        for (let seg = 0; seg < b.segments; seg++) {
+          const frac = seg / (b.segments - 0.5);
+          const bend = totalLean * (1 + frac * 1.15);
+          const sx = baseX + Math.sin(bend) * (seg * stepH * 0.62);
+          const sy = baseY - seg * stepH * 0.88;
 
-          // Don't let tips bend out into the middle of the rushing river
-          const tipNx = (curC + 0.5) / cols;
-          const tipNy = (r + 0.5) / rows;
-          if (Math.abs(tipNx - sampleCanyonRiverCenterX(tipNy)) < riverHalfWidthAt(tipNy) + 0.008) {
+          // Keep blades outside the open river water channel
+          const tipNx = sx / cssW;
+          const tipNy = sy / cssH;
+          if (Math.abs(tipNx - sampleCanyonRiverCenterX(tipNy)) < riverHalfWidthAt(tipNy) + 0.004) {
             break;
           }
 
-          // Vivid dark-green roots transitioning up to bright moonlit light-green blade tips!
-          let color: string;
-          if (b.bright) {
-            color =
-              seg === 0
-                ? 'rgba(21, 128, 61, 0.88)' // deep green base
-                : seg === 1
-                ? 'rgba(34, 197, 94, 0.90)' // emerald mid
-                : seg === 2
-                ? 'rgba(74, 222, 128, 0.94)' // light green upper
-                : 'rgba(134, 239, 172, 0.96)'; // crisp bright light green tip
+          // Roots darken slightly while tips glow light green (deep high-contrast texture!)
+          if (b.tier === 2 && seg === b.segments - 1) {
+            ctx.fillStyle = 'rgba(176, 236, 188, 0.96)';
+          } else if (seg === 0) {
+            ctx.fillStyle =
+              b.tier === 0 ? 'rgba(14, 38, 24, 0.78)' : b.tier === 1 ? 'rgba(28, 76, 46, 0.84)' : 'rgba(46, 118, 68, 0.86)';
           } else {
-            color =
-              seg === 0
-                ? 'rgba(12, 68, 36, 0.86)' // rich dark forest green base
-                : seg === 1
-                ? 'rgba(20, 96, 48, 0.88)' // dark green mid
-                : seg === 2
-                ? 'rgba(22, 138, 64, 0.92)' // lush green upper
-                : 'rgba(74, 200, 108, 0.90)'; // softly lit green tip
+            ctx.fillStyle = tierColors[b.tier];
           }
-
-          put(curC, r, glyph, color);
+          ctx.fillText(ch, sx, sy);
         }
       }
 
-      // 4. Subtle twinkling night stars peeking through the upper-right sky opening
+      // Restore crisp monospace grid alignment for sky stars, bushes, bridge & water
+      ctx.font = `${fontSize}px ${FONT_FAMILY}`;
+      ctx.textBaseline = 'top';
+      ctx.textAlign = 'left';
+
+      // 3. Subtle twinkling stars peeking through the upper-right sky opening
       for (let i = 0; i < stars.length; i++) {
         const st = stars[i];
         const sc = Math.floor(st.nx * cols);
@@ -863,52 +806,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         put(sc, sr, st.glyph, `rgba(219, 234, 254, ${(0.28 + tw * 0.55).toFixed(2)})`);
       }
 
-      // 5. PASS 3: LUSH ROUNDED GREEN ASCII BUSHES NESTLED IN THE GRASS FIELDS
-      const bushGlyphs = ['@', '#', '&', '%', '*', 'w', 'v'];
-      for (let bi = 0; bi < MEADOW_BUSHES.length; bi++) {
-        const bush = MEADOW_BUSHES[bi];
-        const minC = Math.max(0, Math.floor((bush.nx - bush.rx * 1.15) * cols));
-        const maxC = Math.min(cols - 1, Math.ceil((bush.nx + bush.rx * 1.15) * cols));
-        const minR = Math.max(0, Math.floor((bush.ny - bush.ry * 1.15) * rows));
-        const maxR = Math.min(rows - 1, Math.ceil((bush.ny + bush.ry * 1.15) * rows));
-        const rustle = Math.sin(elapsedSec * 2.2 + bush.seed) * 0.08;
-
-        for (let r = minR; r <= maxR; r++) {
-          const ny = (r + 0.5) / rows;
-          for (let c = minC; c <= maxC; c++) {
-            const nx = (c + 0.5) / cols;
-            const dx = (nx - bush.nx) / bush.rx;
-            const dy = (ny - bush.ny) / bush.ry;
-            const edgeWave = 0.14 * Math.sin(Math.atan2(dy, dx) * 5 + bush.seed + rustle * 4);
-            const d = Math.hypot(dx, dy) + edgeWave;
-            if (d > 1.0) continue;
-
-            // Grounded shadow base -> dark green core -> vibrant light green crown on top!
-            const crown = Math.max(0, Math.min(1, 0.52 - dy * 0.62 + (1 - d) * 0.18));
-            const n = hashCell(c + bush.seed, r);
-            fillCellBg(
-              c,
-              r,
-              crown > 0.55 ? 'rgba(18, 72, 34, 0.94)' : 'rgba(9, 36, 18, 0.95)'
-            );
-            const ch =
-              d > 0.80 && dy < -0.15
-                ? n > 0.5 ? '^' : '*'
-                : bushGlyphs[(Math.floor(n * bushGlyphs.length) + bi) % bushGlyphs.length];
-            const col =
-              crown > 0.78
-                ? '#86efac' // bright light green sunlit/moonlit crown
-                : crown > 0.58
-                ? '#4ade80' // vivid light green upper leaves
-                : crown > 0.36
-                ? '#16a34a' // medium emerald foliage
-                : '#14532d'; // rich dark green shaded base
-            put(c, r, ch, col);
-          }
-        }
-      }
-
-      // Helper to render a glowing firefly (halo + sharp ASCII core)
+      // 4. Softly glowing, low-brightness fireflies gentle on the eyes
       const drawFirefly = (ff: FireflySpec, idx: number) => {
         const fx =
           (ff.homeNx + Math.sin(elapsedSec * ff.driftSpeed + ff.phase) * ff.driftX) * cssW;
@@ -916,41 +814,39 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
           (ff.homeNy + Math.cos(elapsedSec * ff.driftSpeed * 1.15 + ff.phase * 1.3) * ff.driftY) * cssH;
         const pulse = Math.pow(
           0.5 + 0.5 * Math.sin(elapsedSec * ff.blinkSpeed + ff.phase * 2.1 + idx * 0.3),
-          1.45
+          1.15
         );
         if (pulse < 0.08) return;
 
-        const glowR = (ff.onBushTop ? 18 : 15) * (0.75 + pulse * 0.55);
-        const grad = ctx.createRadialGradient(fx, fy, 1, fx, fy, glowR);
-        if (ff.limeTint) {
-          grad.addColorStop(0, `rgba(236, 252, 203, ${(0.92 * pulse).toFixed(2)})`);
-          grad.addColorStop(0.35, `rgba(163, 230, 53, ${(0.42 * pulse).toFixed(2)})`);
-          grad.addColorStop(1, 'rgba(132, 204, 22, 0)');
+        // Balanced warm glow: clearly lit and atmospheric without harsh glare
+        const glowR = 12.5 * (0.78 + pulse * 0.42);
+        const grad = ctx.createRadialGradient(fx, fy, 0.8, fx, fy, glowR);
+        if (ff.paleSage) {
+          grad.addColorStop(0, `rgba(218, 244, 206, ${(0.56 * pulse).toFixed(2)})`);
+          grad.addColorStop(0.42, `rgba(160, 214, 148, ${(0.24 * pulse).toFixed(2)})`);
+          grad.addColorStop(1, 'rgba(110, 174, 114, 0)');
         } else {
-          grad.addColorStop(0, `rgba(254, 249, 195, ${(0.94 * pulse).toFixed(2)})`);
-          grad.addColorStop(0.35, `rgba(250, 204, 21, ${(0.44 * pulse).toFixed(2)})`);
-          grad.addColorStop(1, 'rgba(234, 179, 8, 0)');
+          grad.addColorStop(0, `rgba(246, 232, 146, ${(0.58 * pulse).toFixed(2)})`);
+          grad.addColorStop(0.42, `rgba(216, 198, 98, ${(0.25 * pulse).toFixed(2)})`);
+          grad.addColorStop(1, 'rgba(168, 152, 68, 0)');
         }
         ctx.fillStyle = grad;
         ctx.beginPath();
         ctx.arc(fx, fy, glowR, 0, Math.PI * 2);
         ctx.fill();
 
-        const coreChar = pulse > 0.72 ? '*' : pulse > 0.42 ? 'o' : '.';
-        ctx.fillStyle = ff.limeTint
-          ? `rgba(236, 252, 203, ${Math.min(1, 0.45 + pulse * 0.6).toFixed(2)})`
-          : `rgba(254, 240, 138, ${Math.min(1, 0.45 + pulse * 0.6).toFixed(2)})`;
+        const coreChar = pulse > 0.70 ? '*' : pulse > 0.38 ? 'o' : '.';
+        ctx.fillStyle = ff.paleSage
+          ? `rgba(222, 248, 212, ${Math.min(1, 0.48 + pulse * 0.44).toFixed(2)})`
+          : `rgba(248, 236, 156, ${Math.min(1, 0.50 + pulse * 0.44).toFixed(2)})`;
         ctx.fillText(coreChar, fx - cellW * 0.45, fy - cellH * 0.45);
       };
 
-      // 6. Background/midground fireflies hovering over grass & on top of upper-bank bushes
+      // Midground fireflies drifting softly above the upper grass fields
       for (let i = 0; i < fireflies.length; i++) {
-        if (fireflies[i].homeNy < 0.66) {
-          drawFirefly(fireflies[i], i);
-        }
+        if (fireflies[i].homeNy < 0.66) drawFirefly(fireflies[i], i);
       }
 
-      // Helper to brighten wooden ASCII bridge tones near warm amber lanterns
       const lanternLightAt = (nx: number, ny: number): number => {
         let boost = 0;
         for (let i = 0; i < lanternWorldPts.length; i++) {
@@ -964,13 +860,13 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         return boost;
       };
 
-      // 7. Warm radial lantern glow halos anchored behind posts
+      // Warm radial lantern halos behind bridge posts
       for (let i = 0; i < lanternWorldPts.length; i++) {
         const lp = lanternWorldPts[i];
         const flicker = 0.88 + 0.12 * Math.sin(elapsedSec * 5.2 + i * 2.1);
         const lx = lp.nx * cssW;
         const ly = lp.ny * cssH;
-        const rad = Math.max(58, cssW * 0.085);
+        const rad = Math.max(52, cssW * 0.085);
         const lg = ctx.createRadialGradient(lx, ly, 2, lx, ly, rad);
         lg.addColorStop(0, `rgba(253, 224, 71, ${(0.36 * flicker).toFixed(2)})`);
         lg.addColorStop(0.45, `rgba(245, 158, 11, ${(0.13 * flicker).toFixed(2)})`);
@@ -981,7 +877,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         ctx.fill();
       }
 
-      // 8. PASS 4: FAR / BACK X-BRACED TIMBER RAILING (BEHIND the walking samurai!)
+      // 5. FAR / BACK X-BRACED TIMBER RAILING
       const railHNormY = 0.072;
       for (let pi = 0; pi < POST_T_VALUES.length - 1; pi++) {
         const t0 = POST_T_VALUES[pi];
@@ -1032,7 +928,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         }
       }
 
-      // 9. Stone abutment pier anchoring the lower-right stair landing
+      // Stone abutment pier anchoring lower-right stair landing
       const pierPt = sampleCanyonBridgePoint(0.90);
       const pierNearR = Math.round((pierPt.ny + bridgeHalfDeckNormY(0.90)) * (rows - 1)) + 2;
       const pierC = Math.round(pierPt.nx * (cols - 1));
@@ -1043,7 +939,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         }
       }
 
-      // 10. PASS 5: CURVED TRANSVERSE WOODEN PLANK DECK & DESCENDING STAIRS
+      // 6. CURVED TRANSVERSE WOODEN PLANK DECK & DESCENDING STAIRS
       const deckSamples = Math.max(120, cols * 2);
       let lastPlankIdx = -1;
       for (let si = 0; si <= deckSamples; si++) {
@@ -1108,13 +1004,13 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         }
       }
 
-      // 11. 2.5D SAMURAI WALKING ACROSS THE BRIDGE & DOWN THE STAIRS
+      // 7. 2.5D SAMURAI WALKING ACROSS THE BRIDGE & DOWN THE STAIRS
       const samuraiT = 0.04 + visualProgress * 0.91;
       const samPt = sampleCanyonBridgePoint(samuraiT);
       const samX = samPt.nx * cssW;
       const samY = (samPt.ny + bridgeHalfDeckNormY(samuraiT) * 0.12) * cssH;
       const samSlope = Math.atan2(samPt.ty * cssH, samPt.tx * cssW);
-      const samScale = Math.max(0.95, Math.min(1.62, cssH / 465));
+      const samScale = Math.max(0.82, Math.min(1.62, cssH / 465));
       const stepRipple = Math.max(0, 1 - ((walkDist * 1.65) % 1));
 
       drawBridgeSamurai25D(
@@ -1129,7 +1025,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         stepRipple
       );
 
-      // 12. NEAR / FRONT X-BRACED TIMBER RAILING
+      // 8. NEAR / FRONT X-BRACED TIMBER RAILING
       for (let pi = 0; pi < POST_T_VALUES.length - 1; pi++) {
         const t0 = POST_T_VALUES[pi];
         const t1 = POST_T_VALUES[pi + 1];
@@ -1180,14 +1076,12 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
         put(pc + 1, rTop, ']', capCol);
       }
 
-      // 13. Foreground fireflies hovering over lower meadow grass & bush tops
+      // 9. Foreground fireflies hovering over lower grass & bush tops
       for (let i = 0; i < fireflies.length; i++) {
-        if (fireflies[i].homeNy >= 0.66) {
-          drawFirefly(fireflies[i], i);
-        }
+        if (fireflies[i].homeNy >= 0.66) drawFirefly(fireflies[i], i);
       }
 
-      // 14. Subtle drifting mist / pollen motes across the night air
+      // Subtle drifting mist / pollen motes
       ctx.font = `${Math.max(9, Math.round(fontSize * 0.95))}px ${FONT_FAMILY}`;
       for (let i = 0; i < motes.length; i++) {
         const m = motes[i];
@@ -1198,12 +1092,12 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       }
 
       // Soft bottom vignette for crisp loading bar readability
-      const bottomFog = ctx.createLinearGradient(0, cssH * 0.74, 0, cssH);
-      bottomFog.addColorStop(0, 'rgba(4, 9, 8, 0)');
-      bottomFog.addColorStop(0.65, 'rgba(4, 9, 8, 0.44)');
-      bottomFog.addColorStop(1, 'rgba(4, 7, 10, 0.86)');
+      const bottomFog = ctx.createLinearGradient(0, cssH * 0.72, 0, cssH);
+      bottomFog.addColorStop(0, 'rgba(4, 7, 11, 0)');
+      bottomFog.addColorStop(0.65, 'rgba(4, 7, 11, 0.52)');
+      bottomFog.addColorStop(1, 'rgba(4, 7, 11, 0.90)');
       ctx.fillStyle = bottomFog;
-      ctx.fillRect(0, cssH * 0.74, cssW, cssH * 0.26);
+      ctx.fillRect(0, cssH * 0.72, cssW, cssH * 0.28);
 
       rafId = requestAnimationFrame(render);
     };
@@ -1213,6 +1107,8 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
     return () => {
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
+      window.removeEventListener('orientationchange', resize);
+      window.visualViewport?.removeEventListener('resize', resize);
     };
     // Intentionally mount animation loop once; live updates flow through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1223,20 +1119,27 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
       role="status"
       aria-live="polite"
       aria-label="Loading Kaze no Ken"
-      className={`fixed inset-0 z-50 select-none overflow-hidden bg-[#051109] transition-opacity duration-500 ${
+      className={`fixed inset-0 z-50 h-[100dvh] w-full select-none overflow-hidden bg-[#04070b] transition-opacity duration-500 ${
         fadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
       <canvas
         ref={canvasRef}
-        className="block w-full h-full"
+        className="block h-full w-full"
         aria-hidden="true"
       />
 
-      {/* Quiet minimal bottom loading bar & title lockup */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 px-6 pb-6 pt-12 sm:px-10 sm:pb-8 flex flex-col items-center">
+      {/* Safe-area aware minimal bottom loading bar & title lockup */}
+      <div
+        className="pointer-events-none fixed inset-x-0 bottom-0 pt-10 flex flex-col items-center"
+        style={{
+          paddingLeft: 'max(1.5rem, env(safe-area-inset-left, 0px))',
+          paddingRight: 'max(1.5rem, env(safe-area-inset-right, 0px))',
+          paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))',
+        }}
+      >
         <div className="w-full max-w-xl">
-          <div className="flex items-baseline justify-between gap-4 mb-2">
+          <div className="flex items-baseline justify-between gap-4 mb-1.5">
             <span
               className="text-sm sm:text-base tracking-[0.28em] text-[#f5ede0] uppercase"
               style={{ fontFamily: 'Georgia, "Times New Roman", serif' }}
@@ -1258,7 +1161,7 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({
             />
           </div>
 
-          <div className="mt-2 flex items-center justify-between gap-4 text-[11px] sm:text-xs font-terminal text-[#c5d4e2]/85">
+          <div className="mt-1.5 flex items-center justify-between gap-4 text-[11px] sm:text-xs font-terminal text-[#c5d4e2]/85">
             <span className="truncate">{stage}</span>
             <span className="shrink-0 text-[#9db0c4]/70">
               {ready ? 'Entering valley' : 'Crossing the gorge'}

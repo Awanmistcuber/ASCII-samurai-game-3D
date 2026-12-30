@@ -34,7 +34,7 @@ import {
   SaveSlotSummary,
 } from './engine/types';
 import { TOTAL_WORLD_TILES } from './engine/world';
-import { useFullscreen } from './hooks/useFullscreen';
+import { nudgeIosAddressBar, useFullscreen } from './hooks/useFullscreen';
 import {
   resolveTouchControlsEnabled,
   useViewportDevice,
@@ -159,15 +159,20 @@ export default function App() {
   const [draftHudLayout, setDraftHudLayout] = useState<HudLayoutConfig>({});
   const [loadingState, setLoadingState] = useState<{
     active: boolean;
+    started: boolean;
     progress: number;
     stage: string;
     ready: boolean;
   }>({
     active: true,
+    started: false,
     progress: 0,
     stage: WARMUP_STAGE_LABELS[0],
     ready: false,
   });
+  const [engineMounted, setEngineMounted] = useState(false);
+  const [iosFullscreenTipOpen, setIosFullscreenTipOpen] = useState(false);
+  const warmupStartedRef = useRef(false);
 
   useEffect(() => {
     if (hud.phase === 'gameover') {
@@ -234,7 +239,7 @@ export default function App() {
   );
 
   const device = useViewportDevice();
-  const isMobileOrTablet = device.isPhone || device.isTablet || device.hasTouch;
+  const isMobileOrTablet = device.isMobileOrTablet;
   const touchControlsActive = resolveTouchControlsEnabled(settings.touchControls, device);
 
   const refreshSlots = useCallback(() => {
@@ -272,18 +277,25 @@ export default function App() {
   });
 
   const maybeEnterMobileFullscreen = useCallback(() => {
-    if (
-      isMobileOrTablet &&
-      fullscreen.isSupported &&
-      !fullscreen.isStandalone &&
-      !fullscreen.isFullscreen
-    ) {
-      void fullscreen.enterFullscreen(device.isPhone);
+    if (!isMobileOrTablet || fullscreen.isStandalone) return;
+    if (fullscreen.isSupported) {
+      if (!fullscreen.isFullscreen) {
+        void fullscreen.enterFullscreen(device.isPhone);
+      }
+    } else if (fullscreen.isIosDevice) {
+      // iPhone Safari does not implement the HTML Fullscreen API for non-video elements
+      nudgeIosAddressBar();
+      setIosFullscreenTipOpen(true);
     }
   }, [isMobileOrTablet, fullscreen, device.isPhone]);
 
   const handleToggleFullscreen = useCallback(() => {
     pausedByBackOrFsRef.current = false;
+    if (!fullscreen.isSupported && fullscreen.isIosDevice && !fullscreen.isStandalone) {
+      nudgeIosAddressBar();
+      setIosFullscreenTipOpen((prev) => !prev);
+      return;
+    }
     void fullscreen.toggleFullscreen(device.isPhone);
   }, [fullscreen, device.isPhone]);
 
@@ -373,15 +385,33 @@ export default function App() {
     engine.mount(host);
     setSettings(engine.settings);
     refreshSlots();
+    setEngineMounted(true);
+
+    return () => {
+      setEngineMounted(false);
+      engine.unmount();
+      engineRef.current = null;
+    };
+  }, [refreshSlots]);
+
+  // Begin background warmup + Loading Screen ONLY once device is in landscape orientation
+  useEffect(() => {
+    if (!engineMounted || !engineRef.current) return;
+    if (device.needsLandscapeRotation) return;
+    if (warmupStartedRef.current) return;
+
+    warmupStartedRef.current = true;
+    setLoadingState((prev) => ({ ...prev, started: true }));
 
     const abortController = new AbortController();
     void runGamePreloadWarmup({
-      host: engine,
+      host: engineRef.current,
       signal: abortController.signal,
       onProgress: (info) => {
         if (abortController.signal.aborted) return;
         setLoadingState((prev) => ({
           ...prev,
+          started: true,
           progress: info.progress,
           stage: info.stage,
           ready: info.completed,
@@ -391,10 +421,8 @@ export default function App() {
 
     return () => {
       abortController.abort();
-      engine.unmount();
-      engineRef.current = null;
     };
-  }, [refreshSlots]);
+  }, [engineMounted, device.needsLandscapeRotation]);
 
   const handleLoadingComplete = useCallback(() => {
     engineRef.current?.setLoadingBlocked(false);
@@ -824,9 +852,9 @@ export default function App() {
           onFastTravelFujiStation={(stationId) => engineRef.current?.fastTravelFujiStation(stationId)}
           onToggleSummitViewpoint={() => engineRef.current?.toggleSummitViewpoint()}
           showFullscreenToggle={
-            fullscreen.isSupported &&
             !fullscreen.isStandalone &&
-            (isMobileOrTablet || fullscreen.isFullscreen)
+            isMobileOrTablet &&
+            (fullscreen.isSupported || fullscreen.isIosDevice)
           }
           isFullscreen={fullscreen.isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
@@ -1026,13 +1054,17 @@ export default function App() {
       {/* Toggleable Lightweight Performance Readout [F3, hidden by default] */}
       <PerfOverlay visible={perfOpen} getMetrics={handleGetPerfMetrics} />
 
-      {/* Mandatory Landscape Orientation Gate on Portrait Mobile Devices */}
-      {device.needsLandscapeRotation && !loadingState.active && (
-        <RotateDeviceOverlay phase={hud.phase} />
+      {/* Mandatory Landscape Orientation Gate on Portrait Mobile Devices (Shown BEFORE loading!) */}
+      {device.needsLandscapeRotation && (
+        <RotateDeviceOverlay
+          phase={hud.phase}
+          beforeLoading={loadingState.active && !loadingState.started}
+          isIosDevice={fullscreen.isIosDevice}
+        />
       )}
 
-      {/* Full-Screen ASCII Bridge Loading Screen with Cooperative Background Warmup */}
-      {loadingState.active && (
+      {/* Full-Screen ASCII Bridge Loading Screen (Starts ONLY in landscape mode) */}
+      {loadingState.active && !device.needsLandscapeRotation && (
         <LoadingScreen
           progress={loadingState.progress}
           stage={loadingState.stage}
@@ -1040,6 +1072,41 @@ export default function App() {
           onComplete={handleLoadingComplete}
         />
       )}
+
+      {/* Lightweight iPhone Safari Fullscreen Tip (HTML Fullscreen API is unavailable on iPhone) */}
+      {iosFullscreenTipOpen &&
+        isMobileOrTablet &&
+        fullscreen.isIosDevice &&
+        !fullscreen.isStandalone &&
+        !device.needsLandscapeRotation &&
+        !loadingState.active && (
+          <div
+            role="status"
+            className="fixed bottom-4 left-1/2 z-40 -translate-x-1/2 w-[min(92vw,420px)] border border-[#5eead4]/40 bg-[#0b1016]/95 px-4 py-3 text-xs text-[#e2e8f0] shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="font-semibold text-[#f5d27a] mb-0.5">
+                  Full Screen on iPhone
+                </p>
+                <p className="text-[11px] leading-relaxed text-[#cbd5e1]">
+                  Safari blocks web full screen on iPhone. Tap{' '}
+                  <span className="font-semibold text-[#f8fafc]">Share</span> →{' '}
+                  <span className="font-semibold text-[#f8fafc]">Add to Home Screen</span> and
+                  open the app from there for borderless full screen.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIosFullscreenTipOpen(false)}
+                className="shrink-0 px-2 py-1 text-[11px] font-terminal text-[#94a3b8] hover:text-white cursor-pointer"
+                aria-label="Dismiss iPhone full screen tip"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        )}
     </main>
   );
 }
