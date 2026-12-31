@@ -4807,8 +4807,88 @@ test('Device classification keeps laptops out of mobile fullscreen and gates por
   assert.equal(isIosDeviceAgent('Macintosh', 'MacIntel', 0), false);
 });
 
+test('Spacebar triggers jump in 3D mode across both flat and heightfield maps while Shift dashes', () => {
+  const makeTestEngine = (realmId: 'sakura-edo' | 'himavat-peaks') => {
+    const world = new ProceduralWorld(12345, realmId);
+    const e = Object.create(SamuraiGameEngine.prototype) as any;
+    e.phase = 'playing';
+    e.viewMode = 'first-person';
+    e.world = world;
+    e.playerX = world.spawnX;
+    e.playerY = world.spawnY;
+    e.playerZ = world.getTerrainElevation(world.spawnX, world.spawnY);
+    e.playerVz = 0;
+    e.playerAngle = 0;
+    e.playerStamina = 100;
+    e.playerMaxStamina = 100;
+    e.plungeAirTimer = 0;
+    e.jumpBufferTimer = 0;
+    e.dashBufferTimer = 0;
+    e.dashTimer = 0;
+    e.dashCooldown = 0;
+    e.dashDirX = 0;
+    e.dashDirY = 0;
+    e.attackBufferTimer = 0;
+    e.skillBufferTimer = 0;
+    e.parryBufferTimer = 0;
+    e.attackCooldown = 0;
+    e.skillCooldown = 0;
+    e.invulnTimer = 0;
+    e.comboResetTimer = 0;
+    e.comboStep = 0;
+    e.alpineClimbPromptTimer = 0;
+    e.isPlayerSubmerged = false;
+    e.submergedWaterZ = null;
+    e.wasPlayerInWater = false;
+    e.waterRippleTimer = 0;
+    e.walkDistance = 0;
+    e.footstepAccum = 0;
+    e.isoCamZ = 0;
+    e.isoYawRad = 0;
+    e.stance = 'kaze';
+    e.settings = { weatherEffects: false, rotationSensitivity3D: 1 };
+    e.seasonState = { current: 'spring', snowBuildup: 0 };
+    e.weatherState = { current: 'clear', intensity: 0 };
+    e.justPressedKeys = new Set<string>();
+    e.heldKeys = new Set<string>();
+    e.touchMoveX = 0;
+    e.touchMoveY = 0;
+    e.touchTurnRate = 0;
+    e.canyonRainFill = 0;
+    e.playerOxygen = 10;
+    e.playerMaxOxygen = 10;
+    e.audio = { playDash: () => {}, playWaterSplash: () => {}, playFootstep: () => {} };
+    e.isSkillUnlocked = () => false;
+    e.getGroundElevationAt = (x: number, y: number) => world.getTerrainElevation(x, y);
+    e.getAlpine3DFootSupportElevation = () => world.getTerrainElevation(e.playerX, e.playerY);
+    e.movePlayerWithCollision = () => 0;
+    e.updateIsometricCameraYaw = () => {};
+    e.spawnSnowJumpPuff = () => {};
+    e.spawnWaterSplash = () => {};
+    e.spawnWaterRipple = () => {};
+    return e;
+  };
 
+  // Flat 3D map (sakura-edo): Space jumps, Shift dashes
+  const flatAny = makeTestEngine('sakura-edo');
+  const startFlatZ = flatAny.playerZ;
+  flatAny.justPressedKeys.add('Space');
+  flatAny.processPlayerInput(0.016);
+  assert.ok(flatAny.playerVz > 5, 'Spacebar must apply upward jump velocity in flat 3D mode');
+  assert.ok(flatAny.playerZ > startFlatZ, 'Spacebar jump must lift player elevation Z in flat 3D mode');
+  assert.equal(flatAny.dashBufferTimer, 0, 'Spacebar must not trigger horizontal dash on flat 3D maps');
 
+  // Shift continues to dash cleanly on flat 3D maps
+  flatAny.justPressedKeys.clear();
+  flatAny.justPressedKeys.add('ShiftLeft');
+  flatAny.processPlayerInput(0.016);
+  assert.ok(flatAny.dashTimer > 0, 'Shift must still trigger dash in 3D mode');
 
-
-
+  // Heightfield realm 3D jump continues working
+  const alpAny = makeTestEngine('himavat-peaks');
+  const startAlpZ = alpAny.playerZ;
+  alpAny.justPressedKeys.add('Space');
+  alpAny.processPlayerInput(0.016);
+  assert.ok(alpAny.playerVz > 5, 'Spacebar must jump in heightfield 3D mode');
+  assert.ok(alpAny.playerZ > startAlpZ, 'Spacebar jump must lift player Z in heightfield 3D mode');
+});

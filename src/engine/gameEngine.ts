@@ -1347,17 +1347,19 @@ export class SamuraiGameEngine {
   public triggerDashOrJump(): void {
     this.unlockAllAudio();
     if (this.phase !== 'playing' || this.worldMapOpen || this.armoryOpen || this.orientationBlocked || this.valleyDeath) return;
-    if (this.viewMode === 'isometric' || this.isHeightfieldRealm()) {
-      const groundZNow = this.getGroundElevationAt(this.playerX, this.playerY);
-      if (this.playerZ <= groundZNow + 0.14 && this.plungeAirTimer <= 0) {
-        this.playerVz = this.isValleyRealm() ? 8.3 : this.isAlpineRealm() ? 7.6 : 7.4;
-        this.audio.playDash();
-        if (this.isAlpineRealm()) this.spawnSnowJumpPuff(this.playerX, this.playerY, groundZNow);
-      } else {
-        this.jumpBufferTimer = 0.16;
-        this.dashBufferTimer = 0.14;
-      }
+    const groundZNow = this.getGroundElevationAt(this.playerX, this.playerY);
+    if (this.playerZ <= groundZNow + 0.14 && this.plungeAirTimer <= 0) {
+      this.playerVz = this.isValleyRealm()
+        ? 8.3
+        : this.isAlpineRealm()
+          ? 7.6
+          : this.viewMode === 'first-person'
+            ? 8.4
+            : 7.4;
+      this.audio.playDash();
+      if (this.isAlpineRealm()) this.spawnSnowJumpPuff(this.playerX, this.playerY, groundZNow);
     } else {
+      this.jumpBufferTimer = 0.16;
       this.dashBufferTimer = 0.14;
     }
   }
@@ -3985,11 +3987,16 @@ export class SamuraiGameEngine {
         this.dashBufferTimer = 0.12;
       }
     } else {
-      if (
-        this.justPressedKeys.has('Space') ||
-        this.justPressedKeys.has('ShiftLeft') ||
-        this.justPressedKeys.has('ShiftRight')
-      ) {
+      // Standard 3D first-person mode: Space jumps across all maps, Shift dashes
+      if (this.justPressedKeys.has('Space')) {
+        this.jumpBufferTimer = 0.16;
+      }
+      if (this.jumpBufferTimer > 0 && this.plungeAirTimer <= 0 && this.playerZ <= groundZNow + 0.14) {
+        this.playerVz = 8.4;
+        this.jumpBufferTimer = 0;
+        this.audio.playDash();
+      }
+      if (this.justPressedKeys.has('ShiftLeft') || this.justPressedKeys.has('ShiftRight')) {
         this.dashBufferTimer = 0.12;
       }
     }

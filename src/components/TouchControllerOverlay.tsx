@@ -821,30 +821,30 @@ export const TouchControllerOverlay: React.FC<TouchControllerOverlayProps> = ({
               ...getHudElementStyle(hudLayout, 'dash'),
             }}
           >
-            <button
-              type="button"
-              data-testid="touch-btn-dash"
-              aria-label={hud.viewMode === 'isometric' ? 'Jump' : 'Dash Dodge'}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                onDashOrJump();
-              }}
-              className="w-full h-full pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center active:scale-95 transition-transform"
+          <button
+            type="button"
+            data-testid="touch-btn-dash"
+            aria-label="Jump"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              onDashOrJump();
+            }}
+            className="w-full h-full pointer-events-auto touch-none rounded-full border flex flex-col items-center justify-center active:scale-95 transition-transform"
+            style={{
+              backgroundColor: 'rgba(13, 18, 20, 0.80)',
+              borderColor: '#68c9a8',
+            }}
+          >
+            <span
+              className={`font-terminal font-bold leading-none ${isCompactLandscape ? 'text-[8px]' : 'text-[9.5px]'}`}
               style={{
-                backgroundColor: 'rgba(13, 18, 20, 0.80)',
-                borderColor: hud.stamina >= 24 || hud.viewMode === 'isometric' ? '#68c9a8' : '#3a312c',
+                color: '#8de4c5',
               }}
             >
-              <span
-                className={`font-terminal font-bold leading-none ${isCompactLandscape ? 'text-[8px]' : 'text-[9.5px]'}`}
-                style={{
-                  color: hud.stamina >= 24 || hud.viewMode === 'isometric' ? '#8de4c5' : '#8c7e6d',
-                }}
-              >
-                {hud.viewMode === 'isometric' ? 'JUMP' : 'DASH'}
-              </span>
-            </button>
+              JUMP
+            </span>
+          </button>
           </div>
 
           {/* PRIMARY SLASH [LMB / J] — Anchor bottom-right button (supports hold-to-combo) */}

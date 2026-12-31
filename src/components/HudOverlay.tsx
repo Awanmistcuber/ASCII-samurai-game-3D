@@ -364,20 +364,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
                     : '[1P RAYCAST]'}
               </span>
               {!compactTop && <span className="text-[#9e907d]">[M]</span>}
-              {!compactTop &&
-                (hud.viewMode === 'isometric' ||
-                hud.realmId === 'himavat-peaks' ||
-                hud.realmId === 'red-canyon' ||
-                hud.realmId === 'emerald-sanctuary' ||
-                hud.realmId === 'fuji-forest' ? (
-                  <span className="text-[#93c5fd] tabular-nums">
-                    {hud.realmId === 'fuji-forest'
-                      ? `${hud.fujiStoreys ?? Math.round(hud.playerZ)}F/100F · Space Jump`
-                      : `Z:${hud.playerZ.toFixed(1)} · Space Jump`}
-                  </span>
-                ) : (
-                  <span className="text-[#8e8070]">2.5D Hybrid</span>
-                ))}
+              {!compactTop && (
+                <span className="text-[#93c5fd] tabular-nums">
+                  {hud.realmId === 'fuji-forest'
+                    ? `${hud.fujiStoreys ?? Math.round(hud.playerZ)}F/100F · Space Jump`
+                    : `Z:${hud.playerZ.toFixed(1)} · Space Jump`}
+                </span>
+              )}
               {compactTop && <span className="text-[#9e907d]">Switch</span>}
             </button>
 
@@ -1484,7 +1477,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             >
               <span className="text-[#9e907d]">[LMB/J]</span> Slash
               <span className="text-[#4d423b] mx-1.5">·</span>
-              <span className="text-[#9e907d]">[Space]</span> {hud.viewMode === 'isometric' ? 'Jump' : 'Dash'}
+              <span className="text-[#9e907d]">[Space]</span> Jump
+              <span className="text-[#4d423b] mx-1.5">·</span>
+              <span className="text-[#9e907d]">[Shift]</span> Dash
             </div>
 
             <button

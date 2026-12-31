@@ -36,7 +36,7 @@ const PC_STARTER_CONTROLS: ControlBindingRow[] = [
   { key: 'WASD / Arrows', action: 'Move & Look', detail: 'Navigate valleys, bridges & shrines' },
   { key: 'Left-Click / J', action: 'Katana Slash', detail: '3-hit flowing blade combo' },
   { key: 'Right-Click / K', action: 'Perfect Parry', detail: 'Negates incoming blow & empowers counter' },
-  { key: 'Space / Shift', action: 'Dash / Jump', detail: 'Evade peril or leap across gaps' },
+  { key: 'Space / Shift', action: 'Jump / Dash', detail: 'Space jumps in all modes; Shift dashes to evade' },
   { key: 'F', action: 'Interact', detail: 'Attune Shrines, claim Relics, enter Portals' },
   { key: 'H', action: 'Mission Guide', detail: 'Show or hide your step-by-step Guideway card' },
 ];
